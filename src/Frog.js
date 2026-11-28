@@ -270,6 +270,10 @@ export class Frog {
 
         // Handle scooter riding state FIRST for remote players...
         if (this.isRidingScooter && this.currentScooter) {
+            // Seated: no walking hop. (Mounting mid-hop used to freeze the
+            // body up to a hop-height above the deck for the whole ride.)
+            this.moveAnimTimer = 0;
+            this.bodyMesh.position.y = 0;
             // Update health bar and jiggle even while riding
             this.updateHealthBar();
             this.updateHealthBarVisibility(dt);
@@ -1082,8 +1086,8 @@ export class Frog {
             this.mouthMesh.scale.lerp(this.mouthBaseScale, dt * 10);
         }
 
-        // Update Hop Bobbing (Procedural)
-        if (isMoving && isGrounded) {
+        // Update Hop Bobbing (Procedural) - not while they ride a scooter
+        if (isMoving && isGrounded && !this.isRemoteRidingScooter) {
             this.moveAnimTimer = (this.moveAnimTimer || 0) + 15 * dt;
             const hopY = Math.abs(Math.sin(this.moveAnimTimer)) * Config.hopHeight;
             this.bodyMesh.position.y = hopY;
