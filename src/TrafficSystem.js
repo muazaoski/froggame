@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu';
 import { CITY } from './CityGenerator.js';
 import { PALETTE as P, toonMaterial } from './ToonStyle.js';
 import { Config } from './Config.js';
+import { HIT_BY_CAR } from './NpcSystem.js';
 
 const LANE = 3.8;          // lane centre offset from road centre line
 const STOP_BACK = 9;       // lane segment ends this far before the crossing centre
@@ -57,7 +58,7 @@ const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // N E S W (x, z)
 const _m = new THREE.Matrix4(), _part = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _t = new THREE.Vector3();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _wheelRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
-const _yAxis = new THREE.Vector3(0, 1, 0);
+const _yAxis = new THREE.Vector3(0, 1, 0), _zAxis = new THREE.Vector3(0, 0, 1), _rockQ = new THREE.Quaternion();
 
 class Vehicle {
     constructor(slot) {
@@ -156,6 +157,7 @@ export class TrafficSystem {
             v.cruise = spec.cruise[0] + Math.random() * (spec.cruise[1] - spec.cruise[0]);
             v.speed = v.cruise * .8;
             v.stunned = 0;
+            v.rock = null;
             v.color = spec.color ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
             v.active = true;
             this.place(v);
@@ -223,6 +225,7 @@ export class TrafficSystem {
 
     update(dt) {
         if (!dt) return;
+        this.lastDt = dt;
         const center = this.world.localFrog?.mesh?.position || this.world.camera.position;
         this.recycleTimer -= dt;
         const recycle = this.recycleTimer <= 0;
@@ -243,6 +246,7 @@ export class TrafficSystem {
         this.started = true;
         this.collideFrog();
         this.collideBall();
+        this.collideNpcs();
         this.writeInstances();
     }
 
@@ -295,6 +299,37 @@ export class TrafficSystem {
         }
     }
 
+    // A frog kick dents the vehicle: it rocks, stops and the driver waits.
+    kick(position, direction, radius) {
+        let hit = false;
+        for (const v of this.vehicles) {
+            if (!v.active || Math.abs(position.x - v.pos.x) > 8 || Math.abs(position.z - v.pos.z) > 8) continue;
+            if (!this.contact(v, position, radius + .4)) continue;
+            v.stunned = Math.max(v.stunned, 1.8);
+            v.speed *= 0.2;
+            const side = direction.x * v.fwd.z - direction.z * v.fwd.x; // which way it rocks
+            v.rock = { t: 0, sign: Math.sign(side) || 1, amount: .22 };
+            this.world.particles?.spawnPunchImpact?.(position, direction);
+            this.world.triggerScreenShake?.(.15, .15);
+            hit = true;
+        }
+        return hit;
+    }
+
+    collideNpcs() {
+        for (const npc of this.world.npcs?.npcs || []) {
+            if (!npc.active) continue;
+            const p = npc.mesh.position;
+            for (const v of this.vehicles) {
+                if (!v.active || v.speed < 3 || Math.abs(p.x - v.pos.x) > 8 || Math.abs(p.z - v.pos.z) > 8) continue;
+                const hit = this.contact(v, p, .5);
+                if (!hit) continue;
+                const dir = v.fwd.clone().multiplyScalar(.75).add(hit.normal.clone().setY(0).multiplyScalar(.25));
+                if (npc.knock(dir, .8 + v.speed / 10, HIT_BY_CAR)) { v.stunned = 1.4; v.speed *= .35; }
+            }
+        }
+    }
+
     collideBall() {
         const ball = this.world.ball;
         if (!ball?.body) return;
@@ -315,6 +350,12 @@ export class TrafficSystem {
             if (!v.active) continue;
             const yaw = Math.atan2(v.fwd.x, v.fwd.z);
             _q.setFromAxisAngle(_yAxis, yaw);
+            if (v.rock) { // damped side-to-side rock after a kick
+                v.rock.t += this.lastDt || 1 / 60;
+                const roll = Math.sin(v.rock.t * 18) * Math.exp(-v.rock.t * 4) * v.rock.amount * v.rock.sign;
+                _q.multiply(_rockQ.setFromAxisAngle(_zAxis, roll));
+                if (v.rock.t > 1.2) v.rock = null;
+            }
             _m.compose(v.pos, _q, _s.set(1, 1, 1));
             const parts = v.parts;
             for (let k = 0; k < MAX_PARTS; k++) {

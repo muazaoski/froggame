@@ -482,7 +482,9 @@ function animate(time) {
     }
     // Hotbar items that open a tool (paint, sticky note).
     const hotbarUse = input.consumeHotbarUse?.();
-    if (hotbarUse && world.localFrog && !world.localFrog.isDead) {
+    // Not while placing art/notes: that click is the placement itself.
+    const busyPlacing = drawingSystem?.isPlacingArt || noteSystem?.isPlacing || drawingSystem?.modal?.classList.contains('visible');
+    if (hotbarUse && !busyPlacing && world.localFrog && !world.localFrog.isDead) {
         if (hotbarUse === 'paint') drawingSystem?.open();
         else if (hotbarUse === 'note') noteSystem?.openCreator();
     }

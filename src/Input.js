@@ -147,6 +147,15 @@ export class Input {
         new MutationObserver(records => {
             if (records.some(r => r.target instanceof Element && r.target.matches(this.panelSelector.replace(/\.active|\.visible/g, '')))) this.syncUIState();
         }).observe(document.body, {subtree:true,attributes:true,attributeFilter:['style','class','hidden']});
+        // Panels that fade out are still "visible" when their class changes,
+        // which left input blocked (e.g. clicks ignored while placing a
+        // drawing). Re-check when fades finish, plus a cheap safety net.
+        for (const type of ['transitionend', 'animationend']) {
+            document.addEventListener(type, (e) => {
+                if (e.target instanceof Element && e.target.matches(this.panelSelector.replace(/\.active|\.visible/g, ''))) this.syncUIState();
+            }, true);
+        }
+        setInterval(() => { if (this.blocked) this.syncUIState(); }, 400);
     }
 
     syncUIState() {

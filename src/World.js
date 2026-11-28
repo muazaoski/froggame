@@ -616,8 +616,23 @@ this.ppUniforms = {
     updateTongueCursorIndicator(input) {
         const indicator = this.tongueCursorIndicator;
         const frog = this.localFrog;
-        const target = indicator && frog?.tongue.state === 'idle'
-            ? frog.selectTongueTarget(this, input, this.camera, 0) : null;
+        // Only the tongue item shows its target marker.
+        const usingTongue = (this.hotbar?.itemId ?? 'tongue') === 'tongue';
+        // Show where the tongue will really go: a frog/ball/scooter under the
+        // reticle, otherwise the web-swing anchor it would pick.
+        let target = null;
+        if (usingTongue && indicator && frog?.tongue.state === 'idle' && !frog.isRidingScooter && input) {
+            const direct = frog.selectTongueTarget(this, input, this.camera, 0);
+            if (direct && ['frog', 'ball', 'scooter'].includes(direct.type)) target = direct;
+            else {
+                // The anchor fan is costlier: refresh it every other check.
+                if ((this._anchorTick = (this._anchorTick || 0) + 1) % 2 === 1 || this._anchorTarget === undefined) {
+                    const point = frog.findSwingAnchor(this, input, this.camera);
+                    this._anchorTarget = point ? { type: 'swing', point } : null;
+                }
+                target = this._anchorTarget;
+            }
+        } else this._anchorTarget = undefined;
         input?.reticle?.classList.toggle('target-ready', !!target);
         if (!indicator) return;
         indicator.visible = !!target;
@@ -629,7 +644,11 @@ this.ppUniforms = {
         } else {
             indicator.quaternion.copy(this.camera.quaternion);
         }
-        indicator.material.color.set(target.type === 'wall' ? Config.tongueColor : '#00ff88');
+        indicator.material.color.set(target.type === 'swing' || target.type === 'wall' ? Config.tongueColor : '#00ff88');
+        // Keep the ring readable at swing distances.
+        const dist = this.camera.position.distanceTo(target.point);
+        indicator.scale.setScalar(Math.max(1, dist / 12) * (1 + Math.sin(performance.now() * 0.006) * 0.08));
+        return;
         indicator.scale.setScalar(1 + Math.sin(performance.now() * 0.006) * 0.08);
     }
 
@@ -1094,6 +1113,19 @@ this.ppUniforms = {
 
                 }
             }
+        }
+
+        // Townsfolk, traffic and parked scooters react to kicks too.
+        if (this.npcs?.kick(position, direction, radius)) hit = true;
+        if (this.traffic?.kick(position, direction, radius)) hit = true;
+        for (const scooter of this.scooters) {
+            if (scooter.rider || !scooter.body || !scooter.mesh) continue;
+            if (scooter.mesh.position.distanceTo(position) > radius + 1) continue;
+            scooter.body.velocity.x += direction.x * 11;
+            scooter.body.velocity.z += direction.z * 11;
+            scooter.body.velocity.y += 3;
+            this.particles?.spawnPunchImpact(scooter.mesh.position, direction);
+            hit = true;
         }
 
         // Check if kick hit the ball

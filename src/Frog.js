@@ -289,7 +289,7 @@ export class Frog {
         }
 
         // Update Laser Sight (Local only)
-        if (this.isLocal && Config.tongueLaserSight) {
+        if (this.isLocal && Config.tongueLaserSight && (this.world?.hotbar?.itemId ?? 'tongue') === 'tongue') {
             this.updateLaserSight(input, dt);
         } else if (this.laserLine) {
             this.laserLine.visible = false;

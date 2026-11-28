@@ -21,6 +21,9 @@ const LINES = [
 ];
 const GREETINGS = ['Hey, delivery frog!', 'Got my food?', 'Nice tongue!', 'Hi there!', 'Selamat petang!', 'Ribbit! Hello!', 'Careful on the road!'];
 const BUMPS = ['Oi! Watch it!', 'Hey!', 'Ouch, my toes', 'Excuse YOU', 'Rude!'];
+const OUCH = ['OWW!', 'Hey!! What was that for?!', 'Aduh!', 'My spine!', 'I\'m telling my mum!', 'Not cool, frog!', 'WAAAH', 'Ribbit... ow'];
+const HIT_BY_CAR = ['WATCH THE ROAD!', 'Ouchhh!', 'Who taught you to drive?!', 'AAAAH'];
+const _yAxis = new THREE.Vector3(0, 1, 0), _tq = new THREE.Quaternion();
 
 const LOOP_HALF = 19.6;          // sidewalk loop half-size around a block centre
 const SIDE = LOOP_HALF * 2;
@@ -93,6 +96,8 @@ class Npc {
         this.nextPauseIn = 6 + Math.random() * 14;
         this.chatIn = 3 + Math.random() * 18;
         this.greetedAt = -Infinity;
+        this.knocked = null;
+        this.recover = null;
         this.phase = Math.random() * 10;
         this.updatePose(0);
         if (!this.active) {
@@ -132,15 +137,79 @@ class Npc {
         if (moving) this.phase += dt * this.speed * 4.5;
         const hop = moving ? Math.abs(Math.sin(this.phase)) * 0.18 : 0;
         this.mesh.position.set(p.x, GROUND_Y, p.y);
+        if (this.recover) {
+            this.recover.t = Math.min(1, this.recover.t + dt / .6);
+            const e = this.recover.t * this.recover.t * (3 - 2 * this.recover.t);
+            this.mesh.position.lerpVectors(this.recover.from, this.mesh.position, e);
+            if (this.recover.t >= 1) this.recover = null;
+        }
         this.bodyGroup.position.y = THREE.MathUtils.lerp(this.bodyGroup.position.y, hop, Math.min(1, dt * 12));
         // Smooth turning at corners.
         let d = yaw - (this.yaw ?? yaw);
         while (d > Math.PI) d -= Math.PI * 2;
         while (d < -Math.PI) d += Math.PI * 2;
         this.yaw = (this.yaw ?? yaw) + d * Math.min(1, dt * 8);
-        this.mesh.rotation.y = this.yaw;
+        this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw);
         for (const leg of this.legs) leg.mesh.rotation.x = leg.base + (moving ? Math.sin(this.phase * 2) * 0.45 * leg.side : 0);
-        this.body.position.set(p.x, GROUND_Y, p.y);
+        this.body.position.copy(this.mesh.position);
+    }
+
+    // Kicked or run over: fly off in a tumble, land, complain, then walk
+    // back onto the sidewalk loop.
+    knock(dir, strength = 1, line = null) {
+        if (this.knocked && this.knocked.time < .25) return false;
+        const flat = new THREE.Vector3(dir.x, 0, dir.z);
+        if (flat.lengthSq() < 1e-4) flat.set(Math.random() - .5, 0, Math.random() - .5);
+        flat.normalize();
+        const k = THREE.MathUtils.clamp(strength, .6, 3);
+        this.knocked = {
+            vel: new THREE.Vector3(flat.x * 8 * k, 5 + 3 * k, flat.z * 8 * k),
+            axis: new THREE.Vector3(flat.z, 0, -flat.x), angle: 0, spin: 10 + 6 * k, time: 0, landed: false,
+        };
+        this.pause = 0;
+        const lines = line || OUCH;
+        this.say(lines[Math.floor(Math.random() * lines.length)]);
+        this.system.world.particles?.spawnPunchImpact?.(this.mesh.position, flat);
+        return true;
+    }
+
+    updateKnocked(dt) {
+        const k = this.knocked, p = this.mesh.position;
+        k.time += dt;
+        p.addScaledVector(k.vel, dt);
+        k.vel.y -= 34 * dt;
+        const ground = 0.5 + (this.onSidewalk(p) ? .12 : 0);
+        if (p.y <= ground) {
+            p.y = ground;
+            if (k.vel.y < -6) k.vel.y *= -0.3; else k.vel.y = 0; // small bounce
+            if (!k.landed && k.time > .15) { k.landed = true; k.target = Math.ceil(k.angle / (Math.PI * 2)) * Math.PI * 2; }
+            k.vel.x *= Math.max(0, 1 - dt * 4); k.vel.z *= Math.max(0, 1 - dt * 4);
+        }
+        if (k.landed) k.angle += (k.target - k.angle) * Math.min(1, dt * 8);
+        else k.angle += k.spin * dt;
+        _tq.setFromAxisAngle(k.axis, k.angle);
+        this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw ?? 0).premultiply(_tq);
+        this.body.position.set(p.x, p.y, p.z);
+        if (k.landed && k.time > 1.3 && Math.abs(k.target - k.angle) < .05) {
+            // Back to the nearest point of our sidewalk loop (walk resumes there).
+            this.knocked = null;
+            this.recover = { from: p.clone(), t: 0 };
+            this.u = this.nearestU(p);
+            this.pause = 1.2;
+            this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw ?? 0);
+        }
+    }
+
+    onSidewalk(p) {
+        const lx = Math.abs(p.x - this.block.x), lz = Math.abs(p.z - this.block.z);
+        return lx < CITY.block / 2 && lz < CITY.block / 2;
+    }
+
+    nearestU(p) {
+        const lx = THREE.MathUtils.clamp(p.x - this.block.x, -LOOP_HALF, LOOP_HALF);
+        const lz = THREE.MathUtils.clamp(p.z - this.block.z, -LOOP_HALF, LOOP_HALF);
+        if (Math.abs(lx) >= Math.abs(lz)) return lx > 0 ? SIDE + lz + LOOP_HALF : 3 * SIDE + (LOOP_HALF - lz);
+        return lz < 0 ? lx + LOOP_HALF : 2 * SIDE + (LOOP_HALF - lx);
     }
 
     say(text) {
@@ -154,6 +223,7 @@ class Npc {
     }
 
     update(dt, player) {
+        if (this.knocked) { this.updateKnocked(dt); return; }
         if (this.pause > 0) this.pause -= dt;
         else {
             this.u += this.dir * this.speed * dt;
@@ -181,6 +251,8 @@ class Npc {
     }
 }
 
+export { HIT_BY_CAR };
+
 export class NpcSystem {
     constructor(world) {
         this.world = world;
@@ -202,6 +274,21 @@ export class NpcSystem {
         });
         const list = options.length ? options : this.blocks;
         return list[Math.floor(Math.random() * list.length)];
+    }
+
+    // Called from the player's kick. Returns true if any NPC was hit.
+    kick(position, direction, radius) {
+        let hit = false;
+        for (const npc of this.npcs) {
+            if (!npc.active || !npc.mesh.visible) continue;
+            const d = npc.mesh.position.distanceTo(position);
+            if (d < radius + .6) {
+                const away = npc.mesh.position.clone().sub(position).setY(0);
+                const dir = direction.clone().setY(0).normalize().multiplyScalar(.7).add(away.normalize().multiplyScalar(.3));
+                hit = npc.knock(dir, 1.2) || hit;
+            }
+        }
+        return hit;
     }
 
     update(dt) {
