@@ -1019,3 +1019,64 @@ body.in-garage #interact-btn, body.in-garage .interact-button { display: none !i
     #garage-ui .gx-sw button { width: 24px; height: 24px; }
     #garage-ui .gx-stks { grid-template-columns: repeat(5, 1fr); }
 }
+
+/* ---------- UNIHOP store ---------- */
+#store-ui {
+    position: fixed; right: 14px; top: 14px; bottom: 14px; z-index: 2300; width: 360px; box-sizing: border-box;
+    display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: hidden;
+    background: #ffffff; color: var(--ink); border: 3px solid var(--ink); border-radius: 22px; box-shadow: 5px 5px 0 var(--ink); font-family: var(--hud-font);
+}
+#store-ui[hidden] { display: none; }
+#store-ui .sx-head { display: flex; align-items: center; gap: 10px; }
+#store-ui .sx-logo { background: #e8202a; color: #fff; font: 900 12px/1.05 "Arial Black", var(--hud-font); padding: 6px 7px; border-radius: 6px; text-align: center; }
+#store-ui .sx-title { flex: 1; font: 900 20px var(--hud-font); line-height: 1; }
+#store-ui .sx-title small { display: block; font: 700 11px var(--hud-font); opacity: .6; margin-top: 3px; }
+#store-ui .sx-cash { font: 900 15px var(--hud-font); background: #45d36a; color: #fff; border: 2px solid var(--ink); border-radius: 10px; padding: 2px 9px; }
+#store-ui .sx-tabs { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+#store-ui .sx-tabs button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 0; font: 900 17px var(--hud-font); background: #f4f2ee; border: 2px solid var(--ink); border-radius: 10px; cursor: pointer; color: var(--ink); }
+#store-ui .sx-tabs button span { font-size: 9px; }
+#store-ui .sx-tabs button.on { background: #e8202a; color: #fff; box-shadow: 2px 2px 0 var(--ink); }
+#store-ui .sx-body { flex: 1; overflow-y: auto; padding-right: 4px; }
+#store-ui .sx-count { margin: 0 0 6px; font: 800 11px var(--hud-font); opacity: .6; text-transform: uppercase; letter-spacing: .04em; }
+#store-ui h3 { margin: 8px 0 4px; font: 900 13px var(--hud-font); }
+#store-ui .sx-lines, #store-ui .sx-pats { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+#store-ui .sx-chip { font: 900 12px var(--hud-font); border: 2px solid var(--ink); border-radius: 10px; padding: 4px 8px; background: #fff; cursor: pointer; color: var(--ink); text-align: left; }
+#store-ui .sx-chip small { display: block; font: 700 10px var(--hud-font); opacity: .6; }
+#store-ui .sx-chip.small { padding: 3px 7px; font-size: 11px; }
+#store-ui .sx-chip.small small { display: inline; }
+#store-ui .sx-chip.on { background: var(--ink); color: #fff; }
+#store-ui .sx-sw { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin-bottom: 10px; }
+#store-ui .sx-sw button { aspect-ratio: 1; border-radius: 8px; border: 3px solid var(--ink); background: var(--c); cursor: pointer; padding: 0; }
+#store-ui .sx-sw button.on { outline: 3px solid #e8202a; outline-offset: 2px; }
+#store-ui .sx-tag { border: 3px solid var(--ink); border-radius: 14px; padding: 9px 11px; background: #fff8f0; box-shadow: 3px 3px 0 var(--ink); }
+#store-ui .sx-tag-top { display: flex; justify-content: space-between; gap: 6px; font-size: 14px; }
+#store-ui .sx-tag-top span { font: 800 11px var(--hud-font); opacity: .7; white-space: nowrap; }
+#store-ui .sx-tag-line { font: 700 12px var(--hud-font); margin: 3px 0 8px; }
+#store-ui .sx-tag-btns { display: flex; gap: 6px; }
+#store-ui .sx-tag-btns button, #store-ui .sx-views button, #store-ui .sx-leave { font: 900 13px var(--hud-font); border: 2px solid var(--ink); border-radius: 10px; padding: 7px 12px; cursor: pointer; background: #f4f2ee; color: var(--ink); }
+#store-ui .sx-buy { background: #e8202a !important; color: #fff !important; flex: 1; }
+#store-ui .sx-wear { background: var(--teal) !important; color: #fff !important; flex: 1; }
+#store-ui .sx-wear.on { background: #45d36a !important; }
+#store-ui button:disabled { opacity: .5; cursor: default; }
+#store-ui .sx-hint { font: 700 11px var(--hud-font); opacity: .65; margin: 8px 0 0; }
+#store-ui .sx-list { display: flex; flex-direction: column; gap: 4px; }
+#store-ui .sx-item { display: flex; align-items: center; gap: 7px; text-align: left; font: 800 12px var(--hud-font); border: 2px solid var(--ink); border-radius: 10px; padding: 5px 8px; background: #fff; cursor: pointer; color: var(--ink); }
+#store-ui .sx-item i { width: 16px; height: 16px; border-radius: 4px; border: 2px solid var(--ink); background: var(--c); flex: none; }
+#store-ui .sx-item small { opacity: .6; margin-left: auto; }
+#store-ui .sx-item.on { background: #e9fde9; }
+#store-ui .sx-outfit { display: flex; align-items: center; gap: 5px; font: 800 11px var(--hud-font); }
+#store-ui .sx-outfit small { opacity: .6; margin-right: 2px; }
+#store-ui .sx-outfit span { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; border: 2px dashed #c9c4bb; font-size: 14px; opacity: .45; }
+#store-ui .sx-outfit span.on { border: 2px solid var(--ink); background: var(--c); opacity: 1; }
+#store-ui .sx-views { display: flex; gap: 4px; }
+#store-ui .sx-views button { flex: 1; padding: 5px 0; font-size: 11px; }
+#store-ui .sx-views button.on { background: var(--ink); color: #fff; }
+#store-ui .sx-leave { box-shadow: 2px 2px 0 var(--ink); }
+@media (orientation: landscape) and (max-height: 520px) {
+    #store-ui { width: 290px; right: 8px; top: 8px; bottom: 8px; padding: 8px; gap: 5px; border-radius: 16px; }
+    #store-ui .sx-title { font-size: 15px; }
+    #store-ui .sx-tabs button { font-size: 13px; padding: 3px 0; }
+    #store-ui .sx-tabs button span { display: none; }
+    #store-ui .sx-sw { grid-template-columns: repeat(8, 1fr); gap: 4px; }
+    #store-ui .sx-hint, #store-ui .sx-count { display: none; }
+}

@@ -143,7 +143,7 @@ export class Input {
             this.modeButton.textContent = this.pointerLocked ? 'Cursor mode · V / Esc' : 'Play mode · V';
             this.reticle.hidden = this.blocked || !(this.pointerLocked || (this.isMobile && this.playing));
         });
-        this.panelSelector = '.panel-overlay, #profile-modal, #dm-chat-panel, #emote-wheel.active, #friend-list-overlay, #profile-editor-overlay, #drawing-modal, #note-creator-modal, #note-viewer-modal, #login-modal, #settings-overlay.visible, #offline-overlay.visible, #death-screen.active, #controls-panel, .lil-gui, #pack-panel, #garage-ui';
+        this.panelSelector = '.panel-overlay, #profile-modal, #dm-chat-panel, #emote-wheel.active, #friend-list-overlay, #profile-editor-overlay, #drawing-modal, #note-creator-modal, #note-viewer-modal, #login-modal, #settings-overlay.visible, #offline-overlay.visible, #death-screen.active, #controls-panel, .lil-gui, #pack-panel, #garage-ui, #store-ui';
         new MutationObserver(records => {
             if (records.some(r => r.target instanceof Element && r.target.matches(this.panelSelector.replace(/\.active|\.visible/g, '')))) this.syncUIState();
         }).observe(document.body, {subtree:true,attributes:true,attributeFilter:['style','class','hidden']});
@@ -166,9 +166,9 @@ export class Input {
         if (this.mobileUI) this.mobileUI.style.pointerEvents = this.blocked ? 'none' : '';
     }
 
-    setInteractionAvailable(available, riding) {
+    setInteractionAvailable(available, riding, label = null) {
         this.interactButton.hidden = !available;
-        const text = riding ? 'Dismount · E' : 'Mount · E';
+        const text = label || (riding ? 'Dismount · E' : 'Mount · E');
         if (this.interactButton.textContent !== text) this.interactButton.textContent = text;
     }
 

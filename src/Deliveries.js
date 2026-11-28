@@ -122,6 +122,8 @@ export class Deliveries {
             this.world.localFrog?.setVest?.(!!this.upgrades.vest);
             if (!this.world.garage?.inside) this.world.myScooter?.applyLook(this.upgrades._ride);
             else this.world.garage.render();
+            if (!this.world.store?.inside) this.world.localFrog?.setFit?.(this.upgrades._fit || {});
+            else this.world.store.render();
             this.streak = st.upgrades?._streak || 0;
             this.smooth = !!st.upgrades?._smooth;
             this.shop = st.shop || {};

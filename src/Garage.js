@@ -16,7 +16,9 @@ import { PAINTS, LIGHTS, ADDONS, STICKERS, MAX_STICKERS, BAG, fullLook } from '.
 import { money, APP_NAME } from './Deliveries.js';
 
 export const GARAGE = { x: 0, y: 0, z: -1500, w: 16, d: 12, h: 5.4 };
-export const inGarageZone = (p) => !!p && Math.abs(p.x - GARAGE.x) < 30 && Math.abs(p.z - GARAGE.z) < 30;
+export const STORE_ROOM = { x: 0, y: 0, z: -1750, w: 24, d: 18, h: 7.5 };
+// Inside any interior (your garage, the UNIHOP store): hidden from other players.
+export const inGarageZone = (p) => !!p && Math.abs(p.x) < 40 && ((Math.abs(p.z - GARAGE.z) < 30) || Math.abs(p.z - STORE_ROOM.z) < 30);
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TABS = [['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];

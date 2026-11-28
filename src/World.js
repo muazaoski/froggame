@@ -1414,6 +1414,7 @@ transform - origin: right center;
         if (outside) this.npcs?.update(dt);
         if (outside) this.police?.update(dt);
         this.garage?.update(dt);
+        this.store?.update(dt);
         this.blood?.update(dt);
         this.updateHealth(dt);
         if (outside) this.minimap?.update(dt);
@@ -1513,6 +1514,8 @@ transform - origin: right center;
                     this.localFrog.currentScooter.dismount();
                     this.showToast("Dismounted! 🐸");
                 }
+            } else if (this.store?.nearDoor(this.localFrog?.body?.position)) {
+                this.store.enter();
             } else {
                 // Try to mount a nearby scooter
                 this.tryMountScooter();
@@ -1713,6 +1716,9 @@ transform - origin: right center;
 
     checkScooterSpawnZones(input) {
         if (this.inGarage) { input?.setInteractionAvailable(false, false); return; }
+        // At the UNIHOP doors: go in.
+        const lf = this.localFrog;
+        if (lf && !lf.isRidingScooter && this.store?.nearDoor(lf.body?.position)) { input?.setInteractionAvailable(true, false, 'Enter UNIHOP · E'); return; }
         let available = !!this.localFrog?.isRidingScooter;
         input?.setInteractionAvailable(available, available);
         if (!this.localFrog || !this.localFrog.mesh) return;

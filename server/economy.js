@@ -53,7 +53,28 @@ function sanitizeRide(raw, up) {
         })) : undefined,
     };
 }
-const lookOf = (w) => ({ vest: !!w.upgrades.vest, ride: w.upgrades._ride ? sanitizeRide(w.upgrades._ride, w.upgrades) : null });
+// ---- UNIHOP clothes: ids are "type.pattern.colour" from fits.json ----
+const FITS = require('./fits.json');
+const BASE_COLORS = Array.from({ length: 16 }, (_, i) => i);
+function fitItem(id) {
+    if (typeof id !== 'string' || id.length > 40) return null;
+    const [type, pattern, c] = id.split('.');
+    const t = Object.prototype.hasOwnProperty.call(FITS.types, type) ? FITS.types[type] : null;
+    const color = Number(c);
+    if (!t || !Object.prototype.hasOwnProperty.call(t.patterns, pattern) || !Number.isInteger(color) || !(t.colors || BASE_COLORS).includes(color)) return null;
+    return { id, type, pattern, color, slot: t.slot, price: t.price + t.patterns[pattern], name: t.name };
+}
+const MAX_CLOSET = 400;
+function sanitizeFit(raw, closet) {
+    const own = new Set(closet || []), out = {};
+    for (const slot of Object.keys(FITS.slots)) {
+        const id = raw && typeof raw === 'object' ? raw[slot] : null;
+        const it = fitItem(id);
+        if (it && it.slot === slot && own.has(id)) out[slot] = id;
+    }
+    return out;
+}
+const lookOf = (w) => ({ vest: !!w.upgrades.vest, ride: w.upgrades._ride ? sanitizeRide(w.upgrades._ride, w.upgrades) : null, fit: sanitizeFit(w.upgrades._fit, w.upgrades._closet) });
 
 const NEAR = 9;                 // metres: server position must be this close to the door
 const MIN_GAP_MS = 8000;        // at most one delivery every 8 s
@@ -238,6 +259,35 @@ function attach(io, db, { auth, players }) {
             if (itemId === 'vest' || item.part) shareLook(s);
         });
 
+        // UNIHOP: buy an item into your closet (once), then wear what you own.
+        socket.on('econ:fitbuy', (id, cb) => {
+            const s = session(), reply = typeof cb === 'function' ? cb : () => {};
+            const it = fitItem(id);
+            if (!s || !it) return reply({ ok: false, error: 'Unknown item' });
+            const w = load(s), closet = Array.isArray(w.upgrades._closet) ? w.upgrades._closet : [];
+            if (closet.includes(id)) return reply({ ok: false, error: 'Already yours' });
+            if (closet.length >= MAX_CLOSET) return reply({ ok: false, error: 'Closet full' });
+            if (w.money < it.price) return reply({ ok: false, error: 'Not enough cash' });
+            w.money -= it.price;
+            w.upgrades._closet = [...closet, id];
+            save(s, w);
+            q.log.run(s.owner, s.userId, -it.price, `UNIHOP · ${it.name}`, 'purchase');
+            reply({ ok: true, id, price: it.price });
+            socket.emit('econ:state', state(s));
+        });
+        socket.on('econ:fit', (fit, cb) => {
+            const s = session(), reply = typeof cb === 'function' ? cb : () => {};
+            if (!s) return reply({ ok: false });
+            const now = Date.now();
+            if (now - (s.lastFit || 0) < 300) return reply({ ok: false, error: 'Too fast' });
+            s.lastFit = now;
+            const w = load(s);
+            w.upgrades._fit = sanitizeFit(fit, w.upgrades._closet);
+            save(s, w);
+            shareLook(s);
+            reply({ ok: true, fit: w.upgrades._fit });
+        });
+
         socket.on('econ:leaderboard', (cb) => {
             if (typeof cb !== 'function') return;
             const s = session(), week = weekStartUtc();
@@ -253,4 +303,4 @@ function attach(io, db, { auth, players }) {
     });
 }
 
-module.exports = { attach, SHOP, sanitizeRide };
+module.exports = { attach, SHOP, sanitizeRide, sanitizeFit, fitItem };

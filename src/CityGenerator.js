@@ -659,6 +659,9 @@ export class CityGenerator {
         for (const [x, z, w, d] of [[0, -D / 2, W, .4], [0, D / 2, W, .4], [-W / 2, 0, .4, D], [W / 2, 0, .4, D]]) f.put('detail', x, H + .4, z0 + z, w, .8, d, color);
         // Shopfront.
         const front = z0 + D / 2;
+        // The UNIHOP flagship: the tower on the plaza's north side, facing it.
+        const flagship = !this.unihop && ctx.i === 0 && ctx.j === -1 && ry === 0;
+        if (flagship) return this.buildUnihopFront(f, ctx, index, ry, W, H, front, z0, D, floors, fh);
         const isFood = this.chance(downtown ? .7 : .5);
         const [name, signColor] = isFood ? RESTAURANTS[this.restaurantIndex++ % RESTAURANTS.length] : SHOPS[this.shopIndex++ % SHOPS.length];
         f.put('trim', 0, 1.6, front + .05, W - 1.5, 2.8, .12, P.glassLight);
@@ -709,6 +712,32 @@ export class CityGenerator {
         const [dx, dz] = f.to(W * .3, front + 1.4);
         const entry = { id: this.restaurants.length + this.shops.length + 1, name, address: this.address(ctx, ry, index), door: { x: dx, z: dz }, block: [ctx.i, ctx.j] };
         (isFood ? this.restaurants : this.shops).push(entry);
+    }
+
+    // UNIHOP (clothes): a tall glass front lit up like a lantern, a long red
+    // sign, the square red logo up the corner and a logo box on the roof.
+    buildUnihopFront(f, ctx, index, ry, W, H, front, z0, D, floors, fh) {
+        const RED = 0xe8202a;
+        const logo = this.atlas.region('unihop-logo', 4, (g, x, y, w, h) => drawUnihopLogo(g, x, y, w, h));
+        // two-storey glass front with white mullions
+        f.put('trim', 0, 3.2, front + .05, W - .8, 6, .12, P.glassLight);
+        f.glow(0, 3.2, front + .115, W - 1, 5.8, .008, 0, 1);
+        for (let x = -W / 2 + .6; x < W / 2; x += 2.2) f.put('trim', x, 3.2, front + .12, .18, 6, .1, P.white);
+        f.put('trim', 0, 3.3, front + .12, W - .8, .2, .1, P.white);
+        f.put('trim', 0, 1.35, front + .14, 2.4, 2.6, .1, RED);                       // big red doors
+        f.put('trim', 0, 6.6, front + .2, W - .6, 1.2, .3, RED);                       // sign band
+        f.plane(this.atlas.sign('UNIHOP', RED, P.white, 'LIFEHOP · CLOTHES FOR FROGS'), 0, 6.6, front + .37, Math.min(10, W - 2), Math.min(10, W - 2) / 4);
+        f.plane(logo, W / 2 - 2.4, 10.2, front + .14, 3.6, 3.6);                       // square logo up the corner
+        { const [sx, sz] = f.to(0, front + 3); this.lightSpots.push([sx, sz, W * .8, '255,235,225', 1]); }
+        // rooftop logo cube
+        f.put('detail', 0, H + 2.4, z0, 4.4, 4.4, 4.4, RED);
+        f.plane(logo, 0, H + 2.4, z0 + 2.22, 4.2, 4.2);
+        for (const x of [-1.6, 1.6]) f.put('cyl', x, H + .1, z0, .3, .4, .3, P.ink);
+        // windows above the shop
+        for (let k = 3; k < floors; k++) this.facadeWindows(f, 0, z0, W, D, k * fh + 3, P.glass, P.white, k);
+        const [dx, dz] = f.to(0, front + 1.4);
+        this.unihop = { id: 9001, name: 'UNIHOP', address: this.address(ctx, ry, index), door: { x: dx, z: dz }, block: [ctx.i, ctx.j], facing: ry };
+        this.shops.push(this.unihop);
     }
 
     facadeWindows(f, x0, z0, W, D, y, glass, trim, floor) {
@@ -1095,4 +1124,21 @@ export class CityGenerator {
             }
         }
     }
+}
+
+// The UNIHOP logo: a red square with the name stacked in white (and two
+// little frog eyes peeking over the top edge, because it's a frog shop).
+export function drawUnihopLogo(g, x, y, w, h) {
+    const s = Math.min(w, h), ox = x + (w - s) / 2, oy = y + (h - s) / 2;
+    g.fillStyle = '#e8202a';
+    g.beginPath(); g.roundRect(ox + s * .04, oy + s * .14, s * .92, s * .84, s * .06); g.fill();
+    for (const ex of [.32, .68]) {
+        g.fillStyle = '#e8202a'; g.beginPath(); g.arc(ox + s * ex, oy + s * .16, s * .12, Math.PI, 0); g.fill();
+        g.fillStyle = '#ffffff'; g.beginPath(); g.arc(ox + s * ex, oy + s * .15, s * .07, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#15131c'; g.beginPath(); g.arc(ox + s * ex, oy + s * .15, s * .035, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `900 ${s * .3}px "Arial Black", Outfit, Arial, sans-serif`;
+    g.fillText('UNI', ox + s / 2, oy + s * .4);
+    g.fillText('HOP', ox + s / 2, oy + s * .74);
 }

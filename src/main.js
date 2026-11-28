@@ -32,6 +32,7 @@ import { installPopupDismiss } from './PopupDismiss.js';
 import { installTooltips } from './Tooltips.js';
 import { setupMobileGate, setupServiceWorker } from './MobileGate.js';
 import { Garage } from './Garage.js';
+import { Store } from './Store.js';
 
 // Phones/tablets: installed app (PWA) + landscape only. Service worker in production.
 setupMobileGate();
@@ -2207,6 +2208,9 @@ function setupPoseEditor(frog) {
         // Your garage (Home on the phone): personal scooter customisation.
         world.garage = new Garage(world, world.deliveries);
         world.garage.bindPointer();
+        // UNIHOP, the clothes shop on the plaza.
+        world.store = new Store(world, world.deliveries);
+        world.store.bindPointer();
         setupBloodToggle(world);
         setupSkyOptions(world);
         setupSettingsTabs();

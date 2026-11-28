@@ -7,6 +7,7 @@ import { MeshoptDecoder } from 'three-stdlib';
 import { Config } from './Config.js';
 import { Scooter } from './Scooter.js';
 import { toonFromStandard, toonMaterial } from './ToonStyle.js';
+import { buildPiece, SLOTS, itemInfo } from './Fits.js';
 
 // Shared objects for efficient target acquisition
 const _raycaster = new THREE.Raycaster();
@@ -258,6 +259,7 @@ export class Frog {
     }
 
     update(dt, input, lookTarget, cameraOrbitAngle = 0, isPlacing = false) {
+        this.updateFit(dt);
         // POSER MODE or DRAWING MODE: Skip all physics/animation updates if enabled
         if (this.isPoserMode || this.isDrawingPose) return;
 
@@ -1236,8 +1238,44 @@ export class Frog {
     applyLook(look) {
         if (!look) return;
         this.setVest(!!look.vest);
+        this.setFit(look.fit || {});
         this.rideLook = look.ride || null;
         if (this.remoteScooter && this.rideLook) this.remoteScooter.applyLook(this.rideLook);
+    }
+
+    // UNIHOP outfit: one piece per slot (see Fits.js). Shoes ride on the legs.
+    setFit(fit) {
+        this.fit = { ...(fit || {}) };
+        this.fitParts ||= {};
+        for (const slot of SLOTS) {
+            const id = this.fit[slot] || null, cur = this.fitParts[slot];
+            // Shoes wait for the leg meshes (the model loads async the first time).
+            if (cur?.id === id && !(cur.onLegs && !cur.attached)) continue;
+            if (cur) { cur.group.removeFromParent(); for (const s of cur.onLegs || []) s.removeFromParent(); delete this.fitParts[slot]; }
+            if (!id) continue;
+            const piece = buildPiece(id);
+            if (!piece) continue;
+            this.bodyMesh.add(piece.group);
+            if (piece.onLegs) {
+                const legs = [this.leftLeg, this.rightLeg];
+                if (legs[0] && legs[1]) {
+                    this.mesh.updateMatrixWorld(true);
+                    piece.onLegs.forEach((shoe, i) => { this.bodyMesh.add(shoe); shoe.updateMatrixWorld(true); legs[i].attach(shoe); });
+                    piece.attached = true;
+                }
+            }
+            this.fitParts[slot] = piece;
+        }
+        this.fitVest();
+    }
+
+    updateFit(dt) {
+        const parts = this.fitParts;
+        if (!parts) return;
+        this._fitT = (this._fitT || 0) + dt;
+        const v = this.body?.velocity, speed = this.isRidingScooter ? Math.abs(this.currentScooter?.velocity || 0) : v ? Math.hypot(v.x, v.z) : (this.remoteVelocity?.length?.() || 0);
+        for (const slot in parts) parts[slot].update?.(dt, this._fitT, speed);
+        if (parts.feet && !parts.feet.attached && this.leftLeg) this.setFit(this.fit);
     }
 
     // Hi-Vis Vest (shop upgrade): fluoro yellow wrap, open at the front so
@@ -1271,6 +1309,15 @@ export class Frog {
             this.vest = v;
         }
         this.vest.visible = true;
+        this.fitVest();
+    }
+
+    // The vest goes over whatever top you wear (a puffer is bulkier).
+    fitVest() {
+        if (!this.vest) return;
+        const t = itemInfo(this.fit?.top)?.type;
+        const k = t === 'puffer' ? 1.12 : t === 'hoodie' || t === 'blazer' || t === 'flannel' ? 1.075 : t ? 1.035 : 1;
+        this.vest.scale.set(k, 1, k);
     }
 
     applyColor(model) {
