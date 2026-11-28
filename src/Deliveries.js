@@ -119,7 +119,7 @@ export class Deliveries {
             this.wallet.setState(st);
             this.stats = { done: st.deliveries || 0, earned: st.earned || 0 };
             this.upgrades = st.upgrades || {};
-            this.world.localFrog?.setVest?.(!!this.upgrades.vest);
+            this.world.localFrog?.setVest?.(this.vestOn);
             if (!this.world.garage?.inside) this.world.myScooter?.applyLook(this.upgrades._ride);
             else this.world.garage.render();
             if (!this.world.store?.inside) this.world.localFrog?.setFit?.(this.upgrades._fit || {});
@@ -147,6 +147,15 @@ export class Deliveries {
     }
 
     // Upgrade effects (levels come from the server).
+    // Wearing the Hi-Vis Vest: owned and not switched off.
+    get vestOn() { return !!this.upgrades?.vest && !this.upgrades?._vestOff; }
+    setVestOn(on) {
+        if (!this.upgrades?.vest) return;
+        if (on) delete this.upgrades._vestOff; else this.upgrades._vestOff = 1; // instant locally
+        this.world.localFrog?.setVest?.(this.vestOn);
+        this.socket?.emit('econ:vest', !!on);
+    }
+
     get effects() {
         const u = this.upgrades || {};
         return {
@@ -254,7 +263,7 @@ export class Deliveries {
         const j = this.job, p = this.player();
         // Wear the Hi-Vis Vest you own (also after a respawn / late frog load).
         const me = this.world.localFrog;
-        if (me && !!this.upgrades.vest !== !!me.vest?.visible) me.setVest?.(!!this.upgrades.vest);
+        if (me && this.vestOn !== !!me.vest?.visible) me.setVest?.(this.vestOn);
         this.updateBeacon(dt);
         this.hudTimer = (this.hudTimer || 0) - dt;
         const hudDue = this.hudTimer <= 0;

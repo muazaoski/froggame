@@ -353,6 +353,7 @@ export class Garage {
             }
             case 'buy': return this.buy(arg);
             case 'upgrade': return this.buyUpgrade(arg);
+            case 'vest': this.deliveries.setVestOn(!this.deliveries.vestOn); return this.render();
             case 'sticker': this.sticker = arg; return this.render();
             case 'size': this.stickerSize = Math.max(.6, Math.min(1.7, this.stickerSize + (arg === '+' ? .15 : -.15))); return this.render();
             case 'undo': L.stickers.pop(); return this.changed();
@@ -403,8 +404,9 @@ export class Garage {
                     const it = shop[id], lvl = up[id] || 0, max = it.prices.length, done = !it.consumable && lvl >= max;
                     const price = it.prices[it.consumable ? 0 : Math.min(lvl, max - 1)];
                     const dots = it.consumable ? '' : `<span class="gx-dots">${Array.from({ length: max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('')}</span>`;
+                    const wear = id === 'vest' && lvl ? `<button type="button" class="gx-toggle ${this.deliveries.vestOn ? 'on' : ''}" data-g="vest">${this.deliveries.vestOn ? 'Wearing ✓' : 'Not wearing'}</button>` : '';
                     return `<div class="gx-part ${done ? 'owned' : ''}"><div class="gx-part-top"><b>${it.icon} ${esc(it.name)}</b>${dots}</div><p>${esc(it.desc)}</p>
-                        <button type="button" class="gx-buy" data-g="upgrade" data-arg="${id}" ${done || cash < price ? 'disabled' : ''}>${done ? 'MAXED' : `${it.consumable ? 'Buy' : lvl ? 'Upgrade' : 'Buy'} · ${money(price)}`}</button></div>`;
+                        ${wear || `<button type="button" class="gx-buy" data-g="upgrade" data-arg="${id}" ${done || cash < price ? 'disabled' : ''}>${done ? 'MAXED' : `${it.consumable ? 'Buy' : lvl ? 'Upgrade' : 'Buy'} · ${money(price)}`}</button>`}</div>`;
                 }).join('');
                 return rows ? `<h3>${esc(title)}</h3>${rows}` : '';
             }).join('') || '<p class="gx-hint">Loading the upgrades…</p>';

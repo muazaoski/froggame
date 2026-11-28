@@ -342,6 +342,7 @@ export class Store {
                 const cols = FITS.types[this.type].colors || Array.from({ length: 16 }, (_, i) => i); this.color = cols[Math.floor(Math.random() * cols.length)];
                 this.tryOn(); return this.render();
             }
+            case 'vest': this.deliveries.setVestOn(!this.deliveries.vestOn); return this.render();
             case 'leave': return this.leave();
         }
     }
@@ -364,7 +365,8 @@ export class Store {
         let body = '';
         if (this.slot === 'closet') {
             const mine = this.closet.map(itemInfo).filter(Boolean);
-            body = `<p class="sx-count">${mine.length} item${mine.length === 1 ? '' : 's'} in your closet</p>` + (mine.length ? SLOTS.map(slot => {
+            const vest = this.deliveries.upgrades?.vest ? `<h3>🦺 Hi-Vis Vest</h3><div class="sx-list"><button type="button" class="sx-item ${this.deliveries.vestOn ? 'on' : ''}" data-s="vest"><i style="--c:#d4ff2a"></i>${this.deliveries.vestOn ? 'Wearing it' : 'Not wearing it'} <small>tap to switch</small></button></div>` : '';
+            body = `<p class="sx-count">${mine.length} item${mine.length === 1 ? '' : 's'} in your closet</p>` + vest + (mine.length ? SLOTS.map(slot => {
                 const list = mine.filter(i => i.slot === slot);
                 if (!list.length) return '';
                 return `<h3>${FITS.slots[slot].icon} ${FITS.slots[slot].name}</h3><div class="sx-list">${list.map(i => `<button type="button" class="sx-item ${this.wearing[slot] === i.id ? 'on' : ''}" data-s="wear" data-arg="${i.id}"><i style="--c:${i.hex}"></i>${esc(i.name)} <small>${esc(i.colorName)}</small></button>`).join('')}</div>`;

@@ -74,7 +74,7 @@ function sanitizeFit(raw, closet) {
     }
     return out;
 }
-const lookOf = (w) => ({ vest: !!w.upgrades.vest, ride: w.upgrades._ride ? sanitizeRide(w.upgrades._ride, w.upgrades) : null, fit: sanitizeFit(w.upgrades._fit, w.upgrades._closet) });
+const lookOf = (w) => ({ vest: !!w.upgrades.vest && !w.upgrades._vestOff, ride: w.upgrades._ride ? sanitizeRide(w.upgrades._ride, w.upgrades) : null, fit: sanitizeFit(w.upgrades._fit, w.upgrades._closet) });
 
 const NEAR = 9;                 // metres: server position must be this close to the door
 const MIN_GAP_MS = 8000;        // at most one delivery every 8 s
@@ -273,6 +273,18 @@ function attach(io, db, { auth, players }) {
             save(s, w);
             q.log.run(s.owner, s.userId, -it.price, `UNIHOP · ${it.name}`, 'purchase');
             reply({ ok: true, id, price: it.price });
+            socket.emit('econ:state', state(s));
+        });
+        // Hi-Vis Vest on or off (you keep owning it either way).
+        socket.on('econ:vest', (on, cb) => {
+            const s = session(), reply = typeof cb === 'function' ? cb : () => {};
+            if (!s) return reply({ ok: false });
+            const w = load(s);
+            if (!w.upgrades.vest) return reply({ ok: false, error: "You don't own a vest" });
+            if (on) delete w.upgrades._vestOff; else w.upgrades._vestOff = 1;
+            save(s, w);
+            shareLook(s);
+            reply({ ok: true, on: !!on });
             socket.emit('econ:state', state(s));
         });
         socket.on('econ:fit', (fit, cb) => {

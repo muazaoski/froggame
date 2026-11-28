@@ -929,7 +929,7 @@ export class TrafficSystem {
         const col = this._frogLum;
         // Hi-Vis Vest: retroreflective trim is picked out 2-4x farther at night
         // in road-safety studies; the game doubles the night sight distance.
-        const vest = !!this.world.deliveries?.upgrades?.vest;
+        const vest = !!this.world.deliveries?.vestOn; // only when you're actually wearing it
         let range = THREE.MathUtils.lerp(32, (13 + 22 * lamp + (riding ? 8 : 0)) * (vest ? 2 : 1), dark);
         range *= vest ? 1.15 : .85 + .3 * col;
         range *= (1 - .3 * env.rain - .15 * env.storm) * (1 - .55 * env.fog);
