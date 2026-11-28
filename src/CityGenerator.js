@@ -75,7 +75,7 @@ const _c = new THREE.Color();
 
 // Instances are bucketed into square chunks so frustum and shadow-camera
 // culling skip most of the city each frame.
-const CHUNK = 144;
+export const CHUNK = 96;
 class Batch {
     constructor(name, geometry, { castShadow = true, solid = false } = {}) {
         this.name = name; this.geometry = geometry; this.castShadow = castShadow; this.solid = solid;
@@ -83,7 +83,9 @@ class Batch {
     }
     add(x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0) {
         _o.position.set(x, y, z); _o.rotation.set(rx, ry, rz); _o.scale.set(sx, sy, sz); _o.updateMatrix();
-        const key = Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
+        // Very long pieces (sea walls, promenade, rails) span many chunks:
+        // keep them in an always-drawn bucket so distance culling can't drop them.
+        const key = Math.max(sx, sz) > CHUNK * .9 ? 'big' : Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
         let chunk = this.chunks.get(key);
         if (!chunk) this.chunks.set(key, chunk = { matrices: [], colors: [] });
         chunk.matrices.push(_o.matrix.clone()); chunk.colors.push(color);
@@ -103,6 +105,11 @@ class Batch {
             mesh.castShadow = this.castShadow; mesh.receiveShadow = true;
             mesh.computeBoundingSphere(); mesh.computeBoundingBox?.();
             mesh.userData.citySolid = this.solid;
+            if (key === 'big') mesh.userData.chunk = null;
+            else {
+                const [kx, kz] = key.split(',').map(Number);
+                mesh.userData.chunk = { x: (kx + .5) * CHUNK, z: (kz + .5) * CHUNK };
+            }
             meshes.push(mesh);
         }
         this.chunks.clear();
@@ -126,7 +133,12 @@ export class CityGenerator {
             cyl: new Batch('cyl', new THREE.CylinderGeometry(.5, .5, 1, 8)),
             ball: new Batch('ball', new THREE.IcosahedronGeometry(.5, 0)),
             cone: new Batch('cone', new THREE.ConeGeometry(.5, 1, 7)),
+            // Distant skyline/hills: always drawn, never fogged, no collision.
+            farBox: new Batch('farBox', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
+            farBall: new Batch('farBall', new THREE.IcosahedronGeometry(.5, 1), { castShadow: false }),
         };
+        this.chunkMeshes = [];
+        this.canopyMeshes = [];
         this.colliders = [];        // streamed static bodies {body, cell}
         this.alwaysBodies = [];
         this.cells = new Map();
@@ -260,12 +272,16 @@ export class CityGenerator {
         this.buildQuads(this.signQuads, toonMaterial({ map: this.atlas.texture }), 'City signs');
         this.buildQuads(this.decalQuads, toonMaterial({ map: this.atlas.texture, transparent: true, alphaTest: .4, depthWrite: true }), 'City graffiti');
         const material = toonMaterial();
+        const farMaterial = toonMaterial(); farMaterial.fog = false;
         this.stats = {};
         for (const [name, batch] of Object.entries(this.batches)) {
             this.stats[name] = batch.count;
-            for (const mesh of batch.build(material)) {
+            const far = name.startsWith('far');
+            for (const mesh of batch.build(far ? farMaterial : material)) {
                 this.group.add(mesh);
                 if (batch.solid) this.solidMeshes.push(mesh);
+                if (name === 'ball') this.canopyMeshes.push(mesh); // tree tops: swing anchors
+                if (!far) this.chunkMeshes.push(mesh);
             }
         }
         this.world.scene.add(this.group);
@@ -894,7 +910,7 @@ export class CityGenerator {
         // Wind turbines out at sea, like a postcard horizon.
         for (let k = 0; k < 9; k++) {
             const x = -380 + k * 95 + this.r(-20, 20), z = 560 + this.r(-40, 60), s = this.r(.9, 1.2);
-            this.batches.cyl.add(x, 22 * s - 3, z, 1.4 * s, 50 * s, 1.4 * s, P.white);
+            this.batches.farBox.add(x, 22 * s - 3, z, 1.4 * s, 50 * s, 1.4 * s, P.white);
             // Rotor = 3 blades + nose merged into one mesh (one draw call).
             const parts = [];
             for (let b = 0; b < 3; b++) {
@@ -904,7 +920,7 @@ export class CityGenerator {
             }
             parts.push(new THREE.SphereGeometry(1.3 * s, 10, 8).toNonIndexed());
             for (const part of parts) part.deleteAttribute('uv');
-            const hub = new THREE.Mesh(mergeGeometries(parts), this.turbineMaterial ||= toonMaterial({ color: P.white }));
+            const hub = new THREE.Mesh(mergeGeometries(parts), this.turbineMaterial ||= Object.assign(toonMaterial({ color: P.white }), { fog: false }));
             hub.position.set(x, 47 * s - 3, z + 1.2);
             this.group.add(hub);
             this.animated.push({ object: hub, speed: this.r(.5, .9) });
@@ -924,12 +940,12 @@ export class CityGenerator {
             const x = -560 + k * 28 + this.r(-6, 6), z = -CITY.edge - 50 - this.r(0, 140);
             const h = this.r(30, 110), w = this.r(14, 26);
             const color = this.pick([0xa9c7f2, 0xc4d6f5, 0xd9e4fb, 0xb8b2ee, 0xe6dcff]);
-            this.batches.solid.add(x, h / 2, z, w, h, w, color);
-            for (let y = 6; y < h - 4; y += 7) this.batches.flat.add(x, y, z + w / 2 + .05, w * .7, 1.4, .1, 0x8fb0e6);
+            this.batches.farBox.add(x, h / 2, z, w, h, w, color);
+            for (let y = 6; y < h - 4; y += 7) this.batches.farBox.add(x, y, z + w / 2 + .05, w * .7, 1.4, .1, 0x8fb0e6);
         }
         // Green hills on the far sides.
         for (const sx of [-1, 1]) for (let k = 0; k < 6; k++) {
-            this.batches.ball.add(sx * (CITY.edge + 90 + this.r(0, 120)), -10, -260 + k * 100, this.r(160, 240), this.r(60, 100), this.r(120, 180), this.pick([P.leaf, P.forest, 0x6cc25a]));
+            this.batches.farBall.add(sx * (CITY.edge + 90 + this.r(0, 120)), -10, -260 + k * 100, this.r(160, 240), this.r(60, 100), this.r(120, 180), this.pick([0x9ed98a, 0x86cf78, 0xa9e095]));
         }
     }
 

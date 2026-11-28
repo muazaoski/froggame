@@ -534,6 +534,7 @@ this.ppUniforms = {
         this.terrainMeshes.push(...this.city.groundMeshes, ...this.city.solidMeshes);
         this.wallMeshes = [];
         this.cameraBlockers = this.city.solidMeshes;
+        this.swingAnchors = [...this.city.solidMeshes, ...this.city.canopyMeshes];
         this.setupWaterMaterial(this.city.water);
         this.waterMeshes.push(this.city.water);
         this.city.updateStreaming([new THREE.Vector3(0, 0, 0)]);
@@ -1250,17 +1251,17 @@ transform - origin: right center;
         let dynamicDistance = this.cameraDistance;
         let cameraLerpSpeed = Config.cameraLerp;
 
-        if (this.localFrog.isSwinging && this.localFrog.body) {
-            // Get swing speed
-            const vel = this.localFrog.body.velocity;
-            const swingSpeed = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
-
-            // Zoom out when swinging fast (up to 30% more distance)
-            const zoomOutFactor = Math.min(swingSpeed * 0.02, 0.3);
-            dynamicDistance = this.cameraDistance * (1 + zoomOutFactor);
-
-            // Smoother camera follow during swing (less jerky)
-            cameraLerpSpeed = Config.cameraLerp * 0.6;
+        // Speed feel: pull back and widen the lens as the frog goes faster
+        // (swings, flings, falls); ease back to normal when slowing down.
+        const frogVel = this.localFrog.body?.velocity;
+        const speed = frogVel ? Math.hypot(frogVel.x, frogVel.y, frogVel.z) : 0;
+        const rush = THREE.MathUtils.clamp((speed - 10) / 28, 0, 1);
+        dynamicDistance = this.cameraDistance * (1 + rush * 0.35);
+        if (this.localFrog.isSwinging || rush > 0) cameraLerpSpeed = Math.max(Config.cameraLerp, 0.22);
+        const targetFov = (this.baseFov ??= this.camera.fov) + rush * Config.speedFovBoost;
+        if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+            this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4));
+            this.camera.updateProjectionMatrix();
         }
 
         // Calculate camera position based on orbit angles
@@ -1350,6 +1351,7 @@ transform - origin: right center;
         this.environment?.update();
         this.city?.update(dt);
         this.updateColliderStreaming();
+        this.updateChunkVisibility();
         // Step Physics
         this.physics.step(dt);
 
@@ -1531,6 +1533,31 @@ transform - origin: right center;
             setRatio(Math.min(max, current + 0.1));
             a.cooldown = 6;
         }
+    }
+
+    // Minecraft-style render distance: city chunks beyond Config.viewDistance
+    // are not drawn at all; fog (EnvironmentCycle) fades them out first.
+    updateChunkVisibility(force = false) {
+        const meshes = this.city?.chunkMeshes;
+        if (!meshes) return;
+        this._chunkFrame = (this._chunkFrame || 0) + 1;
+        if (!force && this._chunkFrame % 8 !== 0) return;
+        const cx = this.camera.position.x, cz = this.camera.position.z;
+        const reach = Config.viewDistance + 68; // + half a chunk diagonal
+        const reach2 = reach * reach;
+        for (const mesh of meshes) {
+            const c = mesh.userData.chunk;
+            if (!c) continue;
+            const dx = c.x - cx, dz = c.z - cz;
+            mesh.visible = dx * dx + dz * dz <= reach2;
+        }
+    }
+
+    setViewDistance(distance) {
+        Config.viewDistance = distance;
+        try { localStorage.setItem('unfrog-view-distance', String(distance)); } catch { /* storage denied */ }
+        this.updateChunkVisibility(true);
+        this.environment?.update();
     }
 
     updateColliderStreaming() {

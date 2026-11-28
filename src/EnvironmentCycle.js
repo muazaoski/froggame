@@ -41,7 +41,7 @@ export class EnvironmentCycle{
         this.skyBottom.value.setHex(0x3a2a7a).lerp(this.tint.setHex(0xbfe6ff),s.daylight).lerp(this.tint.setHex(0xffa27a),s.twilight*.55).lerp(this.tint.setHex(s.daylight>.5?0xc9d6e6:0x2c2a55),s.cloud*.45);
         this.skyTop.value.setHex(0x140f3d).lerp(this.tint.setHex(0x2f8de8),s.daylight).lerp(this.tint.setHex(0x7a5cd6),s.twilight*.45).lerp(this.tint.setHex(s.daylight>.5?0x7f9cc9:0x1c1a40),s.cloud*.5);
         this.skyTint.set(Config.skyTint);this.skyBottom.value.multiply(this.skyTint);this.skyTop.value.multiply(this.skyTint);
-        w.scene.background?.copy(this.skyBottom.value);if(w.scene.fog){w.scene.fog.color.copy(this.skyBottom.value);w.scene.fog.near=Config.fogEnabled?Math.max(0,Config.fogNear-s.cloud*8):100000;w.scene.fog.far=Config.fogEnabled?Math.max(w.scene.fog.near+.1,Config.fogFar-s.cloud*18):100001;}
+        w.scene.background?.copy(this.skyBottom.value);if(w.scene.fog){w.scene.fog.color.copy(this.skyBottom.value);const view=Config.viewDistance||Config.fogFar;w.scene.fog.near=Config.fogEnabled?Math.max(0,view*.45-s.cloud*20):100000;w.scene.fog.far=Config.fogEnabled?Math.max(w.scene.fog.near+.1,view*.97-s.cloud*20):100001;}
         w.ambientLight.intensity=Config.ambientIntensity*(.45+.55*s.daylight)*(1-.12*s.cloud);
         w.ambientLight.color.setHex(0x8c86e0).lerp(this.tint.setHex(0xffffff),s.daylight).multiply(this.ambientTint.set(Config.ambientColor));
         w.hemiLight.intensity=Config.hemiIntensity*(.4+.6*s.daylight);

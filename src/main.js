@@ -143,15 +143,36 @@ function initDevGUI() {
 
 
 
-    const physicsFolder = gui.addFolder('Physics');
-    physicsFolder.add(Config, 'gravity', -30, 0);
+    const physicsFolder = gui.addFolder('Physics / Gravity');
+    physicsFolder.add(Config, 'gravity', -80, 0).name('Gravity');
+    physicsFolder.add(Config, 'fallGravityMult', 1, 3, .05).name('Fall gravity ×');
+    physicsFolder.add(Config, 'lowJumpGravityMult', 1, 4, .05).name('Short-hop gravity ×');
+    physicsFolder.add(Config, 'maxFallSpeed', 10, 100).name('Max fall speed');
     physicsFolder.add(Config, 'friction', 0, 1);
     physicsFolder.add(Config, 'restitution', 0, 1);
 
     const moveFolder = gui.addFolder('Movement');
-    moveFolder.add(Config, 'moveSpeed', 100, 5000);
-    moveFolder.add(Config, 'jumpVelocity', 0, 20);
+    moveFolder.add(Config, 'moveSpeed', 2, 30).name('Run speed');
+    moveFolder.add(Config, 'jumpVelocity', 0, 30).name('Jump velocity');
+    moveFolder.add(Config, 'jumpCooldown', 0, 1, .01).name('Jump cooldown');
+    moveFolder.add(Config, 'airAccel', 0, 80).name('Air steering');
     moveFolder.add(Config, 'rotationSpeed', 1, 30);
+
+    const swingFolder = gui.addFolder('Web Swing 🕸️');
+    swingFolder.add(Config, 'swingRange', 15, 80).name('Anchor range');
+    swingFolder.add(Config, 'swingGravityMult', 1, 2.5, .05).name('Swing gravity ×');
+    swingFolder.add(Config, 'swingSteer', 0, 50).name('Steer accel');
+    swingFolder.add(Config, 'swingAssist', 0, 40).name('Forward drive');
+    swingFolder.add(Config, 'swingAttachShorten', .6, 1, .01).name('Rope pull-in');
+    swingFolder.add(Config, 'swingReelSpeed', 0, 60).name('Reel speed');
+    swingFolder.add(Config, 'swingGroundClearance', 0, 10).name('Ground clearance');
+    swingFolder.add(Config, 'swingLaunch', 0, 20).name('Launch pop');
+    swingFolder.add(Config, 'swingMaxSpeed', 20, 90).name('Max swing speed');
+    swingFolder.add(Config, 'swingReleaseBoost', 0, .6, .01).name('Release boost');
+    swingFolder.add(Config, 'swingReleaseBoostMax', 0, 25).name('Release boost cap');
+    swingFolder.add(Config, 'swingReleaseLift', 0, 15).name('Release lift');
+    swingFolder.add(Config, 'speedFovBoost', 0, 30).name('Speed FOV boost');
+    swingFolder.close();
 
     const animFolder = gui.addFolder('Animation');
     animFolder.add(Config, 'hopHeight', 0, 1);
@@ -233,8 +254,6 @@ function initDevGUI() {
             world.localFrog.laserLine.material.opacity = v;
         }
     });
-    tongueFolder.add(Config, 'tongueGrappleForce', 10, 300).name('Grapple Force');
-    tongueFolder.add(Config, 'tongueSwingForce', 10, 200).name('Swing Force');
     tongueFolder.add(Config, 'tongueGrabForce', 5, 100).name('Grab/Pull Force');
     tongueFolder.add(Config, 'tongueCooldown', 0, 2).name('Cooldown');
     tongueFolder.add(Config, 'tongueAngleWeight', 0, 1).name('Target Angle Weight');
@@ -536,6 +555,25 @@ function animate(time) {
             frog.updateRemote(dt);
         }
     });
+}
+
+// Render distance picker (Settings). Remembered per browser.
+function setupViewDistance(world) {
+    try {
+        const saved = Number(localStorage.getItem('unfrog-view-distance'));
+        if (saved >= 100 && saved <= 1000) Config.viewDistance = saved;
+    } catch { /* storage denied */ }
+    const group = document.getElementById('view-distance-options');
+    if (!group) return;
+    const sync = () => group.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', String(Number(b.dataset.distance) === Config.viewDistance)));
+    group.addEventListener('click', (e) => {
+        const button = e.target.closest('button[data-distance]');
+        if (!button) return;
+        world.setViewDistance(Number(button.dataset.distance));
+        sync();
+    });
+    sync();
+    world.updateChunkVisibility(true);
 }
 
 // --- LOGIN / AUTH LOGIC ---
@@ -2102,6 +2140,7 @@ function setupPoseEditor(frog) {
         network = new Network(world);
         world.network = network;
         installHudIcons();
+        setupViewDistance(world);
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);

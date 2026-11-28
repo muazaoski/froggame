@@ -250,6 +250,14 @@ body #zoom-controls button {
 
 #aim-reticle { filter: drop-shadow(1px 1px 0 var(--ink)); }
 
+/* ---------- render distance picker ---------- */
+.view-distance-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.view-distance-options button {
+    padding: 8px 4px; border: 3px solid var(--ink); border-radius: 12px; background: var(--paper);
+    color: var(--ink); font: 900 12px var(--hud-font); box-shadow: 2px 2px 0 var(--ink); cursor: pointer;
+}
+.view-distance-options button[aria-checked="true"] { background: var(--sun); transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--ink); }
+
 /* ---------- layout fixes for the city HUD ---------- */
 #controls-hud { left: auto !important; right: 16px !important; bottom: 40px !important; transform: none !important; }
 #world-weather { left: auto !important; right: 72px !important; top: 14px !important; transform: none !important; }

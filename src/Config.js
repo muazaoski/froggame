@@ -1,14 +1,20 @@
 export const Config = {
     // Physics
-    gravity: -30,
+    gravity: -34,
     friction: 0.0,
     restitution: 0.336,
 
     // Movement
     moveSpeed: 8.5,
-    jumpVelocity: 19.5,
+    jumpVelocity: 15.5,
     rotationSpeed: 10.077,
     airControl: 0.5,
+    airAccel: 26,             // air steering (momentum preserving)
+    jumpCooldown: 0.18,
+    fallGravityMult: 1.65,    // falls are faster than rises
+    lowJumpGravityMult: 2.4,  // tap jump = short hop, hold = full jump
+    swingGravityMult: 1.35,   // snappier swing arcs
+    maxFallSpeed: 55,
 
     // Animation
     hopHeight: 0.545,
@@ -16,7 +22,7 @@ export const Config = {
     talkSpeed: 4.335,
 
     // Physics Details
-    linearDamping: 0.93,
+    linearDamping: 0.01,
 
     // Leg Animation
     legKickForce: 0.466,
@@ -34,6 +40,9 @@ export const Config = {
     fogNear: 220,
     fogFar: 1100,
     renderExposure: 1.0,
+
+    // Render distance (units) for city chunks; fog ends just inside it.
+    viewDistance: 260,
 
     // Performance: render resolution adapts to the measured frame rate.
     adaptiveResolution: true,
@@ -215,6 +224,21 @@ export const Config = {
     tongueMode: 'swing',            // 'zip' or 'swing'
     tongueGrabForce: 35,
     tongueCooldown: 0.15,
+    // Web swing (Spider-Man style)
+    swingRange: 46,             // max anchor distance
+    swingAttachShorten: 0.9,    // rope starts slightly shorter than the gap: instant pull
+    swingReelSpeed: 22,         // how fast the rope reels to its target length
+    swingGroundClearance: 3,    // arc bottom stays this far above the street
+    swingMinAnchorHeight: 5,    // anchors must be at least this high
+    swingMinLength: 4,
+    swingSteer: 16,             // input acceleration along the arc
+    swingAssist: 9,             // automatic forward drive while below the anchor
+    swingLaunch: 7,             // upward pop when attaching from the ground
+    swingMaxSpeed: 48,
+    swingReleaseBoost: 0.2,     // fling = +20% speed (capped)
+    swingReleaseBoostMax: 9,
+    swingReleaseLift: 5,
+    speedFovBoost: 14,          // extra camera FOV at full speed
 
 
 

@@ -10,6 +10,8 @@ import { toonFromStandard } from './ToonStyle.js';
 
 // Shared objects for efficient target acquisition
 const _raycaster = new THREE.Raycaster();
+const _tmpGlideDir = new THREE.Vector3();
+const _tmpGlideNormal = new THREE.Vector3();
 const _mouthRaycaster = new THREE.Raycaster();
 const _tmpV3 = new THREE.Vector3();
 const _tmpV3_2 = new THREE.Vector3();
@@ -200,8 +202,7 @@ export class Frog {
         this.tongueTube = null;         // Visual tube geometry (for thickness)
         this.laserLine = null;          // Visual laser sight guide
         this.laserDot = null;           // End of laser dot
-        this.grappleAnchorBody = null;  // Physics anchor for swing
-        this.grappleConstraint = null; // Distance constraint for swing
+        this.swing = null;              // Active web swing {anchor, length, ...}
         this.isSwinging = false;        // Track swing state
         this.lockTimer = 0;             // Stability timer
         this.lockedTarget = null;       // Sticky target lock
@@ -509,22 +510,26 @@ export class Frog {
             while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
             while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
 
-            // Just face movement direction (no special rotation for tongue)
-            this.facingAngle += angleDiff * Config.rotationSpeed * dt;
+            // Face movement direction (swing/fling facing is handled below)
+            if (this.onGround || Math.hypot(this.body.velocity.x, this.body.velocity.z) < 12) this.facingAngle += angleDiff * Config.rotationSpeed * dt;
 
 
-            // Apply movement acceleration toward target velocity
-            // This is MUCH snappier than raw force and prevents "speedster" teleportation
             const isGrappling = this.tongue.state === 'attached';
-            const accelScale = this.onGround ? 12.0 : (isGrappling ? 1.0 : (Config.airControl * 5.0)); // Less fighting while grappling
-            const grappleMult = isGrappling ? 0.2 : 1.0;
-
-            const targetVelX = moveVec.x * targetSpeed * grappleMult;
-            const targetVelZ = moveVec.z * targetSpeed * grappleMult;
-
-            // Soft-clamped acceleration (snappy startup, but not instant)
-            this.body.velocity.x = THREE.MathUtils.lerp(this.body.velocity.x, targetVelX, accelScale * dt);
-            this.body.velocity.z = THREE.MathUtils.lerp(this.body.velocity.z, targetVelZ, accelScale * dt);
+            if (this.onGround && !isGrappling) {
+                // Ground: snappy approach to run speed.
+                const targetVelX = moveVec.x * targetSpeed, targetVelZ = moveVec.z * targetSpeed;
+                this.body.velocity.x = THREE.MathUtils.lerp(this.body.velocity.x, targetVelX, Math.min(1, 12.0 * dt));
+                this.body.velocity.z = THREE.MathUtils.lerp(this.body.velocity.z, targetVelZ, Math.min(1, 12.0 * dt));
+            } else if (!isGrappling) {
+                // Air: steer without bleeding swing/fling momentum. Speed can
+                // grow up to run speed, never be dragged down to it.
+                const vx = this.body.velocity.x, vz = this.body.velocity.z;
+                const before = Math.hypot(vx, vz);
+                let nx = vx + moveVec.x * Config.airAccel * dt, nz = vz + moveVec.z * Config.airAccel * dt;
+                const after = Math.hypot(nx, nz), cap = Math.max(before, targetSpeed);
+                if (after > cap) { nx *= cap / after; nz *= cap / after; }
+                this.body.velocity.x = nx; this.body.velocity.z = nz;
+            }
 
             // ANIMATION (Simple Hop)
             if (this.onGround) {
@@ -587,6 +592,31 @@ export class Frog {
             this.body.velocity.y = Math.max(-maxSwimVertical, Math.min(maxSwimVertical, this.body.velocity.y));
         }
 
+        // GRAVITY FEEL: the world applies base gravity; the frog adds extra
+        // pull when falling or when jump is released early (short hop), and
+        // caps fall speed. Swinging gets a little extra for faster arcs.
+        if (!this.isUnderwater && !this.onGround) {
+            const g = -Config.gravity; // positive magnitude
+            const vy = this.body.velocity.y;
+            let extra = 0;
+            if (this.tongue.state === 'attached') extra = Config.swingGravityMult - 1;
+            else if (vy < 0) extra = Config.fallGravityMult - 1;
+            else if (!input.keys.jump && this.jumpRising) extra = Config.lowJumpGravityMult - 1; // released early: short hop
+            this.body.velocity.y -= g * extra * dt;
+            if (this.body.velocity.y < -Config.maxFallSpeed) this.body.velocity.y = -Config.maxFallSpeed;
+        }
+        if (this.body.velocity.y <= 0 || this.onGround && this.jumpCooldown <= 0) this.jumpRising = false;
+        const flatSpeed = Math.hypot(this.body.velocity.x, this.body.velocity.z);
+        if (!this.onGround && flatSpeed > 12) {
+            const travel = Math.atan2(this.body.velocity.x, this.body.velocity.z);
+            let d = travel - this.facingAngle;
+            while (d > Math.PI) d -= Math.PI * 2;
+            while (d < -Math.PI) d += Math.PI * 2;
+            this.facingAngle += d * Math.min(1, 8 * dt);
+        }
+
+        this.glideAlongWalls();
+
         // JUMP
         const jumpTime = performance.now();
         if (this.onGround) this.lastGroundTime = jumpTime;
@@ -595,7 +625,8 @@ export class Frog {
         if (jumpTime <= this.jumpBufferedUntil && (this.onGround || (!this.isUnderwater && jumpTime - this.lastGroundTime <= 100)) && this.jumpCooldown <= 0) {
             this.jumpBufferedUntil = this.lastGroundTime = -Infinity;
             this.body.velocity.y = Config.jumpVelocity;
-            this.jumpCooldown = 1.0;
+            this.jumpRising = true;
+            this.jumpCooldown = Config.jumpCooldown;
             // Trigger Kick Animation
             this.jumpKickAmount = 1.0;
 
@@ -1934,48 +1965,122 @@ export class Frog {
         }
     }
 
-    /**
-     * Main tongue fire method
-     * PHASE 1 happens here - target is selected and LOCKED
-     */
     shootTongue(input, world) {
         if (this.isDead || input?.blocked) return;
+        if (this.isRidingScooter) return; // Can't use tongue while riding
+        // Chain swings: a new shot cancels a retracting tongue immediately.
+        if (this.tongue.state === 'retracting') this.finishTongue(true);
         if (this.tongue.state !== 'idle') return;
         if (this.tongue.cooldownTimer > 0) return;
-        if (this.isRidingScooter) return; // Can't use tongue while riding
-
-        // Store world reference
         this.world = world;
 
-        // === PHASE 1: AIM & LOCK (happens instantly in 1 frame) ===
-        const mouthPos = this.getMouthPosition();
-
-        // Use modern acquisition
-        const target = this.selectTongueTarget(world, input, world.camera, 0);
-
+        // Frogs, the ball and scooters under the reticle keep the grab/pull.
+        const direct = this.selectTongueTarget(world, input, world.camera, 0);
+        let target = direct && ['frog', 'ball', 'scooter'].includes(direct.type) ? direct : null;
         if (!target) {
-            // No valid target - play quick "miss" poke animation
-            // Calculate a default aim direction from mouse
+            const anchor = this.findSwingAnchor(world, input, world.camera);
+            if (anchor) target = { type: 'swing', id: null, object: null, point: anchor, confidence: 1 };
+        }
+        if (!target) {
             _raycaster.setFromCamera(input.mouse, world.camera);
-            const aimDir = _raycaster.ray.direction.clone();
-            this.playTongueMiss(aimDir);
+            this.playTongueMiss(_raycaster.ray.direction.clone());
             return;
         }
 
-        // LOCK the target - NO MORE AIM LOGIC FROM HERE
         this.tongue.target = target;
         this.tongue.lockedPoint.copy(target.point);
         this.tongue.state = 'extending';
         this.tongue.startTime = performance.now();
         this.tongue.progress = 0;
-
-        // Update mouth position
         this.tongueStartPos.copy(this.getMouthPosition());
+        // Longer webs take a touch longer, but even 45 units lands in ~0.16 s.
+        this.tongue.extendDuration = target.type === 'swing'
+            ? THREE.MathUtils.clamp(this.tongueStartPos.distanceTo(target.point) / 260, 0.05, 0.16)
+            : Config.tongueExtendDuration;
+        this.audio?.playSpatial?.('tongue_shoot', this.tongueStartPos, { volume: 0.5 });
 
-        // Create visual if needed
         this.createTongueVisual();
         if (this.tongueLine) this.tongueLine.visible = true;
         if (this.tongueTip) this.tongueTip.visible = true;
+    }
+
+    /**
+     * Spider-Man style anchor picking. Uses the building under the reticle
+     * if it is in range and above the frog; otherwise fans rays up and ahead
+     * (camera forward blended with travel direction) and scores the hits:
+     * far ahead, comfortably high, close to straight on.
+     */
+    findSwingAnchor(world, input, camera) {
+        const blockers = world.swingAnchors || world.cameraBlockers || [];
+        if (!blockers.length) return null;
+        const mouth = this.getMouthPosition();
+        const range = Config.swingRange;
+        _raycaster.near = 0;
+
+        const forward = new THREE.Vector3();
+        camera.getWorldDirection(forward); forward.y = 0;
+        if (forward.lengthSq() < 1e-4) forward.copy(this.getForwardDirection()).setY(0);
+        forward.normalize();
+
+        // Aimed: the reticle's building, if it is in range, above the frog and
+        // in front of it (rays can also clip buildings behind the frog).
+        _raycaster.setFromCamera(input.mouse, camera);
+        _raycaster.far = range + camera.position.distanceTo(mouth);
+        const aimedHits = _raycaster.intersectObjects(blockers, false);
+        _raycaster.far = Infinity;
+        for (const hit of aimedHits) {
+            const ahead = (hit.point.x - mouth.x) * forward.x + (hit.point.z - mouth.z) * forward.z;
+            if (ahead < 2) continue;
+            const height = hit.point.y - mouth.y;
+            const flat = Math.hypot(hit.point.x - mouth.x, hit.point.z - mouth.z);
+            // Too shallow to swing from (you'd drag along the street): auto-pick instead.
+            if (hit.point.distanceTo(mouth) <= range && height > 1.5 && height / Math.max(flat, 0.1) > 0.35) return hit.point.clone();
+            break;
+        }
+        const v = this.body?.velocity;
+        const flat = v ? Math.hypot(v.x, v.z) : 0;
+        if (flat > 6) forward.multiplyScalar(0.55).add(new THREE.Vector3(v.x / flat, 0, v.z / flat).multiplyScalar(0.45)).normalize();
+
+        const dir = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), toHit = new THREE.Vector3();
+        const flatSpeedNow = flat;
+        let best = null;
+        // High/near-forward first; low and wide angles catch houses and trees
+        // set back from suburban streets.
+        for (const elevation of [58, 45, 70, 34, 24, 16]) {
+            const el = THREE.MathUtils.degToRad(elevation);
+            for (const yawDeg of [0, 20, -20, 42, -42, 65, -65]) {
+                dir.copy(forward).applyAxisAngle(up, THREE.MathUtils.degToRad(yawDeg)).multiplyScalar(Math.cos(el));
+                dir.y = Math.sin(el);
+                dir.normalize();
+                _raycaster.set(mouth, dir);
+                _raycaster.far = range;
+                const hit = _raycaster.intersectObjects(blockers, false)[0];
+                // Airborne swings may anchor about level with you (you drop into
+                // the arc); from the street the anchor must be clearly above.
+                const above = this.onGround ? 2.5 : 0.5;
+                if (!hit || hit.point.y < Math.max(mouth.y + above, Config.swingMinAnchorHeight)) continue;
+                toHit.subVectors(hit.point, mouth);
+                const ahead = toHit.dot(forward);
+                if (ahead < 3) continue;
+                const height = hit.point.y - mouth.y;
+                const flat = Math.hypot(toHit.x, toHit.z);
+                const steep = height / Math.max(flat, 0.1);
+                const normal = hitNormal(hit);
+                // A wall facing straight back at us is a building in our path:
+                // swinging toward it ends in a face-plant.
+                const blocking = normal ? Math.max(0, -(normal.x * forward.x + normal.z * forward.z) - 0.6) * 40 : 0;
+                // Ideal anchor sits well ahead (further when moving fast) so the
+                // arc carries you forward, not straight up.
+                const idealAhead = THREE.MathUtils.clamp(12 + flatSpeedNow * 0.5, 12, 30);
+                const score = Math.min(height, 22) * 0.5
+                    - Math.abs(ahead - idealAhead) * 0.6
+                    - (this.onGround ? Math.max(0, 0.55 - steep) * 35 : 0)
+                    - Math.abs(yawDeg) * 0.06 - blocking;
+                if (!best || score > best.score) best = { point: hit.point.clone(), score };
+            }
+        }
+        _raycaster.far = Infinity;
+        return best?.point || null;
     }
 
     /**
@@ -2030,17 +2135,17 @@ export class Frog {
 
         // === PHASE 2: EXTEND & COMMIT (animation only) ===
         if (this.tongue.state === 'extending') {
-            if (this.isLocal && input && !input.tongueHeld && ['wall', 'hook'].includes(this.tongue.target?.type)) {
+            if (this.isLocal && input && !input.tongueHeld && ['wall', 'hook', 'swing'].includes(this.tongue.target?.type)) {
                 this.tongue.state = 'retracting';
                 this.tongue.retractFrom = this.tongue.progress;
                 this.tongue.startTime = performance.now();
                 return;
             }
             const movingPoint = this.getTongueTargetPoint(this.tongue.target);
-            if (movingPoint && !['wall', 'miss'].includes(this.tongue.target?.type)) this.tongue.lockedPoint.copy(movingPoint);
+            if (movingPoint && !['wall', 'miss', 'swing'].includes(this.tongue.target?.type)) this.tongue.lockedPoint.copy(movingPoint);
             const duration = this.tongue.target?.type === 'miss'
                 ? Config.tongueExtendDuration * 0.5  // Faster for miss
-                : Config.tongueExtendDuration;
+                : (this.tongue.extendDuration || Config.tongueExtendDuration);
 
             const t = Math.min(elapsed / duration, 1);
 
@@ -2084,6 +2189,13 @@ export class Frog {
         if (!target || target.type === 'miss') {
             this.tongue.state = 'retracting';
             this.tongue.startTime = performance.now();
+            return;
+        }
+
+        if (target.type === 'swing') {
+            this.tongue.state = 'attached';
+            this.playHitEffect();
+            this.startSwing(this.tongue.lockedPoint);
             return;
         }
 
@@ -2141,11 +2253,7 @@ export class Frog {
                 this.tongue.lockedPoint.copy(currentPos);
                 this.playHitEffect();
 
-                // Start physics swing if enabled
-                if (Config.tongueMode === 'swing') {
-                    this.startSwingGrapple(currentPos);
-                    // No abrupt velocity pop - let the rope do the lifting naturally
-                }
+                this.startSwing(currentPos);
                 break;
 
             case 'ball':
@@ -2233,297 +2341,176 @@ export class Frog {
     }
 
     /**
-     * Update grapple pull physics (when attached to wall/hook)
+     * Attached: per-frame swing input. The rope itself is enforced every
+     * physics sub-step (see swingPostStep).
      */
     updateGrapplePull(dt, input) {
-        if (!this.tongue.target) return;
+        const swing = this.swing;
+        if (!swing || !this.body) return;
+        swing.age += dt;
 
-        // If in swing mode, use stable pendulum physics
-        if (Config.tongueMode === 'swing' && this.grappleConstraint) {
-            this.updateSwingSteer(dt, input);
-            return;
-        }
-
-        const grapplePoint = this.tongue.lockedPoint;
-        const pullDirection = new THREE.Vector3()
-            .subVectors(grapplePoint, this.mesh.position)
-            .normalize();
-
-        const distToTarget = this.mesh.position.distanceTo(grapplePoint);
-
-        // --- Proximity Based Force Dampening ---
-        // As we get closer than 4 units, we start tapering off the force
-        let forceMultiplier = 1.0;
-        if (distToTarget < 4.0) {
-            forceMultiplier = Math.max(0, (distToTarget - 1.5) / 2.5);
-        }
-
-        const pullForce = Config.tongueGrappleForce * forceMultiplier;
-
-        if (this.body) {
-            // Apply pull force
-            this.body.velocity.x += pullDirection.x * pullForce * dt * 10;
-            this.body.velocity.y += pullDirection.y * pullForce * dt * 10;
-            this.body.velocity.z += pullDirection.z * pullForce * dt * 10;
-
-            // --- Swing Mechanics (Zip Mode) ---
-            if (input && input.keys) {
-                const forward = this.getForwardDirection();
-                const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), forward).normalize();
-                const swingForce = Config.tongueSwingForce;
-
-                if (input.keys.left) {
-                    this.body.velocity.x -= right.x * swingForce * dt * 10;
-                    this.body.velocity.z -= right.z * swingForce * dt * 10;
-                }
-                if (input.keys.right) {
-                    this.body.velocity.x += right.x * swingForce * dt * 10;
-                    this.body.velocity.z += right.z * swingForce * dt * 10;
-                }
+        // Steering: camera-relative input projected onto the swing plane.
+        swing.steer.set(0, 0, 0);
+        if (input?.keys) {
+            let ix = 0, iz = 0;
+            if (input.isMobile && input.analogMove) { ix = input.analogMove.x; iz = input.analogMove.y; }
+            else {
+                if (input.keys.forward) iz -= 1;
+                if (input.keys.backward) iz += 1;
+                if (input.keys.left) ix -= 1;
+                if (input.keys.right) ix += 1;
+            }
+            const len = Math.hypot(ix, iz);
+            if (len > 0) {
+                if (len > 1) { ix /= len; iz /= len; }
+                const angle = this.world?.cameraControlAngle ?? this.world?.cameraOrbitAngle ?? 0;
+                const c = Math.cos(angle), s = Math.sin(angle);
+                swing.steer.set(ix * c + iz * s, 0, -ix * s + iz * c);
             }
         }
 
-        // Release check (Zip mode only - Swing released by main.js)
-        if (Config.tongueMode !== 'swing') {
-            const isHolding = input ? input.tongueHeld : true;
-            if ((!isHolding && distToTarget < 2.5) || distToTarget < 1.0) {
-                this.releaseTongue();
+        // Rope clipped by a building between frog and anchor: let go cleanly.
+        if ((swing.checkFrame = (swing.checkFrame + 1) % 6) === 0 && this.world?.cameraBlockers) {
+            const mouth = this.getMouthPosition();
+            const toAnchor = swing.anchor.clone().sub(mouth);
+            const d = toAnchor.length();
+            if (d > 2) {
+                _raycaster.set(mouth, toAnchor.divideScalar(d));
+                _raycaster.near = 0; _raycaster.far = d - 1.2;
+                const blocked = _raycaster.intersectObjects(this.world.cameraBlockers, false).length > 0;
+                _raycaster.far = Infinity;
+                if (blocked) { this.releaseTongue(false); return; }
             }
         }
     }
 
-    /**
-     * Check if rope collides with walls and wrap around obstacles
-     */
-    checkRopeCollision() {
-        if (!this.tongue.lockedPoint || !this.world) return;
-        const obstacles = [...(this.world.wallMeshes || []), ...(this.world.terrainMeshes || [])];
-        const previous = this.ropeWrapPoints?.at(-1);
-        if (previous && this.ropeCurrentAnchor) {
-            const direction = previous.clone().sub(this.mesh.position);
-            _raycaster.set(this.mesh.position, direction.clone().normalize());
-            _raycaster.near = 0;
-            _raycaster.far = Math.max(0, direction.length() - 0.3);
-            const blocked = _raycaster.intersectObjects(obstacles, true).length > 0;
-            _raycaster.far = Infinity;
-            if (!blocked) {
-                if (this.grappleConstraint) this.grappleConstraint.distance += previous.distanceTo(this.ropeCurrentAnchor);
-                this.ropeCurrentAnchor.copy(previous);
-                this.grappleAnchorBody?.position.set(previous.x, previous.y, previous.z);
-                this.ropeWrapPoints.pop();
-            }
+    // Rope + steering applied inside every physics sub-step so the swing
+    // stays exactly on its arc at any frame rate.
+    swingPostStep() {
+        const swing = this.swing, body = this.body;
+        if (!swing || !body) return;
+        const h = 1 / 60;
+        const a = swing.anchor, p = body.position, v = body.velocity;
+        let rx = p.x - a.x, ry = p.y - a.y, rz = p.z - a.z;
+        let d = Math.hypot(rx, ry, rz);
+        if (d < 1e-3) return;
+        let nx = rx / d, ny = ry / d, nz = rz / d;
+
+        // Reel toward the target length: keeps the bottom of the arc off the
+        // street, and the pull itself converts into speed.
+        if (swing.length > swing.target) swing.length = Math.max(swing.target, swing.length - (Config.swingReelSpeed + (swing.length - swing.target) * 4) * h);
+
+        // Steering + automatic forward drive along the tangent of the arc.
+        const below = ny < 0.2;
+        let sx = swing.steer.x * Config.swingSteer, sy = 0, sz = swing.steer.z * Config.swingSteer;
+        if (below && swing.drive) { sx += swing.drive.x * Config.swingAssist; sz += swing.drive.z * Config.swingAssist; }
+        const radial = sx * nx + sy * ny + sz * nz;
+        v.x += (sx - nx * radial) * h; v.y += (sy - ny * radial) * h; v.z += (sz - nz * radial) * h;
+
+        // Inextensible rope: clamp to length and remove outward velocity only
+        // (tangential speed — the fun part — is kept).
+        if (d > swing.length) {
+            p.x = a.x + nx * swing.length; p.y = a.y + ny * swing.length; p.z = a.z + nz * swing.length;
+            const out = v.x * nx + v.y * ny + v.z * nz;
+            if (out > 0) { v.x -= nx * out; v.y -= ny * out; v.z -= nz * out; }
         }
-        if ((this.ropeWrapPoints?.length || 0) >= 8) return;
+        const speed = Math.hypot(v.x, v.y, v.z);
+        if (speed > Config.swingMaxSpeed) { const k = Config.swingMaxSpeed / speed; v.x *= k; v.y *= k; v.z *= k; }
+    }
 
-        // Use current physics anchor (or lockedPoint if not wrapped yet)
-        const physicsAnchor = this.ropeCurrentAnchor || this.tongue.lockedPoint;
-
-        // Raycast from frog to current PHYSICS anchor point
-        const frogPos = this.mesh.position.clone();
-        const anchorPos = physicsAnchor.clone();
-        const direction = new THREE.Vector3().subVectors(anchorPos, frogPos);
-        const distance = direction.length();
-
-        if (distance < 0.5) return; // Too close to check
-
-        direction.normalize();
-
-        // Set up raycaster
-        _raycaster.set(frogPos, direction);
-        _raycaster.far = distance - 0.3; // Don't hit the anchor point itself
-
-        // Check against walls/terrain
-        const meshesToCheck = [];
-        if (this.world.wallMeshes) meshesToCheck.push(...this.world.wallMeshes);
-        if (this.world.terrainMeshes) meshesToCheck.push(...this.world.terrainMeshes);
-
-        const hits = _raycaster.intersectObjects(meshesToCheck, true);
+    // At speed (swinging or flung), turn an imminent face-plant into a glide
+    // along the wall: drop the velocity into the wall, keep the rest.
+    glideAlongWalls() {
+        const v = this.body?.velocity;
+        const blockers = this.world?.cameraBlockers;
+        if (!v || !blockers?.length || this.onGround) return;
+        const speed = Math.hypot(v.x, v.y, v.z);
+        if (speed < 14) return;
+        if ((this._glideFrame = ((this._glideFrame || 0) + 1) % 2) !== 0) return;
+        const dir = _tmpGlideDir.set(v.x / speed, v.y / speed, v.z / speed);
+        _raycaster.set(this.mesh.position, dir);
+        _raycaster.near = 0; _raycaster.far = 0.9 + speed * 0.12;
+        const hit = _raycaster.intersectObjects(blockers, false)[0];
         _raycaster.far = Infinity;
-
-        if (hits.length > 0) {
-            const hit = hits[0];
-
-            // Don't wrap if too close to frog
-            if (hit.distance < 1.0) return;
-
-            // Create new wrap point at collision
-            const wrapPoint = hit.point.clone();
-
-            // Add small offset along normal to avoid clipping
-            if (hit.face && hit.face.normal) {
-                const worldNormal = hitNormal(hit);
-                wrapPoint.add(worldNormal.multiplyScalar(0.1));
-            }
-
-            // Store current physics anchor for rope wrap tracking
-            if (!this.ropeWrapPoints) this.ropeWrapPoints = [];
-            if (this.ropeCurrentAnchor) {
-                this.ropeWrapPoints.push(this.ropeCurrentAnchor.clone());
-            }
-
-            // Update PHYSICS anchor to wrap point (but NOT the visual target!)
-            if (this.grappleConstraint && this.ropeCurrentAnchor) {
-                this.grappleConstraint.distance = Math.max(1.5, this.grappleConstraint.distance - this.ropeCurrentAnchor.distanceTo(wrapPoint));
-            }
-            this.ropeCurrentAnchor = wrapPoint.clone();
-            if (this.grappleAnchorBody) {
-                this.grappleAnchorBody.position.set(wrapPoint.x, wrapPoint.y, wrapPoint.z);
-            }
-
-            // tongue.lockedPoint stays at ORIGINAL target for visual/tilt
-            // DON'T change constraint distance - rope length stays the same
-
-            // The physics will naturally adjust since the anchor moved closer
-        }
+        if (!hit) return;
+        const n = hitNormal(hit, _tmpGlideNormal);
+        if (!n) return;
+        const into = v.x * n.x + v.y * n.y + v.z * n.z;
+        if (into >= 0) return;
+        v.x -= n.x * into; v.y -= n.y * into; v.z -= n.z * into;
+        if (Math.abs(n.y) < 0.5 && v.y < 2) v.y = 2; // brush up the wall, not down it
     }
 
-    /**
-     * Physics Pendulum Swing Steer - Camera-Relative Directional Control
-     */
-    updateSwingSteer(dt, input) {
-        if (!this.body || !this.grappleAnchorBody) return;
-
-        // Check for rope collision with walls (wrap around corners)
-        this.checkRopeCollision();
-
-        // Lower damping so momentum builds
-        this.body.linearDamping = 0.3;
-
-        if (!input || !input.keys) return;
-
-        const mass = this.body.mass || 1;
-        const swingForce = 60;
-
-        // Get raw input direction
-        let inputX = 0;
-        let inputZ = 0;
-        if (input.keys.forward) inputZ -= 1;
-        if (input.keys.backward) inputZ += 1;
-        if (input.keys.left) inputX -= 1;
-        if (input.keys.right) inputX += 1;
-        if (input.isMobile && input.analogMove) {
-            inputX = input.analogMove.x;
-            inputZ = input.analogMove.y;
-        }
-        const inputLength = Math.hypot(inputX, inputZ);
-        if (inputLength > 1) { inputX /= inputLength; inputZ /= inputLength; }
-
-        if (inputX === 0 && inputZ === 0) return;
-
-        // Rotate input by camera orbit angle (same as normal movement)
-        const camAngle = this.world?.cameraControlAngle??this.world?.cameraOrbitAngle??0;
-        const cos = Math.cos(camAngle);
-        const sin = Math.sin(camAngle);
-
-        const forceX = (inputX * cos + inputZ * sin) * swingForce * mass;
-        const forceZ = (-inputX * sin + inputZ * cos) * swingForce * mass;
-
-        const f = new CANNON.Vec3(forceX, 0, forceZ);
-        this.body.applyForce(f);
-    }
-
-
-    startSwingGrapple(point) {
-        if (!this.body || !this.world || !this.world.physics) return;
-
-        this.stopSwingGrapple(); // Safety cleanup
-
-        // Initialize rope wrap tracking
-        this.ropeCurrentAnchor = point.clone();
-        this.ropeWrapPoints = [];
-
-        // 1. Create static anchor at hit point
-        this.grappleAnchorBody = new CANNON.Body({ mass: 0 });
-        this.grappleAnchorBody.position.set(point.x, point.y, point.z);
-        this.world.physics.world.addBody(this.grappleAnchorBody);
-
-        // 2. Calculate rope length
-        const playerPos = this.body.position;
-        const anchorPos = this.grappleAnchorBody.position;
-        const currentDistance = playerPos.distanceTo(anchorPos);
-
-        // 3. Smart Rope Length: Ensure the lowest swing point clears the ground
-        // Start at actual distance: shortening to a world-Y floor causes a violent snap.
-        const ropeLength = Math.max(1.5, currentDistance);
-
-        // 4. SOFT constraint: Much lower maxForce for an elastic, springy rope feel
-        // This prevents the jarring "snap" and allows the rope to stretch slightly.
-        const maxForce = 4000; // Down from 20000
-        this.grappleConstraint = new CANNON.DistanceConstraint(
-            this.body,
-            this.grappleAnchorBody,
-            ropeLength,
-            maxForce
-        );
-        this.grappleConstraint.collideConnected = false;
-        this.world.physics.world.addConstraint(this.grappleConstraint);
+    startSwing(point) {
+        if (!this.body || !this.world?.physics) return;
+        this.stopSwing();
+        const mouth = this.body.position;
+        const dist = Math.hypot(point.x - mouth.x, point.y - mouth.y, point.z - mouth.z);
+        const drive = new THREE.Vector3(point.x - mouth.x, 0, point.z - mouth.z);
+        if (drive.lengthSq() > 1e-4) drive.normalize(); else drive.copy(this.getForwardDirection()).setY(0).normalize();
+        // Rope target: a little shorter than the gap, and short enough that the
+        // lowest point of the arc clears the ground by swingGroundClearance.
+        const groundY = Math.min(0, mouth.y - 0.5);
+        const clearanceLength = point.y - groundY - Config.swingGroundClearance;
+        const target = Math.max(Config.swingMinLength, Math.min(dist * Config.swingAttachShorten, clearanceLength));
+        this.swing = {
+            anchor: point.clone(), length: Math.max(target, dist), target,
+            age: 0, steer: new THREE.Vector3(), drive, checkFrame: 0, groundY,
+        };
+        // Leave the ground on attach, like jumping into the swing.
+        if (this.onGround || this.body.velocity.y < 2) this.body.velocity.y = Math.max(this.body.velocity.y, Config.swingLaunch);
+        this.body.linearDamping = 0;
+        this._swingListener ||= () => this.swingPostStep();
+        this.world.physics.world.addEventListener('postStep', this._swingListener);
         this.isSwinging = true;
+        this.ropeWrapPoints = [];
+        this.ropeCurrentAnchor = null;
     }
 
-    stopSwingGrapple() {
-        if (!this.world || !this.world.physics) return;
-
-        if (this.grappleConstraint) {
-            this.world.physics.world.removeConstraint(this.grappleConstraint);
-            this.grappleConstraint = null;
-        }
-        if (this.grappleAnchorBody) {
-            this.world.physics.world.removeBody(this.grappleAnchorBody);
-            this.grappleAnchorBody = null;
-        }
-
-        // Restore normal damping when releasing
-        if (this.body) {
-            this.body.linearDamping = Config.linearDamping || 0.93;
-        }
+    stopSwing() {
+        if (this._swingListener && this.world?.physics) this.world.physics.world.removeEventListener('postStep', this._swingListener);
+        this.swing = null;
+        if (this.body) this.body.linearDamping = Config.linearDamping;
         this.isSwinging = false;
     }
 
     /**
      * Finish tongue action and reset state
      */
-    finishTongue() {
-        this.stopSwingGrapple();
+    finishTongue(chaining = false) {
+        this.stopSwing();
         this.ropeWrapPoints = [];
         this.ropeCurrentAnchor = null;
         this.tongue.retractFrom = undefined;
         this.tongue.state = 'idle';
         this.tongue.progress = 0;
+        // Swings and misses chain with no cooldown; grabs keep a short one.
+        const type = this.tongue.target?.type;
         this.tongue.target = null;
-        this.tongue.cooldownTimer = Config.tongueCooldown;
-
-        // Hide tongue
+        this.tongue.cooldownTimer = chaining || type === 'swing' || type === 'miss' ? 0 : Config.tongueCooldown;
         if (this.tongueLine) this.tongueLine.visible = false;
         if (this.tongueTip) this.tongueTip.visible = false;
     }
 
     /**
-     * Release tongue (called when player releases button)
+     * Release tongue (called when player releases button). Flings the frog
+     * along its swing with a boost and a little lift.
      */
-    releaseTongue() {
-        if (this.tongue.state === 'attached') {
-            // MOMENTUM BOOST: Catapult effect when releasing swing
-            if (this.body && this.isSwinging) {
-                const vel = this.body.velocity;
-                const speed = Math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
-
-                // Add 30% boost in current direction + slight upward pop
-                if (speed > 2) {
-                    const boostFactor = 0.3;
-                    this.body.velocity.x += vel.x * boostFactor;
-                    this.body.velocity.y += Math.max(vel.y * boostFactor, 3); // Ensure some upward boost
-                    this.body.velocity.z += vel.z * boostFactor;
-                }
+    releaseTongue(fling = true) {
+        if (this.tongue.state !== 'attached') return;
+        if (fling && this.body && this.swing) {
+            const v = this.body.velocity;
+            const speed = Math.hypot(v.x, v.y, v.z);
+            if (speed > 4) {
+                const boost = Math.min(speed * Config.swingReleaseBoost, Config.swingReleaseBoostMax) / speed;
+                v.x += v.x * boost; v.y += v.y * boost; v.z += v.z * boost;
             }
-
-            // Clear wrap tracking
-            this.ropeWrapPoints = [];
-            this.ropeCurrentAnchor = null;
-
-            this.stopSwingGrapple();
-            this.tongue.state = 'retracting';
-            this.tongue.startTime = performance.now();
+            if (v.y > -6) v.y += Config.swingReleaseLift;
         }
+        this.stopSwing();
+        this.tongue.state = 'retracting';
+        this.tongue.retractFrom = 1;
+        this.tongue.startTime = performance.now();
     }
 
     /**

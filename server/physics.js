@@ -27,7 +27,7 @@ const Config = {
     respawnTime: 2.035,
 
     // Validation
-    maxSpeed: 25, // Max units per second (for speed hack detection)
+    maxSpeed: 75, // Max units per second before a speed warning (web swings reach ~60)
 };
 
 class ServerPhysics {
