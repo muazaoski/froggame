@@ -41,6 +41,13 @@ export const Config = {
     fogFar: 1100,
     renderExposure: 1.0,
 
+    // Living city
+    npcCount: 22,             // townsfolk frogs simulated around the player
+    npcRadius: 130,           // recycled to nearer blocks beyond this distance
+    npcDrawDistance: 80,
+    trafficCount: 26,         // vehicles driving around the player
+    trafficRadius: 190,
+
     // Render distance (units) for city chunks; fog ends just inside it.
     viewDistance: 260,
 

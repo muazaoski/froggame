@@ -12,6 +12,7 @@ import { toonFromStandard } from './ToonStyle.js';
 const _raycaster = new THREE.Raycaster();
 const _tmpGlideDir = new THREE.Vector3();
 const _tmpGlideNormal = new THREE.Vector3();
+const _tmpTumbleQ = new THREE.Quaternion();
 const _mouthRaycaster = new THREE.Raycaster();
 const _tmpV3 = new THREE.Vector3();
 const _tmpV3_2 = new THREE.Vector3();
@@ -471,6 +472,11 @@ export class Frog {
 
         // Fallback for flat ground map 
         if (this.body.position.y < 0.6) this.onGround = true;
+        if (this.onVehicleRoof && performance.now() - this.onVehicleRoof < 120) this.onGround = true;
+
+        // Knocked by a vehicle: tumble through the air, no control until landed.
+        this.updateTumble(dt);
+        const stunned = this.isStunned();
 
 
 
@@ -481,7 +487,9 @@ export class Frog {
         const inputVec = new THREE.Vector3(0, 0, 0);
 
         // Get raw input direction
-        if (input.isMobile && input.analogMove) {
+        if (stunned) {
+            // dazed: no steering
+        } else if (input.isMobile && input.analogMove) {
             inputVec.set(input.analogMove.x, 0, input.analogMove.y);
         } else {
             if (input.keys.forward) inputVec.z -= 1;
@@ -622,7 +630,7 @@ export class Frog {
         if (this.onGround) this.lastGroundTime = jumpTime;
         if (input.consumeJumpRequest ? input.consumeJumpRequest() : input.keys.jump) this.jumpBufferedUntil = jumpTime + 120;
         if (input.blocked) this.jumpBufferedUntil = -Infinity;
-        if (jumpTime <= this.jumpBufferedUntil && (this.onGround || (!this.isUnderwater && jumpTime - this.lastGroundTime <= 100)) && this.jumpCooldown <= 0) {
+        if (!stunned && jumpTime <= this.jumpBufferedUntil && (this.onGround || (!this.isUnderwater && jumpTime - this.lastGroundTime <= 100)) && this.jumpCooldown <= 0) {
             this.jumpBufferedUntil = this.lastGroundTime = -Infinity;
             this.body.velocity.y = Config.jumpVelocity;
             this.jumpRising = true;
@@ -2437,8 +2445,77 @@ export class Frog {
         if (!n) return;
         const into = v.x * n.x + v.y * n.y + v.z * n.z;
         if (into >= 0) return;
-        v.x -= n.x * into; v.y -= n.y * into; v.z -= n.z * into;
-        if (Math.abs(n.y) < 0.5 && v.y < 2) v.y = 2; // brush up the wall, not down it
+        // Tumbling bodies bounce off walls; flying frogs glide along them.
+        const k = this.tumble ? 1.35 : 1;
+        v.x -= n.x * into * k; v.y -= n.y * into * k; v.z -= n.z * into * k;
+    }
+
+    isStunned() {
+        return !!this.tumble && this.tumble.time < this.tumble.stun;
+    }
+
+    /**
+     * Hit by a moving vehicle: launch along the vehicle's travel plus away
+     * from it, scaled by impact speed, and tumble head-over-heels until we
+     * land and roll back onto our feet. Returns false while still recovering.
+     */
+    hitByVehicle(vehicleVel, normal, impactSpeed) {
+        if (!this.body || this.isDead) return false;
+        const now = performance.now();
+        if (now < (this.vehicleHitUntil || 0)) return false;
+        this.vehicleHitUntil = now + 650;
+        if (this.isRidingScooter && this.currentScooter) this.currentScooter.dismount();
+        if (this.tongue.state !== 'idle') this.finishTongue(true);
+        const launch = Math.min(impactSpeed, 32);
+        const v = this.body.velocity;
+        v.x = vehicleVel.x * 1.15 + normal.x * (4 + launch * .35);
+        v.z = vehicleVel.z * 1.15 + normal.z * (4 + launch * .35);
+        v.y = Math.max(v.y, 6.5 + launch * .7);
+        const flat = new THREE.Vector3(v.x, 0, v.z);
+        if (flat.lengthSq() < 1e-4) flat.set(normal.x, 0, normal.z);
+        flat.normalize();
+        this.tumble = {
+            axis: new THREE.Vector3(flat.z, 0, -flat.x), // roll forward along the flight path
+            angle: 0, spin: 9 + launch * .7, time: 0, stun: .7 + launch * .025,
+            landed: false, q: new THREE.Quaternion(),
+        };
+        // Body flops in the air: random secondary wobble axis.
+        this.tumble.wobble = new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).normalize();
+        const pos = this.mesh.position;
+        this.particles?.spawnPunchImpact?.(pos, flat);
+        this.particles?.spawnLandingDust?.(pos.clone().setY(pos.y - .4), 12, this.color);
+        this.world?.triggerScreenShake?.(.35 + launch * .025, .35);
+        if (this.audio) {
+            this.audio.playSpatial('punch', pos, { volume: Math.min(1, .5 + launch / 30) });
+            this.audio.playSpatial(Math.random() > .5 ? 'grunt1' : 'grunt2', pos, { volume: .8 });
+        }
+        return true;
+    }
+
+    updateTumble(dt) {
+        const t = this.tumble;
+        if (!t) return;
+        t.time += dt;
+        if (!t.landed && this.onGround && t.time > .2) {
+            t.landed = true;
+            // Finish the roll on the nearest upright angle.
+            t.target = Math.ceil(t.angle / (Math.PI * 2)) * Math.PI * 2;
+            const impact = Math.abs(this.lastVelocityY || 0);
+            this.particles?.spawnLandingDust?.(this.mesh.position.clone().setY(this.mesh.position.y - .4), Math.max(6, impact), this.color);
+        }
+        if (t.landed) {
+            t.angle += (t.target - t.angle) * Math.min(1, dt * 9);
+            // Ground friction while sliding after the crash.
+            this.body.velocity.x *= Math.max(0, 1 - dt * 3);
+            this.body.velocity.z *= Math.max(0, 1 - dt * 3);
+            if (Math.abs(t.target - t.angle) < .03 && t.time >= t.stun) { this.tumble = null; return; }
+        } else {
+            t.angle += t.spin * dt;
+        }
+        const wobble = Math.sin(t.time * 11) * (t.landed ? 0 : .35);
+        t.q.setFromAxisAngle(t.axis, t.angle);
+        const wq = _tmpTumbleQ.setFromAxisAngle(t.wobble, wobble);
+        this.mesh.quaternion.premultiply(t.q).premultiply(wq);
     }
 
     startSwing(point) {

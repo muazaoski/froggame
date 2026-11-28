@@ -1,0 +1,337 @@
+// Road traffic: cars, taxis, vans, buses and food trucks driving in the
+// right-hand lane of the street grid, turning at intersections, braking for
+// each other and for frogs. Vehicles near the player are simulated; far ones
+// are recycled. All vehicles share two instanced meshes (body parts, wheels).
+import * as THREE from 'three/webgpu';
+import { CITY } from './CityGenerator.js';
+import { PALETTE as P, toonMaterial } from './ToonStyle.js';
+import { Config } from './Config.js';
+
+const LANE = 3.8;          // lane centre offset from road centre line
+const STOP_BACK = 9;       // lane segment ends this far before the crossing centre
+const MAX_PARTS = 14, MAX_WHEELS = 6;
+
+const GLASS = P.glass, LIGHT = 0xfff3b0, TAIL = 0xff4d4d, INK = P.ink;
+const CAR_COLORS = [P.tomato, P.sky, P.teal, P.pink, P.white, P.grape, P.mint, P.cobalt, P.coral, 0x9ad7ff];
+
+// Local space: +z forward, y up, origin at road level centre.
+const TYPES = {
+    car: {
+        w: 2.2, l: 4.4, h: 2.05, cruise: [11, 15], weight: 5,
+        parts: c => [[0, .85, 0, 2.2, 1, 4.4, c], [0, 1.65, -.2, 1.9, .8, 2.3, c], [0, 1.65, .97, 1.7, .62, .06, GLASS], [0, 1.65, -1.37, 1.7, .62, .06, GLASS],
+            [.96, 1.65, -.2, .06, .6, 2, GLASS], [-.96, 1.65, -.2, .06, .6, 2, GLASS], [.7, .9, 2.21, .4, .25, .06, LIGHT], [-.7, .9, 2.21, .4, .25, .06, LIGHT],
+            [.7, .95, -2.21, .4, .2, .06, TAIL], [-.7, .95, -2.21, .4, .2, .06, TAIL], [0, .5, 2.22, 2.24, .22, .1, INK], [0, .5, -2.22, 2.24, .22, .1, INK]],
+        wheels: [[1.05, 1.35], [-1.05, 1.35], [1.05, -1.35], [-1.05, -1.35]],
+    },
+    taxi: {
+        w: 2.2, l: 4.4, h: 2.4, cruise: [12, 16], weight: 2, color: P.sun,
+        parts: c => [...TYPES.car.parts(c), [0, 2.2, -.2, .9, .32, .45, P.ink]],
+        wheels: [[1.05, 1.35], [-1.05, 1.35], [1.05, -1.35], [-1.05, -1.35]],
+    },
+    van: {
+        w: 2.3, l: 4.8, h: 2.7, cruise: [10, 13], weight: 2,
+        parts: c => [[0, 1.5, 0, 2.3, 2.4, 4.8, c], [0, 2.1, 2.42, 2, .9, .06, GLASS], [1.16, 2.1, 1.6, .06, .8, 1.1, GLASS], [-1.16, 2.1, 1.6, .06, .8, 1.1, GLASS],
+            [1.17, 1.4, -.6, .06, 1.2, 2.6, P.white], [-1.17, 1.4, -.6, .06, 1.2, 2.6, P.white],
+            [.75, .9, 2.42, .4, .25, .06, LIGHT], [-.75, .9, 2.42, .4, .25, .06, LIGHT], [.75, 1, -2.42, .35, .25, .06, TAIL], [-.75, 1, -2.42, .35, .25, .06, TAIL]],
+        wheels: [[1.1, 1.6], [-1.1, 1.6], [1.1, -1.6], [-1.1, -1.6]],
+    },
+    foodtruck: {
+        w: 2.4, l: 5.6, h: 3.1, cruise: [9, 12], weight: 1, color: P.coral,
+        parts: c => [[0, 1.75, -.5, 2.4, 2.9, 4.6, c], [0, 1.25, 2.3, 2.3, 1.9, 1.4, P.white], [0, 1.85, 3.02, 2, .8, .06, GLASS],
+            [1.21, 2.1, -.6, .06, 1.1, 2.6, P.ink], [1.6, 2.75, -.6, .9, .1, 2.8, P.sun], [0, 3.35, -.5, 2.2, .35, 3.6, P.sun],
+            [.75, .9, 3.02, .35, .22, .06, LIGHT], [-.75, .9, 3.02, .35, .22, .06, LIGHT], [.75, 1, -2.82, .35, .25, .06, TAIL], [-.75, 1, -2.82, .35, .25, .06, TAIL]],
+        wheels: [[1.12, 2], [-1.12, 2], [1.12, -1.8], [-1.12, -1.8]],
+    },
+    bus: {
+        w: 2.6, l: 10.5, h: 3.4, cruise: [9, 12], weight: 1, color: P.teal,
+        parts: c => [[0, 1.85, 0, 2.6, 3, 10.5, c], [0, 3.42, 0, 2.5, .16, 10.2, P.white], [0, 2.35, 5.26, 2.3, 1.3, .06, GLASS],
+            [1.31, 2.4, -.4, .06, 1.05, 8.6, GLASS], [-1.31, 2.4, -.4, .06, 1.05, 8.6, GLASS], [1.32, 1.1, 0, .06, .35, 10.2, P.sun], [-1.32, 1.1, 0, .06, .35, 10.2, P.sun],
+            [.85, .95, 5.27, .4, .28, .06, LIGHT], [-.85, .95, 5.27, .4, .28, .06, LIGHT], [.85, 1, -5.27, .4, .28, .06, TAIL], [-.85, 1, -5.27, .4, .28, .06, TAIL],
+            [0, 3.05, 5.27, 1.8, .4, .06, INK]],
+        wheels: [[1.2, 3.6], [-1.2, 3.6], [1.2, -2.6], [-1.2, -2.6], [1.2, -3.8], [-1.2, -3.8]],
+    },
+};
+const TYPE_BAG = Object.entries(TYPES).flatMap(([name, t]) => Array(t.weight).fill(name));
+const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // N E S W (x, z)
+
+const _m = new THREE.Matrix4(), _part = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _t = new THREE.Vector3();
+const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+const _wheelRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+const _yAxis = new THREE.Vector3(0, 1, 0);
+
+class Vehicle {
+    constructor(slot) {
+        this.slot = slot;
+        this.active = false;
+        this.pos = new THREE.Vector3();
+        this.fwd = new THREE.Vector3(0, 0, 1);
+        this.vel = new THREE.Vector3();
+    }
+}
+
+export class TrafficSystem {
+    constructor(world) {
+        this.world = world;
+        const xs = [], zs = [];
+        for (let i = CITY.minI; i <= CITY.maxI + 1; i++) xs.push((i - .5) * CITY.pitch);
+        for (let j = CITY.minJ; j <= CITY.maxJ + 1; j++) zs.push((j - .5) * CITY.pitch);
+        this.xs = xs; this.zs = zs;
+        const n = Config.trafficCount;
+        this.vehicles = Array.from({ length: n }, (_, k) => new Vehicle(k));
+
+        const material = toonMaterial();
+        this.parts = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, n * MAX_PARTS);
+        this.wheels = new THREE.InstancedMesh(new THREE.CylinderGeometry(.5, .5, 1, 10), material, n * MAX_WHEELS);
+        for (const mesh of [this.parts, this.wheels]) {
+            mesh.name = 'Traffic';
+            mesh.frustumCulled = false;
+            mesh.castShadow = true; mesh.receiveShadow = true;
+            mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            for (let i = 0; i < mesh.count; i++) { mesh.setMatrixAt(i, _zero); mesh.setColorAt(i, new THREE.Color(INK)); }
+            mesh.instanceColor.needsUpdate = true;
+            world.scene.add(mesh);
+        }
+        this.recycleTimer = 0;
+    }
+
+    // Road nodes are crossings (ix, iz) indices into xs / zs.
+    node(ix, iz) { return { x: this.xs[ix], z: this.zs[iz] }; }
+    validNode(ix, iz) { return ix >= 0 && ix < this.xs.length && iz >= 0 && iz < this.zs.length; }
+
+    laneLine(ix, iz, d) {
+        // Straight lane piece from crossing (ix,iz) heading d to the next crossing.
+        const [dx, dz] = DIRS[d], rx = -dz, rz = dx;
+        const a = this.node(ix, iz), b = this.node(ix + dx, iz + dz);
+        const p0 = new THREE.Vector3(a.x + dx * STOP_BACK + rx * LANE, 0, a.z + dz * STOP_BACK + rz * LANE);
+        const p1 = new THREE.Vector3(b.x - dx * STOP_BACK + rx * LANE, 0, b.z - dz * STOP_BACK + rz * LANE);
+        return { kind: 'line', p0, p1, length: p0.distanceTo(p1), to: [ix + dx, iz + dz], d };
+    }
+
+    turnCurve(from, d, d2, ix, iz) {
+        const next = this.laneLine(ix, iz, d2);
+        const p0 = from.p1.clone(), p2 = next.p0.clone();
+        let c;
+        if (d === d2) c = p0.clone().add(p2).multiplyScalar(.5);
+        else if (DIRS[d][0] === 0) c = new THREE.Vector3(p0.x, 0, p2.z); // was moving along z
+        else c = new THREE.Vector3(p2.x, 0, p0.z);
+        // Arc length by sampling.
+        let length = 0, prev = p0.clone();
+        for (let k = 1; k <= 8; k++) { const q = this.bezier(p0, c, p2, k / 8, new THREE.Vector3()); length += q.distanceTo(prev); prev = q; }
+        return { kind: 'curve', p0, c, p2, length, next, turning: d !== d2 };
+    }
+
+    bezier(p0, c, p2, t, out) {
+        const u = 1 - t;
+        return out.set(u * u * p0.x + 2 * u * t * c.x + t * t * p2.x, 0, u * u * p0.z + 2 * u * t * c.z + t * t * p2.z);
+    }
+
+    chooseTurn(ix, iz, d) {
+        const options = [];
+        for (const [turn, weight] of [[0, 5], [1, 2], [3, 2]]) { // straight, right, left
+            const d2 = (d + turn) % 4, [dx, dz] = DIRS[d2];
+            if (this.validNode(ix + dx, iz + dz)) for (let k = 0; k < weight; k++) options.push(d2);
+        }
+        if (!options.length) return (d + 2) % 4; // dead end: U-turn
+        return options[Math.floor(Math.random() * options.length)];
+    }
+
+    spawn(v, center) {
+        // Random lane segment whose middle is a comfortable distance away.
+        for (let tries = 0; tries < 30; tries++) {
+            const ix = Math.floor(Math.random() * this.xs.length), iz = Math.floor(Math.random() * this.zs.length);
+            const d = Math.floor(Math.random() * 4), [dx, dz] = DIRS[d];
+            if (!this.validNode(ix + dx, iz + dz)) continue;
+            const seg = this.laneLine(ix, iz, d);
+            const mid = seg.p0.clone().lerp(seg.p1, .5);
+            const dist = Math.hypot(mid.x - center.x, mid.z - center.z);
+            const minDist = this.started ? 70 : 25;
+            if (dist < minDist || dist > Config.trafficRadius * .9) continue;
+            const s = Math.random() * seg.length;
+            const pos = seg.p0.clone().lerp(seg.p1, s / seg.length);
+            if (this.vehicles.some(o => o.active && o !== v && o.pos.distanceTo(pos) < 14)) continue;
+            v.type = TYPE_BAG[Math.floor(Math.random() * TYPE_BAG.length)];
+            const spec = TYPES[v.type];
+            v.spec = spec;
+            v.seg = seg; v.s = s;
+            v.cruise = spec.cruise[0] + Math.random() * (spec.cruise[1] - spec.cruise[0]);
+            v.speed = v.cruise * .8;
+            v.stunned = 0;
+            v.color = spec.color ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
+            v.active = true;
+            this.place(v);
+            this.paint(v);
+            return true;
+        }
+        v.active = false;
+        this.hide(v);
+        return false;
+    }
+
+    paint(v) {
+        const parts = v.parts = v.spec.parts(v.color);
+        const color = new THREE.Color();
+        for (let k = 0; k < MAX_PARTS; k++) this.parts.setColorAt(v.slot * MAX_PARTS + k, color.setHex(parts[k]?.[6] ?? INK));
+        this.parts.instanceColor.needsUpdate = true;
+    }
+
+    hide(v) {
+        for (let k = 0; k < MAX_PARTS; k++) this.parts.setMatrixAt(v.slot * MAX_PARTS + k, _zero);
+        for (let k = 0; k < MAX_WHEELS; k++) this.wheels.setMatrixAt(v.slot * MAX_WHEELS + k, _zero);
+    }
+
+    // Position + heading from the current segment and distance s.
+    place(v) {
+        const seg = v.seg, t = THREE.MathUtils.clamp(v.s / seg.length, 0, 1);
+        if (seg.kind === 'line') {
+            v.pos.copy(seg.p0).lerp(seg.p1, t);
+            v.fwd.subVectors(seg.p1, seg.p0).normalize();
+        } else {
+            this.bezier(seg.p0, seg.c, seg.p2, t, v.pos);
+            const u = 1 - t;
+            v.fwd.set(2 * u * (seg.c.x - seg.p0.x) + 2 * t * (seg.p2.x - seg.c.x), 0, 2 * u * (seg.c.z - seg.p0.z) + 2 * t * (seg.p2.z - seg.c.z));
+            if (v.fwd.lengthSq() < 1e-6) v.fwd.set(0, 0, 1); else v.fwd.normalize();
+        }
+    }
+
+    advance(v, distance) {
+        v.s += distance;
+        while (v.s >= v.seg.length) {
+            v.s -= v.seg.length;
+            if (v.seg.kind === 'line') {
+                const [ix, iz] = v.seg.to;
+                v.seg = this.turnCurve(v.seg, v.seg.d, this.chooseTurn(ix, iz, v.seg.d), ix, iz);
+            } else v.seg = v.seg.next;
+        }
+        this.place(v);
+    }
+
+    // Distance to the nearest thing ahead in our lane (other vehicles, frogs).
+    gapAhead(v) {
+        let gap = Infinity;
+        const fx = v.fwd.x, fz = v.fwd.z, front = v.spec.l / 2;
+        const check = (x, z, halfLen, width) => {
+            const rx = x - v.pos.x, rz = z - v.pos.z;
+            const along = rx * fx + rz * fz, lateral = Math.abs(rx * fz - rz * fx);
+            if (along > 0 && along < 26 && lateral < width) gap = Math.min(gap, along - front - halfLen);
+        };
+        for (const o of this.vehicles) if (o.active && o !== v) check(o.pos.x, o.pos.z, o.spec.l / 2, 2.6);
+        const frog = this.world.localFrog;
+        if (frog?.body && !frog.isDead && frog.body.position.y < 4) check(frog.body.position.x, frog.body.position.z, .5, 2.4);
+        for (const npc of this.world.npcs?.npcs || []) if (npc.active) check(npc.mesh.position.x, npc.mesh.position.z, .5, 2.2);
+        return gap;
+    }
+
+    update(dt) {
+        if (!dt) return;
+        const center = this.world.localFrog?.mesh?.position || this.world.camera.position;
+        this.recycleTimer -= dt;
+        const recycle = this.recycleTimer <= 0;
+        if (recycle) this.recycleTimer = 0.5;
+        for (const v of this.vehicles) {
+            if (!v.active) { if (recycle) this.spawn(v, center); continue; }
+            if (recycle && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.spawn(v, center); continue; }
+            // Speed control: cruise, slow for turns, brake for anything ahead.
+            const gap = this.gapAhead(v);
+            let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(v.cruise, 7) : v.cruise;
+            if (gap < 22) target = Math.min(target, Math.max(0, (gap - 2.5) * 1.1));
+            if (v.stunned > 0) { v.stunned -= dt; target = 0; }
+            const rate = target < v.speed ? 22 : 7; // brakes harder than it accelerates
+            v.speed += THREE.MathUtils.clamp(target - v.speed, -rate * dt, rate * dt);
+            this.advance(v, v.speed * dt);
+            v.vel.copy(v.fwd).multiplyScalar(v.speed);
+        }
+        this.started = true;
+        this.collideFrog();
+        this.collideBall();
+        this.writeInstances();
+    }
+
+    // Box (vehicle) vs sphere (frog) in the vehicle's local frame.
+    contact(v, p, radius) {
+        const rx = p.x - v.pos.x, rz = p.z - v.pos.z;
+        const fx = v.fwd.x, fz = v.fwd.z;
+        const lz = rx * fx + rz * fz, lx = rx * fz - rz * fx; // lx: right is positive
+        const ly = p.y;
+        const hw = v.spec.w / 2, hl = v.spec.l / 2, h = v.spec.h;
+        const cx = THREE.MathUtils.clamp(lx, -hw, hw), cy = THREE.MathUtils.clamp(ly, 0, h), cz = THREE.MathUtils.clamp(lz, -hl, hl);
+        let dx = lx - cx, dy = ly - cy, dz = lz - cz;
+        let dist = Math.hypot(dx, dy, dz);
+        if (dist >= radius) return null;
+        if (dist < 1e-4) { // centre inside the box: push out the nearest face
+            const ox = hw - Math.abs(lx), oz = hl - Math.abs(lz), oy = h - ly;
+            if (oy < ox && oy < oz) { dx = 0; dy = 1; dz = 0; dist = -oy; }
+            else if (ox < oz) { dx = Math.sign(lx) || 1; dy = 0; dz = 0; dist = -ox; }
+            else { dx = 0; dy = 0; dz = Math.sign(lz) || 1; dist = -oz; }
+        } else { dx /= dist; dy /= dist; dz /= dist; }
+        // local -> world normal (local x = right = (fz, -fx), local z = forward)
+        const normal = new THREE.Vector3(dx * fz + dz * fx, dy, -dx * fx + dz * fz).normalize();
+        return { normal, depth: radius - dist };
+    }
+
+    collideFrog() {
+        const frog = this.world.localFrog;
+        if (!frog?.body || frog.isDead) return;
+        const p = frog.body.position;
+        for (const v of this.vehicles) {
+            if (!v.active) continue;
+            if (Math.abs(p.x - v.pos.x) > 8 || Math.abs(p.z - v.pos.z) > 8) continue;
+            const hit = this.contact(v, p, 0.55);
+            if (!hit) continue;
+            const n = hit.normal;
+            // Fast vehicle: launch the frog. Slow / parked: just push it out.
+            const closing = -(frog.body.velocity.x - v.vel.x) * n.x - (frog.body.velocity.z - v.vel.z) * n.z;
+            if (v.speed > 3.5 && n.y < 0.7 && frog.hitByVehicle?.(v.vel, n, v.speed + Math.max(0, closing) * .3)) {
+                v.stunned = 1.6; v.speed *= 0.35; // driver slams the brakes
+                continue;
+            }
+            p.x += n.x * hit.depth; p.y += n.y * hit.depth; p.z += n.z * hit.depth;
+            const into = frog.body.velocity.x * n.x + frog.body.velocity.y * n.y + frog.body.velocity.z * n.z;
+            if (into < 0) { frog.body.velocity.x -= n.x * into; frog.body.velocity.y -= n.y * into; frog.body.velocity.z -= n.z * into; }
+            if (n.y > 0.7) { // riding on the roof
+                frog.body.velocity.x += (v.vel.x - frog.body.velocity.x) * 0.2;
+                frog.body.velocity.z += (v.vel.z - frog.body.velocity.z) * 0.2;
+                frog.onVehicleRoof = performance.now();
+            }
+        }
+    }
+
+    collideBall() {
+        const ball = this.world.ball;
+        if (!ball?.body) return;
+        const p = ball.body.position;
+        for (const v of this.vehicles) {
+            if (!v.active || Math.abs(p.x - v.pos.x) > 8 || Math.abs(p.z - v.pos.z) > 8) continue;
+            const hit = this.contact(v, p, ball.radius || .6);
+            if (!hit) continue;
+            p.x += hit.normal.x * hit.depth; p.z += hit.normal.z * hit.depth;
+            ball.body.velocity.x = v.vel.x * 1.3 + hit.normal.x * 6;
+            ball.body.velocity.z = v.vel.z * 1.3 + hit.normal.z * 6;
+            ball.body.velocity.y = Math.max(ball.body.velocity.y, 4 + v.speed * .25);
+        }
+    }
+
+    writeInstances() {
+        for (const v of this.vehicles) {
+            if (!v.active) continue;
+            const yaw = Math.atan2(v.fwd.x, v.fwd.z);
+            _q.setFromAxisAngle(_yAxis, yaw);
+            _m.compose(v.pos, _q, _s.set(1, 1, 1));
+            const parts = v.parts;
+            for (let k = 0; k < MAX_PARTS; k++) {
+                const p = parts[k];
+                if (!p) { this.parts.setMatrixAt(v.slot * MAX_PARTS + k, _zero); continue; }
+                _part.compose(_t.set(p[0], p[1], p[2]), _q.identity(), _s.set(p[3], p[4], p[5]));
+                this.parts.setMatrixAt(v.slot * MAX_PARTS + k, _part.premultiply(_m));
+            }
+            const wheels = v.spec.wheels;
+            for (let k = 0; k < MAX_WHEELS; k++) {
+                const w = wheels[k];
+                if (!w) { this.wheels.setMatrixAt(v.slot * MAX_WHEELS + k, _zero); continue; }
+                _part.compose(_t.set(w[0], .42, w[1]), _wheelRot, _s.set(.84, .36, .84));
+                this.wheels.setMatrixAt(v.slot * MAX_WHEELS + k, _part.premultiply(_m));
+            }
+        }
+        this.parts.instanceMatrix.needsUpdate = true;
+        this.wheels.instanceMatrix.needsUpdate = true;
+    }
+}

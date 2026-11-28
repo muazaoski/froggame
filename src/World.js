@@ -1350,6 +1350,8 @@ transform - origin: right center;
     step(dt, input) {
         this.environment?.update();
         this.city?.update(dt);
+        this.npcs?.update(dt);
+        this.traffic?.update(dt);
         this.updateColliderStreaming();
         this.updateChunkVisibility();
         // Step Physics

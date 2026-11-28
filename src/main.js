@@ -11,6 +11,9 @@ import { NoteSystem } from './NoteSystem.js';
 import { createFrogIcon } from './FrogIcon.js';
 import { updateMusicButton, installHudIcons } from './HudIcons.js';
 import './StreetHud.css';
+import { Hotbar } from './Hotbar.js';
+import { NpcSystem } from './NpcSystem.js';
+import { TrafficSystem } from './TrafficSystem.js';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -477,6 +480,12 @@ function animate(time) {
     if (drawingSystem) {
         drawingSystem.update(input);
     }
+    // Hotbar items that open a tool (paint, sticky note).
+    const hotbarUse = input.consumeHotbarUse?.();
+    if (hotbarUse && world.localFrog && !world.localFrog.isDead) {
+        if (hotbarUse === 'paint') drawingSystem?.open();
+        else if (hotbarUse === 'note') noteSystem?.openCreator();
+    }
 
     // Update note system
     if (noteSystem) {
@@ -742,6 +751,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Exit spectator mode - remove blur and show UI
         document.body.classList.remove('spectator-mode');
+        input?.hotbar?.setVisible(true);
 
         // Hide modal
         loginModal.style.display = 'none';
@@ -2141,6 +2151,11 @@ function setupPoseEditor(frog) {
         world.network = network;
         installHudIcons();
         setupViewDistance(world);
+        input.hotbar = new Hotbar();
+        world.hotbar = input.hotbar;
+        // Living city: walking frogs and road traffic around the player.
+        world.npcs = new NpcSystem(world);
+        world.traffic = new TrafficSystem(world);
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);

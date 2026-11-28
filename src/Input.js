@@ -110,7 +110,7 @@ export class Input {
         ui.innerHTML = `<div id="controls-hud" hidden><button id="controls-mode">Play mode · V</button><button id="controls-help" aria-label="Controls and camera settings">Controls ?</button><button id="controls-interact" hidden>Mount · E</button></div>
         <div id="aim-reticle" hidden aria-hidden="true"></div>
         <section id="controls-panel" role="dialog" aria-modal="true" aria-label="Unfrog controls" hidden>
-        <h2>Your frog. Your controls.</h2><p>WASD / arrows · Move<br>Space · Jump / swim up<br>F · Kick<br>Hold left click · Tongue / grapple<br>Right drag · Rotate camera<br>Shift · Dive<br>E · Mount / dismount<br>Alt + left click · Frog profile<br>V · Mouse-look / cursor<br>Esc · Free cursor / close panel<br>Middle drag · Camera fallback<br>Wheel · Zoom</p>
+        <h2>Your frog. Your controls.</h2><p>WASD / arrows · Move<br>Space · Jump / swim up<br>1–9 / mouse wheel · Pick hotbar item<br>Left click · Use item (Tongue: hold to web-swing)<br>F · Kick<br>Right drag · Rotate camera<br>Shift · Dive<br>E · Mount / dismount<br>Alt + left click · Frog profile<br>V · Mouse-look / cursor<br>Esc · Free cursor / close panel<br>Middle drag · Camera fallback<br>Ctrl + wheel or − / = · Zoom</p>
         <p>On touch: left stick moves, right-side drag looks, centre reticle aims. Buttons work together.</p>
         <label>Camera sensitivity <input id="controls-sensitivity" type="range" min="0.25" max="2.5" step="0.05" value="1"></label>
         <label><input id="controls-invert" type="checkbox"> Invert camera Y</label>
@@ -591,12 +591,17 @@ export class Input {
         // Check if clicking on UI elements - don't trigger game actions
         const isUIClick = e.target.closest('button, input, textarea, .panel, .panel-overlay, .bottom-left-buttons, #profile-modal, #dm-chat-panel, #emote-wheel, #friend-list-overlay, #profile-editor-overlay, #art-edit-ui, #drawing-modal, #note-creator-modal, #note-viewer-modal');
 
-        // Left click aims tongue, with cursor-mode clicks retained for objects.
-        if (e.button === 0 && !this.chatOpen && !isUIClick) {
+        // Left click uses the selected hotbar item (tongue by default);
+        // cursor-mode clicks are still delivered for placing art/notes.
+        if (e.button === 0 && !this.chatOpen && !isUIClick && !e.target.closest('#hotbar')) {
             this.profileClick = !!e.altKey && !this.pointerLocked;
             this.leftClick = !this.profileClick;
-            this.rightClickTongue = !this.profileClick;
-            this.tongueHeld = !this.profileClick;
+            const item = this.hotbar?.itemId ?? 'tongue';
+            if (!this.profileClick) {
+                if (item === 'tongue') { this.rightClickTongue = true; this.tongueHeld = true; }
+                else if (item === 'fist') this.leftClickPunch = true;
+                else if (item === 'paint' || item === 'note') this.hotbarUse = item;
+            }
             e.preventDefault();
         }
     }
@@ -623,7 +628,9 @@ export class Input {
             return; // Let the chat panel handle its own scroll
         }
 
-        this.scrollDelta += e.deltaY;
+        // Wheel switches hotbar slots (Minecraft); Ctrl+wheel zooms the camera.
+        if (this.hotbar && !this.hotbar.root?.hidden && !e.ctrlKey) this.hotbar.scroll(e.deltaY);
+        else this.scrollDelta += e.deltaY;
         e.preventDefault();
     }
 
@@ -720,7 +727,18 @@ export class Input {
             case 'ShiftRight': this.keys.dive = true; break;
             case 'KeyE': if (!e.repeat) this.dismountPressed = true; break;
             case 'KeyF': if (!e.repeat) this.leftClickPunch = true; break;
+            case 'Minus': case 'NumpadSubtract': this.scrollDelta += 120; break;   // zoom out
+            case 'Equal': case 'NumpadAdd': this.scrollDelta -= 120; break;        // zoom in
         }
+        // 1-9 pick a hotbar slot.
+        const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+        if (digit && this.hotbar && !e.repeat) this.hotbar.select(Number(digit[2]) - 1);
+    }
+
+    consumeHotbarUse() {
+        const use = this.hotbarUse;
+        this.hotbarUse = null;
+        return use;
     }
 
     // Check and consume dismount press
