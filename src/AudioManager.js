@@ -45,6 +45,16 @@ export class AudioManager {
 
             // UI
             'ui_click': '/soundfx/clickbutton-ui.mp3',
+            // Shop + horns (clips from the SFX library, trimmed + loudness-normalised)
+            'buy': '/soundfx/horns/buy.mp3',
+            'sparkle': '/soundfx/horns/sparkle.mp3',
+            'horn_ribbit': '/soundfx/horns/ribbit.mp3',
+            'horn_honk': '/soundfx/horns/honk.mp3',
+            'horn_squeak': '/soundfx/horns/squeak.mp3',
+            'horn_bell': '/soundfx/horns/bell.mp3',
+            'horn_boing': '/soundfx/horns/boing.mp3',
+            'horn_bighorn': '/soundfx/horns/bighorn.mp3',
+            'horn_fanfare': '/soundfx/horns/fanfare.mp3',
             'ui_error': '/soundfx/error_toast.wav',
             'ui_success': '/soundfx/toast_success.mp3',
             'login_success': '/soundfx/login_success.wav',

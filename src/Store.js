@@ -11,6 +11,7 @@ import { FITS, SLOTS, itemInfo, buildPiece, catalogue, itemCount } from './Fits.
 import { STORE_ROOM as S } from './Garage.js';
 import { drawUnihopLogo } from './CityGenerator.js';
 import { money } from './Deliveries.js';
+import { playBuySound } from './Horns.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const STAGE = { x: 0, z: 3.6, h: .2 };
@@ -296,6 +297,7 @@ export class Store {
         const r = await new Promise(res => sock.emit('econ:fitbuy', id, res));
         if (!r?.ok) { this.world.showToast?.(r?.error || "Couldn't buy that"); return; }
         this.deliveries.upgrades._closet = [...this.closet, id];
+        playBuySound(this.world, true);
         this.wear(id);
         this.world.showToast?.(`🛍️ ${it.name} (${it.colorName}) is yours! −${money(it.price)}`);
     }

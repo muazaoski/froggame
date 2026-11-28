@@ -12,7 +12,8 @@
 import * as THREE from 'three/webgpu';
 import * as CANNON from 'cannon-es';
 import { toonMaterial } from './ToonStyle.js';
-import { PAINTS, LIGHTS, ADDONS, STICKERS, MAX_STICKERS, BAG, fullLook } from './RideLook.js';
+import { PAINTS, LIGHTS, ADDONS, HORNS, STICKERS, MAX_STICKERS, BAG, fullLook } from './RideLook.js';
+import { playBuySound } from './Horns.js';
 import { money, APP_NAME } from './Deliveries.js';
 
 export const GARAGE = { x: 0, y: 0, z: -1500, w: 16, d: 12, h: 5.4 };
@@ -21,10 +22,10 @@ export const STORE_ROOM = { x: 0, y: 0, z: -1750, w: 24, d: 18, h: 7.5 };
 export const inGarageZone = (p) => !!p && Math.abs(p.x) < 40 && ((Math.abs(p.z - GARAGE.z) < 30) || Math.abs(p.z - STORE_ROOM.z) < 30);
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const TABS = [['upgrades', '⚙️', 'Upgrades'], ['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];
+const TABS = [['upgrades', '⚙️', 'Upgrades'], ['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['horns', '📯', 'Horns'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];
 // Upgrades (moved here from the phone), grouped by what they improve.
 const UPGRADE_GROUPS = [['🛴 Scooter', ['scooter', 'suspension']], ['🥡 Food Bag', ['bigbag', 'wrap', 'cupholder', 'pockets', 'divider']], ['🐸 You', ['vest', 'legs', 'charm', 'snack']]];
-const VIEW_FOR_TAB = { upgrades: 'three', paint: 'side', lights: 'front', box: 'box', addons: 'three' };
+const VIEW_FOR_TAB = { upgrades: 'three', paint: 'side', lights: 'front', horns: 'front', box: 'box', addons: 'three' };
 
 export class Garage {
     constructor(world, deliveries) {
@@ -32,7 +33,6 @@ export class Garage {
         this.deliveries = deliveries;
         this.inside = false;
         this.tab = 'upgrades';
-        this.trying = new Set();      // parts previewed but not owned
         this.sticker = 'star';        // sticker in hand
         this.stickerSize = 1;
         this.stickerSpin = 0;
@@ -142,7 +142,6 @@ export class Garage {
         frog.facingAngle = Math.atan2(4.4, 2.6);
         if (w.traffic) w.traffic._prevFrog = null;
         this.drawPlaque();
-        this.trying.clear();
         this.look = fullLook(this.deliveries.upgrades?._ride);
         this.setView(VIEW_FOR_TAB[this.tab], true);
         w.cameraOverride = (dt) => this.updateCamera(dt);
@@ -300,6 +299,18 @@ export class Garage {
 
     // ---- look edits ---------------------------------------------------------------
     owned(part) { return !!this.deliveries.upgrades?.['p_' + part]; }
+    hornOwned(h) { return h === 'beep' || !!this.deliveries.upgrades?.['hn_' + h]; }
+    // Parts on the scooter right now that you don't own (worked out from the
+    // look itself, so switching one off drops it from the list).
+    get trying() {
+        const L = this.look;
+        if (!L) return [];
+        const out = L.addons.filter(a => !this.owned(a));
+        if (L.light && L.light !== 'off' && !this.owned('lights')) out.push('lights');
+        if (L.glow && !this.owned('glow')) out.push('glow');
+        if (L.horn && !this.hornOwned(L.horn)) out.push('horn:' + L.horn);
+        return out;
+    }
     previewLook() {
         // What you see: saved look + parts you're trying on.
         const l = fullLook(this.look);
@@ -324,14 +335,24 @@ export class Garage {
     async buy(part) {
         const r = await this.deliveries.buy('p_' + part);
         if (!r?.ok) { this.toast(r?.error || 'Could not buy that'); return; }
-        this.trying.delete(part);
+        playBuySound(this.world, true);
         this.toast(`Fitted: ${this.deliveries.shop?.['p_' + part]?.name || part} ✨`);
+        this.changed();
+    }
+
+    async buyHorn(h) {
+        const r = await this.deliveries.buy('hn_' + h);
+        if (!r?.ok) { this.toast(r?.error || "Couldn't buy that"); return; }
+        playBuySound(this.world, true);
+        this.look.horn = h;
+        this.toast(`${HORNS[h].icon} ${HORNS[h].name} fitted! Press H while riding.`);
         this.changed();
     }
 
     async buyUpgrade(id) {
         const it = this.deliveries.shop?.[id];
         const r = await this.deliveries.buy(id);
+        if (r?.ok) playBuySound(this.world, !it?.consumable);
         this.toast(r?.ok ? `${it?.icon || '⚙️'} ${it?.name || 'Upgrade'}${r.level && !it?.consumable ? ` Lv.${r.level}` : ''}: done!` : r?.error || "Couldn't buy that");
         this.render();
     }
@@ -343,16 +364,18 @@ export class Garage {
             case 'tab': this.tab = arg; this.setView(VIEW_FOR_TAB[arg]); return this.render();
             case 'view': return this.setView(arg);
             case 'paint': { const [slot, col] = arg.split(':'); L[slot] = col; return this.changed(); }
-            case 'light': if (!this.owned('lights') && arg !== 'off') this.trying.add('lights'); L.light = arg; return this.changed();
-            case 'glow': if (!this.owned('glow') && arg !== 'off') this.trying.add('glow'); L.glow = arg === 'off' ? null : arg; return this.changed();
+            case 'light': L.light = arg; return this.changed();
+            case 'glow': L.glow = arg === 'off' ? null : arg; return this.changed();
             case 'addon': {
                 const on = L.addons.includes(arg);
                 L.addons = on ? L.addons.filter(x => x !== arg) : [...L.addons, arg];
-                if (!on && !this.owned(arg)) this.trying.add(arg);
                 return this.changed();
             }
             case 'buy': return this.buy(arg);
             case 'upgrade': return this.buyUpgrade(arg);
+            case 'horn': L.horn = arg; this.world.horns?.honk(arg, true); return this.changed();
+            case 'hear': return this.world.horns?.honk(arg, true);
+            case 'buyhorn': return this.buyHorn(arg);
             case 'vest': this.deliveries.setVestOn(!this.deliveries.vestOn); return this.render();
             case 'sticker': this.sticker = arg; return this.render();
             case 'size': this.stickerSize = Math.max(.6, Math.min(1.7, this.stickerSize + (arg === '+' ? .15 : -.15))); return this.render();
@@ -384,7 +407,7 @@ export class Garage {
         const owned = this.owned(part), shop = this.deliveries.shop?.['p_' + part], price = shop?.prices?.[0] ?? 0;
         const cash = this.deliveries.wallet?.money ?? 0;
         return `<div class="gx-part ${owned ? 'owned' : ''}">
-            <div class="gx-part-top"><b>${info.icon} ${esc(info.name)}</b>${owned ? '<span class="gx-own">OWNED</span>' : this.trying.has(part) ? '<span class="gx-try">TRYING ON</span>' : ''}</div>
+            <div class="gx-part-top"><b>${info.icon} ${esc(info.name)}</b>${owned ? '<span class="gx-own">OWNED</span>' : this.trying.includes(part) ? '<span class="gx-try">TRYING ON</span>' : ''}</div>
             ${shop?.desc ? `<p>${esc(shop.desc)}</p>` : ''}${extra}
             ${owned ? '' : `<button type="button" class="gx-buy" data-g="buy" data-arg="${part}" ${cash < price ? 'disabled' : ''}>Buy · ${money(price)}</button>`}
         </div>`;
@@ -410,6 +433,17 @@ export class Garage {
                 }).join('');
                 return rows ? `<h3>${esc(title)}</h3>${rows}` : '';
             }).join('') || '<p class="gx-hint">Loading the upgrades…</p>';
+        } else if (this.tab === 'horns') {
+            body = Object.entries(HORNS).map(([h, d]) => {
+                const owned = this.hornOwned(h), on = L.horn === h, price = this.deliveries.shop?.['hn_' + h]?.prices?.[0] ?? 0;
+                return `<div class="gx-part ${owned ? 'owned' : ''}">
+                    <div class="gx-part-top"><b>${d.icon} ${esc(d.name)}</b>${on && owned ? '<span class="gx-own">FITTED</span>' : on ? '<span class="gx-try">TRYING ON</span>' : owned ? '<span class="gx-own">OWNED</span>' : ''}</div>
+                    <p>${esc(d.desc)}</p>
+                    <div class="gx-row"><button type="button" data-g="hear" data-arg="${h}">▶ Hear it</button>
+                    ${owned ? `<button type="button" class="gx-toggle ${on ? 'on' : ''}" data-g="horn" data-arg="${h}" ${on ? 'disabled' : ''}>${on ? 'Fitted ✓' : 'Fit it'}</button>`
+                    : `<button type="button" class="gx-toggle ${on ? 'on' : ''}" data-g="horn" data-arg="${h}">${on ? 'Trying ✓' : 'Try'}</button><button type="button" class="gx-buy" data-g="buyhorn" data-arg="${h}" ${cash < price ? 'disabled' : ''}>Buy · ${money(price)}</button>`}</div>
+                </div>`;
+            }).join('') + '<p class="gx-hint">Honk with <b>H</b> while riding (📯 on phones). Everyone nearby hears it.</p>';
         } else if (this.tab === 'paint') {
             body = `<h3>Body</h3>${this.swatches('paint', L.paint)}<h3>Handlebar</h3>${this.swatches('trim', L.trim)}<h3>Wheels</h3>${this.swatches('wheels', L.wheels)}`;
         } else if (this.tab === 'lights') {
@@ -430,12 +464,12 @@ export class Garage {
             body = Object.entries(ADDONS).map(([id, a]) => this.partRow(id, a,
                 `<button type="button" class="gx-toggle ${L.addons.includes(id) ? 'on' : ''}" data-g="addon" data-arg="${id}">${L.addons.includes(id) ? 'On' : this.owned(id) ? 'Off' : 'Try on'}</button>`)).join('');
         }
-        const trying = [...this.trying].filter(p => !this.owned(p));
+        const trying = this.trying;
         this.ui.innerHTML = `
             <div class="gx-head"><span class="gx-title">🏠 Your Garage</span><span class="gx-cash">${esc(money(cash))}</span></div>
             <div class="gx-tabs" role="tablist">${TABS.map(([id, icon, name]) => `<button type="button" role="tab" aria-selected="${this.tab === id}" data-g="tab" data-arg="${id}" class="${this.tab === id ? 'on' : ''}">${icon}<span>${name}</span></button>`).join('')}</div>
             <div class="gx-body">${body}</div>
-            ${trying.length ? `<p class="gx-warn">Trying on: ${trying.map(p => esc((ADDONS[p] || { name: p === 'lights' ? 'Headlight' : 'Underglow' }).name)).join(', ')}. Buy to keep them.</p>` : ''}
+            ${trying.length ? `<p class="gx-warn">Trying on: ${trying.map(p => esc(p.startsWith('horn:') ? HORNS[p.slice(5)].name : (ADDONS[p] || { name: p === 'lights' ? 'Headlight' : 'Underglow' }).name)).join(', ')}. Buy to keep them.</p>` : ''}
             <div class="gx-views">${['front', 'side', 'back', 'three', 'box'].map(v => `<button type="button" data-g="view" data-arg="${v}" data-view="${v}" class="${this.viewName === v ? 'on' : ''}">${{ front: 'Front', side: 'Side', back: 'Back', three: '¾', box: 'Box' }[v]}</button>`).join('')}</div>
             <div class="gx-foot"><button type="button" class="gx-leave" data-g="leave">🚪 Walk out</button><button type="button" class="gx-ride" data-g="ride">🛵 Ride out</button></div>`;
         for (const c of this.ui.querySelectorAll('canvas[data-stk]')) {

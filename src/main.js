@@ -33,6 +33,7 @@ import { installTooltips } from './Tooltips.js';
 import { setupMobileGate, setupServiceWorker } from './MobileGate.js';
 import { Garage } from './Garage.js';
 import { Store } from './Store.js';
+import { Horns } from './Horns.js';
 
 // Phones/tablets: installed app (PWA) + landscape only. Service worker in production.
 setupMobileGate();
@@ -2211,6 +2212,8 @@ function setupPoseEditor(frog) {
         // UNIHOP, the clothes shop on the plaza.
         world.store = new Store(world, world.deliveries);
         world.store.bindPointer();
+        // Scooter horns (H / 📯).
+        world.horns = new Horns(world, input, world.deliveries);
         setupBloodToggle(world);
         setupSkyOptions(world);
         setupSettingsTabs();

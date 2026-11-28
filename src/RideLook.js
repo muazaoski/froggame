@@ -26,8 +26,20 @@ export const ADDONS = {
     eyes: { name: 'Googly Eyes', icon: '👀' },
     horn: { name: 'Clown Horn', icon: '📯' },
 };
+// Horns (press H while riding). Sounds are clips from the SFX library in
+// /soundfx/horns, except the free beep which is synthesised.
+export const HORNS = {
+    beep:    { name: 'Beep Beep',     icon: '📢', sound: null,           desc: 'The standard two-tone beep. Free.' },
+    ribbit:  { name: 'Ribbit',        icon: '🐸', sound: 'horn_ribbit',  desc: 'A proud frog croak.' },
+    honk:    { name: 'Clown Honk',    icon: '🤡', sound: 'horn_honk',    desc: 'Squeezy bulb honk.' },
+    squeak:  { name: 'Squeaky Toy',   icon: '🦆', sound: 'horn_squeak',  desc: 'Like stepping on a rubber duck.' },
+    bell:    { name: 'Bike Bell',     icon: '🔔', sound: 'horn_bell',    desc: 'Ring ring, coming through.' },
+    boing:   { name: 'Boing!',        icon: '🌀', sound: 'horn_boing',   desc: 'Cartoon spring boing.' },
+    bighorn: { name: 'Big Horn',      icon: '📯', sound: 'horn_bighorn', desc: 'Loud. Very loud.' },
+    fanfare: { name: 'Royal Fanfare', icon: '🎺', sound: 'horn_fanfare', desc: 'Announce your arrival.' },
+};
 export const MAX_STICKERS = 12;
-export const DEFAULT_LOOK = { paint: '#2ecc71', trim: '#f6f0e4', wheels: '#3b3548', bag: '#ffd23f', light: 'off', glow: null, addons: [], stickers: [{ s: 'hop', f: 1, u: .5, v: .5, r: 0, k: 1.1 }] };
+export const DEFAULT_LOOK = { paint: '#2ecc71', trim: '#f6f0e4', wheels: '#3b3548', bag: '#ffd23f', light: 'off', glow: null, horn: 'beep', addons: [], stickers: [{ s: 'hop', f: 1, u: .5, v: .5, r: 0, k: 1.1 }] };
 
 export const lookKey = (look) => JSON.stringify(look || null);
 export const fullLook = (look) => ({ ...DEFAULT_LOOK, ...(look || {}), addons: [...(look?.addons || [])], stickers: [...(look?.stickers || DEFAULT_LOOK.stickers)] });

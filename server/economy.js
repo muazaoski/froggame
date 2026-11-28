@@ -31,6 +31,14 @@ const SHOP = {
     p_basket:  { name: 'Flower Basket', icon: '🧺', desc: 'A wicker basket of flowers up front.', prices: [90], part: true },
     p_eyes:    { name: 'Googly Eyes',   icon: '👀', desc: 'They rattle when you ride.', prices: [50], part: true },
     p_horn:    { name: 'Clown Horn',    icon: '📯', desc: 'A brass horn with a squeezy bulb.', prices: [70], part: true },
+    // Horns (garage): the free beep needs no item.
+    hn_ribbit:  { name: 'Ribbit Horn',   icon: '🐸', desc: 'A proud frog croak.', prices: [40], part: true, horn: true },
+    hn_honk:    { name: 'Clown Honk',    icon: '🤡', desc: 'Squeezy bulb honk.', prices: [50], part: true, horn: true },
+    hn_squeak:  { name: 'Squeaky Toy',   icon: '🦆', desc: 'Like stepping on a rubber duck.', prices: [45], part: true, horn: true },
+    hn_bell:    { name: 'Bike Bell',     icon: '🔔', desc: 'Ring ring, coming through.', prices: [35], part: true, horn: true },
+    hn_boing:   { name: 'Boing!',        icon: '🌀', desc: 'Cartoon spring boing.', prices: [60], part: true, horn: true },
+    hn_bighorn: { name: 'Big Horn',      icon: '📯', desc: 'Loud. Very loud.', prices: [90], part: true, horn: true },
+    hn_fanfare: { name: 'Royal Fanfare', icon: '🎺', desc: 'Announce your arrival.', prices: [120], part: true, horn: true },
     snack:   { name: 'Fly Smoothie',  icon: '🥤', desc: 'Heal to full right now.', prices: [25], consumable: true },
 };
 
@@ -38,6 +46,7 @@ const SHOP = {
 const HEX = /^#[0-9a-f]{6}$/i;
 const LIGHTS = ['off', 'warm', 'white', 'ice', 'pink', 'lime'];
 const ADDONS = ['duck', 'dice', 'flag', 'spoiler', 'basket', 'eyes', 'horn'];
+const HORNS = ['beep', 'ribbit', 'honk', 'squeak', 'bell', 'boing', 'bighorn', 'fanfare'];
 const STICKER_IDS = ['hop', 'frog', 'star', 'heart', 'flame', 'bolt', 'fast', 'smile', 'pizza', 'fly', 'lily', 'no1', 'ribbit', 'skull', 'peace', 'honk'];
 const num = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 function sanitizeRide(raw, up) {
@@ -47,6 +56,7 @@ function sanitizeRide(raw, up) {
         paint: hex(r.paint, '#2ecc71'), trim: hex(r.trim, '#f6f0e4'), wheels: hex(r.wheels, '#3b3548'), bag: hex(r.bag, '#ffd23f'),
         light: up.p_lights && LIGHTS.includes(r.light) ? r.light : 'off',
         glow: up.p_glow ? hex(r.glow, null) : null,
+        horn: HORNS.includes(r.horn) && (r.horn === 'beep' || up['hn_' + r.horn]) ? r.horn : 'beep',
         addons: Array.isArray(r.addons) ? [...new Set(r.addons.filter(a => ADDONS.includes(a) && up['p_' + a]))] : [],
         stickers: Array.isArray(r.stickers) ? r.stickers.slice(0, 12).filter(st => st && STICKER_IDS.includes(st.s)).map(st => ({
             s: st.s, f: [0, 1, 2].includes(st.f) ? st.f : 1, u: num(st.u, 0, 1, .5), v: num(st.v, 0, 1, .5), r: num(st.r, -3.2, 3.2, 0), k: num(st.k, .5, 1.8, 1),
@@ -171,6 +181,15 @@ function attach(io, db, { auth, players }) {
             const s = session();
             if (s?.look && players[socket.id]) { players[socket.id].look = s.look; socket.broadcast.emit('playerLook', { id: socket.id, look: s.look }); }
         }));
+
+        // Honk: everyone nearby hears your horn (the one you own and fitted).
+        socket.on('honk', () => {
+            const s = session(), p = players[socket.id], now = Date.now();
+            if (!p || now - (s?.lastHonk || 0) < 350) return;
+            if (s) s.lastHonk = now;
+            const horn = s?.look?.ride?.horn || 'beep';
+            socket.broadcast.emit('playerHonk', { id: socket.id, horn });
+        });
 
         // Garage: save your scooter's look (rate-limited, validated against what you own).
         socket.on('econ:look', (ride, cb) => {
