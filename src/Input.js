@@ -110,7 +110,7 @@ export class Input {
         ui.innerHTML = `<div id="controls-hud" hidden><button id="controls-mode">Play mode · V</button><button id="controls-help" aria-label="Controls and camera settings">Controls ?</button><button id="controls-interact" hidden>Mount · E</button></div>
         <div id="aim-reticle" hidden aria-hidden="true"></div>
         <section id="controls-panel" role="dialog" aria-modal="true" aria-label="Unfrog controls" hidden>
-        <h2>Your frog. Your controls.</h2><p>WASD / arrows · Move<br>Space · Jump / swim up<br>1–9 / mouse wheel · Pick hotbar item<br>Left click · Use item (Tongue: hold to web-swing)<br>F · Kick<br>Right drag · Rotate camera<br>Shift · Dive<br>E · Mount / dismount<br>Alt + left click · Frog profile<br>V · Mouse-look / cursor<br>Esc · Free cursor / close panel<br>Middle drag · Camera fallback<br>Ctrl + wheel or − / = · Zoom</p>
+        <h2>Your frog. Your controls.</h2><p>WASD / arrows · Move<br>Space · Jump / swim up<br>1–9 / Shift + wheel · Pick hotbar item<br>Left click · Use item (Tongue: hold to web-swing)<br>F · Kick<br>Right drag · Rotate camera<br>Shift · Dive<br>E · Mount / dismount<br>Alt + left click · Frog profile<br>V · Mouse-look / cursor<br>Esc · Free cursor / close panel<br>Middle drag · Camera fallback<br>Wheel or − / = · Zoom</p>
         <p>On touch: left stick moves, right-side drag looks, centre reticle aims. Buttons work together.</p>
         <label>Camera sensitivity <input id="controls-sensitivity" type="range" min="0.25" max="2.5" step="0.05" value="1"></label>
         <label><input id="controls-invert" type="checkbox"> Invert camera Y</label>
@@ -628,8 +628,9 @@ export class Input {
             return; // Let the chat panel handle its own scroll
         }
 
-        // Wheel switches hotbar slots (Minecraft); Ctrl+wheel zooms the camera.
-        if (this.hotbar && !this.hotbar.root?.hidden && !e.ctrlKey) this.hotbar.scroll(e.deltaY);
+        // Wheel zooms the camera; Shift+wheel switches hotbar slots.
+        // (Browsers turn Shift+wheel into horizontal scroll, so use deltaX too.)
+        if (e.shiftKey && this.hotbar && !this.hotbar.root?.hidden) this.hotbar.scroll(e.deltaY || e.deltaX);
         else this.scrollDelta += e.deltaY;
         e.preventDefault();
     }

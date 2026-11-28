@@ -1,5 +1,5 @@
 // Minecraft-style hotbar: nine slots along the bottom centre. Slot 1 is the
-// tongue (selected by default). Mouse wheel or keys 1-9 switch slots; the
+// tongue (selected by default). Keys 1-9 or Shift+wheel switch slots; the
 // selected item decides what a left click does.
 export const HOTBAR_ITEMS = [
     { id: 'tongue', name: 'Tongue', hint: 'Hold click: web-swing · grab frogs, ball, scooters', icon: '👅' },
@@ -35,7 +35,7 @@ export class Hotbar {
         for (const fn of this.listeners) fn(this.item, index);
     }
 
-    // Wheel down = next slot (like Minecraft).
+    // Shift+wheel down = next slot.
     scroll(deltaY) {
         this.wheelAccum = (this.wheelAccum || 0) + deltaY;
         const step = Math.abs(this.wheelAccum) >= 40 ? Math.sign(this.wheelAccum) : 0;
