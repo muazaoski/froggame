@@ -792,7 +792,7 @@ export class DrawingSystem {
 
         const raycaster = new THREE.Raycaster();
         raycaster.setFromCamera(new THREE.Vector2(input.mouse.x, input.mouse.y), this.world.camera);
-        const intersects = raycaster.intersectObjects(this.world.scene.children, true);
+        const intersects = raycaster.intersectObjects(this.raycastTargets(), true);
 
         let hit = null;
         for (const intersection of intersects) {
@@ -907,11 +907,18 @@ export class DrawingSystem {
         this.updateCrumpledPapers();
     }
 
+    // Placed art plus the world's solid surfaces. Never the whole scene: the
+    // city has tens of thousands of instanced details.
+    raycastTargets() {
+        const arts = Object.values(this.wallArts).map(a => a.mesh).filter(Boolean);
+        return [...arts, ...(this.world.terrainMeshes || [])];
+    }
+
     updateTooltip(input) {
         if (!this.tooltip) return;
         const raycaster = new THREE.Raycaster();
         raycaster.setFromCamera(new THREE.Vector2(input.mouse.x, input.mouse.y), this.world.camera);
-        const intersects = raycaster.intersectObjects(this.world.scene.children, true);
+        const intersects = raycaster.intersectObjects(this.raycastTargets(), true);
         let found = null;
         for (const inter of intersects) {
             let obj = inter.object;

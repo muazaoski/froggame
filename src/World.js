@@ -227,7 +227,7 @@ export class World {
         await this.renderer.init();
 
         this.renderer.setSize(window.innerWidth, window.innerHeight);
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, Config.maxPixelRatio));
         this.renderer.toneMapping = THREE.NeutralToneMapping; // keeps toon colours saturated
         this.renderer.toneMappingExposure = Config.renderExposure;
 
@@ -307,102 +307,103 @@ this.ppUniforms = {
                 outlineSlopeRejection: uniform(Config.outlineSlopeRejection)
             };
 
-            const u = this.ppUniforms;
-
-            // Create scene pass (following official Three.js WebGPU pattern)
-            const scenePass = pass(this.scene, this.camera);
-            const scenePassColor = scenePass.getTextureNode();
-            const scenePassViewZ = scenePass.getViewZNode();
-            const depth = scenePass.getTextureNode('depth');
-
-            // Start with scene color
-            let postFX = scenePassColor;
-            const chromaUV = screenUV;
-            const chromaOffset = mix(vec2(1, 0), chromaUV.sub(.5).mul(2), u.chromaRadial).mul(u.chromaStrength);
-            const chromaColor = vec4(scenePassColor.sample(chromaUV.add(chromaOffset).clamp(0, 1)).r,
-                scenePassColor.g, scenePassColor.sample(chromaUV.sub(chromaOffset).clamp(0, 1)).b, scenePassColor.a);
-
-            // --- DOF (Depth of Field) - Early in chain before color grading ---
-            // dof(colorNode, viewZNode, focusDistance, focalLength, bokehScale)
-            this.dofPass = dof(postFX, scenePassViewZ, u.dofFocus, u.dofAperture, u.dofMaxBlur);
-            postFX = mix(postFX, this.dofPass, u.dofEnabled);
-            // Offset scene channels without adding a new texture/render pass to DOF.
-            postFX = vec4(postFX.rgb.add(chromaColor.rgb.sub(scenePassColor.rgb).mul(u.chromaEnabled)), postFX.a);
-
-            // --- BLOOM ---
-            this.bloomPass = bloom(scenePassColor, u.bloomStrength, Config.bloomRadius, u.bloomThreshold);
-            postFX = add(postFX, mul(this.bloomPass, u.bloomEnabled));
-
-            // --- VIGNETTE ---
-            const uvNode = viewportSafeUV();
-            const dist = distance(uvNode, vec2(0.5));
-            const vignetteAmt = smoothstep(u.vignetteOffset, u.vignetteDarkness.max(u.vignetteOffset.add(.001)), dist);
-            const vignetteColor = mix(postFX, color(0x000000), vignetteAmt);
-            postFX = mix(postFX, vignetteColor, u.vignetteEnabled);
-
-            // --- SATURATION ---
-            postFX = saturation(postFX, u.saturationVal);
-
-            // --- BRIGHTNESS ---
-            postFX = add(postFX, u.brightness);
-
-            // --- CONTRAST ---
-            // Grade around middle grey in linear light, preserving highlight headroom.
-            postFX = add(mul(sub(postFX, float(0.18)), u.contrast), float(0.18));
-
-            // --- COLOR TINT (RGB multiplier) ---
-            const tint = vec3(u.tintR, u.tintG, u.tintB);
-            postFX = mul(postFX, tint);
-
-            // --- TEMPERATURE (warm/cool shift) ---
-            const tempShift = vec3(mul(u.temperature, float(0.1)), float(0.0), mul(u.temperature, float(-0.1)));
-            postFX = add(postFX, tempShift);
-
-            // Soft split toning: cool shade / warm light without clipping HDR before ACES.
-            const luminance = postFX.rgb.dot(vec3(0.2126, 0.7152, 0.0722));
-            const lightWeight = smoothstep(float(0.12), float(0.85), luminance);
-            const grade = mix(vec3(0.93, 0.985, 1.035), vec3(1.035, 1.01, 0.955), lightWeight);
-            postFX = vec4(postFX.rgb.mul(mix(vec3(1), grade, u.splitTone)).max(vec3(0.0)).pow(float(1).div(u.gamma.max(.1))), postFX.a);
-
-            const sepiaColor = vec3(postFX.rgb.dot(vec3(.393, .769, .189)),
-                postFX.rgb.dot(vec3(.349, .686, .168)), postFX.rgb.dot(vec3(.272, .534, .131)));
-            postFX = vec4(mix(postFX.rgb, sepiaColor, u.sepiaEnabled.mul(u.sepiaIntensity)), postFX.a);
-            const grainUV = floor(screenUV.mul(screenSize).div(u.grainSize.max(.5)));
-            const noise = fract(sin(grainUV.dot(vec2(12.9898, 78.233)).add(floor(time.mul(u.grainSpeed)).mul(37.719))).mul(43758.5453)).sub(.5);
-            postFX = vec4(postFX.rgb.add(noise.mul(u.grainStrength).mul(u.grainEnabled)).max(vec3(0)), postFX.a);
-
-            // --- DOT SCREEN (Halftone) ---
-            this.dotPass = dotScreen(postFX);
-            this.dotPass.scale.value = Config.dotScreenScale ?? 1.0;
-            this.dotPass.angle.value = Config.dotScreenAngle;
-            postFX = mix(postFX, this.dotPass, u.dotScreenEnabled);
-
-            // --- RGB SHIFT ---
-            this.rgbPass = rgbShift(postFX);
-            this.rgbPass.amount.value = Config.rgbShiftAmount ?? 0.005;
-            this.rgbPass.angle.value = Config.rgbShiftAngle;
-            postFX = mix(postFX, this.rgbPass, u.rgbShiftEnabled);
-
-            // --- SOBEL EDGE DETECTION ---
-            const sobelPass = sobel(postFX);
-            postFX = mix(postFX, sobelPass, u.sobelEnabled);
-
-            // Shared silhouette contour before FXAA, in both arena/café graphs.
-            postFX = modelOutline(postFX, depth, this.camera, {
-                enabled: u.outlineEnabled, intensity: u.outlineIntensity, width: u.outlineWidth,
-                color: u.outlineColor, depthGap: u.outlineDepthGap, distanceScale: u.outlineDistanceScale,
-                softness: u.outlineSoftness, slopeRejection: u.outlineSlopeRejection
-            });
-
-            // --- FXAA (apply to final output) ---
-            const fxaaPass = fxaa(postFX);
-            const finalOutput = mix(postFX, fxaaPass, u.fxaaEnabled);
-
-            this.baseOutput = finalOutput;
-            this.postProcessing.outputNode = finalOutput;
+            this.scenePass = pass(this.scene, this.camera);
+            this.postProcessing.outputNode = this.buildPostGraph();
+            this.postEffectsKey = this.postEffectsSignature();
             console.log('📺 Post-Processing initialized!');
         }
         // Note: GUI controls now update uniforms directly via world.ppUniforms
+    }
+
+    // Which optional effects are on. Disabled effects are left out of the
+    // shader graph entirely: a mix() with a 0 uniform still renders the
+    // effect's extra full-screen passes (DOF, bloom mips, halftone, etc.).
+    postEffectsSignature() {
+        return ['dofEnabled', 'chromaticEnabled', 'bloomEnabled', 'vignetteEnabled', 'sepiaEnabled', 'grainEnabled',
+            'dotScreenEnabled', 'rgbShiftEnabled', 'sobelEnabled', 'fxaaEnabled']
+            .map(key => Config[key] ? 1 : 0).join('');
+    }
+
+    refreshPostEffects() {
+        if (!this.postProcessing) return;
+        const key = this.postEffectsSignature();
+        if (key === this.postEffectsKey) return;
+        this.postEffectsKey = key;
+        for (const node of [this.dofPass, this.bloomPass, this.dotPass, this.rgbPass]) node?.dispose?.();
+        this.dofPass = this.bloomPass = this.dotPass = this.rgbPass = null;
+        this.postProcessing.outputNode = this.buildPostGraph();
+        this.postProcessing.needsUpdate = true;
+    }
+
+    buildPostGraph() {
+        const u = this.ppUniforms, C = Config;
+        const scenePassColor = this.scenePass.getTextureNode();
+        const depth = this.scenePass.getTextureNode('depth');
+        let postFX = scenePassColor;
+
+        if (C.dofEnabled) {
+            this.dofPass = dof(postFX, this.scenePass.getViewZNode(), u.dofFocus, u.dofAperture, u.dofMaxBlur);
+            postFX = this.dofPass;
+        }
+        if (C.chromaticEnabled) {
+            const chromaOffset = mix(vec2(1, 0), screenUV.sub(.5).mul(2), u.chromaRadial).mul(u.chromaStrength);
+            const chromaColor = vec4(scenePassColor.sample(screenUV.add(chromaOffset).clamp(0, 1)).r,
+                scenePassColor.g, scenePassColor.sample(screenUV.sub(chromaOffset).clamp(0, 1)).b, scenePassColor.a);
+            postFX = vec4(postFX.rgb.add(chromaColor.rgb.sub(scenePassColor.rgb)), postFX.a);
+        }
+        if (C.bloomEnabled) {
+            this.bloomPass = bloom(scenePassColor, u.bloomStrength, C.bloomRadius, u.bloomThreshold);
+            postFX = add(postFX, this.bloomPass);
+        }
+        if (C.vignetteEnabled) {
+            const dist = distance(viewportSafeUV(), vec2(0.5));
+            const vignetteAmt = smoothstep(u.vignetteOffset, u.vignetteDarkness.max(u.vignetteOffset.add(.001)), dist);
+            postFX = mix(postFX, color(0x000000), vignetteAmt);
+        }
+
+        // Colour grading (always on, cheap per-pixel maths).
+        postFX = saturation(postFX, u.saturationVal);
+        postFX = add(postFX, u.brightness);
+        postFX = add(mul(sub(postFX, float(0.18)), u.contrast), float(0.18));
+        postFX = mul(postFX, vec3(u.tintR, u.tintG, u.tintB));
+        postFX = add(postFX, vec3(mul(u.temperature, float(0.1)), float(0.0), mul(u.temperature, float(-0.1))));
+        const luminance = postFX.rgb.dot(vec3(0.2126, 0.7152, 0.0722));
+        const lightWeight = smoothstep(float(0.12), float(0.85), luminance);
+        const grade = mix(vec3(0.93, 0.985, 1.035), vec3(1.035, 1.01, 0.955), lightWeight);
+        postFX = vec4(postFX.rgb.mul(mix(vec3(1), grade, u.splitTone)).max(vec3(0.0)).pow(float(1).div(u.gamma.max(.1))), postFX.a);
+
+        if (C.sepiaEnabled) {
+            const sepiaColor = vec3(postFX.rgb.dot(vec3(.393, .769, .189)),
+                postFX.rgb.dot(vec3(.349, .686, .168)), postFX.rgb.dot(vec3(.272, .534, .131)));
+            postFX = vec4(mix(postFX.rgb, sepiaColor, u.sepiaIntensity), postFX.a);
+        }
+        if (C.grainEnabled) {
+            const grainUV = floor(screenUV.mul(screenSize).div(u.grainSize.max(.5)));
+            const noise = fract(sin(grainUV.dot(vec2(12.9898, 78.233)).add(floor(time.mul(u.grainSpeed)).mul(37.719))).mul(43758.5453)).sub(.5);
+            postFX = vec4(postFX.rgb.add(noise.mul(u.grainStrength)).max(vec3(0)), postFX.a);
+        }
+        if (C.dotScreenEnabled) {
+            this.dotPass = dotScreen(postFX);
+            this.dotPass.scale.value = C.dotScreenScale ?? 1.0;
+            this.dotPass.angle.value = C.dotScreenAngle;
+            postFX = this.dotPass;
+        }
+        if (C.rgbShiftEnabled) {
+            this.rgbPass = rgbShift(postFX);
+            this.rgbPass.amount.value = C.rgbShiftAmount ?? 0.005;
+            this.rgbPass.angle.value = C.rgbShiftAngle;
+            postFX = this.rgbPass;
+        }
+        if (C.sobelEnabled) postFX = sobel(postFX);
+        // Ink contour (no extra pass; its own uniform toggles it) before FXAA.
+        postFX = modelOutline(postFX, depth, this.camera, {
+            enabled: u.outlineEnabled, intensity: u.outlineIntensity, width: u.outlineWidth,
+            color: u.outlineColor, depthGap: u.outlineDepthGap, distanceScale: u.outlineDistanceScale,
+            softness: u.outlineSoftness, slopeRejection: u.outlineSlopeRejection
+        });
+        if (C.fxaaEnabled) postFX = fxaa(postFX);
+        this.baseOutput = postFX;
+        return postFX;
     }
 
     setupLoadingManager() {
@@ -1458,6 +1459,8 @@ transform - origin: right center;
         // Update Local Frog Aura (Blue Glow)
         this.updateLocalFrogAura();
 
+        this.updateAdaptiveResolution(dt);
+
         // Update FPS Counter
         this.frameCount++;
         const now = performance.now();
@@ -1494,6 +1497,40 @@ transform - origin: right center;
         }
 
         this.labelRenderer.render(this.scene, this.camera);
+    }
+
+    // Lower the render resolution on slow devices (and raise it back when
+    // there is headroom) instead of letting the frame rate collapse.
+    updateAdaptiveResolution(dt) {
+        if (!this.renderer || !Config.adaptiveResolution) return;
+        // Warm-up skips shader compilation / loading hitches.
+        const a = this._adaptive ||= { time: 0, frames: 0, cooldown: 8, blockedFor: 0, trial: null };
+        a.time += dt; a.frames++; a.cooldown -= dt; a.blockedFor -= dt;
+        if (a.time < 1.5) return;
+        const fps = a.frames / a.time;
+        a.time = 0; a.frames = 0;
+        const current = this.renderer.getPixelRatio();
+        const setRatio = (ratio) => {
+            this.renderer.setPixelRatio(ratio);
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+            if (this.ppUniforms) this.ppUniforms.outlineWidth.value = Config.outlineWidth * ratio;
+        };
+        // A lower resolution only helps when the GPU is the bottleneck. If the
+        // last step down did not speed things up, undo it and stop trying.
+        if (a.trial) {
+            const trial = a.trial; a.trial = null;
+            if (fps < trial.fps * 1.08) { setRatio(trial.ratio); a.blockedFor = 45; a.cooldown = 4; return; }
+        }
+        if (a.cooldown > 0) return;
+        const max = Math.min(window.devicePixelRatio || 1, Config.maxPixelRatio);
+        if (fps < Config.adaptiveLowFps && a.blockedFor <= 0 && current > Config.minPixelRatio + 0.01) {
+            a.trial = { ratio: current, fps };
+            setRatio(Math.max(Config.minPixelRatio, current - 0.2));
+            a.cooldown = 1.5;
+        } else if (fps > Config.adaptiveHighFps && current < max - 0.01) {
+            setRatio(Math.min(max, current + 0.1));
+            a.cooldown = 6;
+        }
     }
 
     updateColliderStreaming() {
@@ -1645,7 +1682,8 @@ transition: opacity 0.3s ease;
         if (!clicked) return;
 
         this.raycaster.setFromCamera(input.mouse, this.camera);
-        const intersects = this.raycaster.intersectObjects(this.scene.children, true);
+        const frogMeshes = Object.values(this.frogs).filter(f => !f.isLocal && f.mesh).map(f => f.mesh);
+        const intersects = this.raycaster.intersectObjects([...frogMeshes, ...this.terrainMeshes], true);
 
         for (const hit of intersects) {
             // Find if hit object belongs to a remote frog

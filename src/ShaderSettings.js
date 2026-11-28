@@ -105,6 +105,7 @@ export function applyShaderSettings(config,world){
     }
     for(const key of SHADER_KEYS.filter(key=>key.startsWith('water'))){const name=key.slice(5);const uniform=world.waterUniforms?.[name[0].toLowerCase()+name.slice(1)];if(uniform){if(name==='Color')uniform.value.set(config[key]);else uniform.value=config[key];}}
     if(world.dirLight){world.dirLight.castShadow=config.shadowEnabled;}
+    world.refreshPostEffects?.();
     world.environment?.update();
 }
 

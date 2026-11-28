@@ -333,7 +333,7 @@ export class NoteSystem {
         const raycaster = new THREE.Raycaster();
         raycaster.setFromCamera(new THREE.Vector2(input.mouse.x, input.mouse.y), this.world.camera);
         // Intersect walls/ground
-        const intersects = raycaster.intersectObjects(this.world.scene.children, true);
+        const intersects = raycaster.intersectObjects(this.raycastTargets(), true);
 
         let hit = null;
         for (const intersection of intersects) {
@@ -443,10 +443,16 @@ export class NoteSystem {
         }
     }
 
+    // Notes plus the world's solid surfaces (never the whole instanced city).
+    raycastTargets() {
+        const notes = Object.values(this.notes).map(n => n.mesh).filter(Boolean);
+        return [...notes, ...(this.world.terrainMeshes || [])];
+    }
+
     updateInteraction(input) {
         const raycaster = new THREE.Raycaster();
         raycaster.setFromCamera(new THREE.Vector2(input.mouse.x, input.mouse.y), this.world.camera);
-        const intersects = raycaster.intersectObjects(this.world.scene.children, true);
+        const intersects = raycaster.intersectObjects(this.raycastTargets(), true);
 
         let hoveredNote = null;
         for (const inter of intersects) {

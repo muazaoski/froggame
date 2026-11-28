@@ -35,9 +35,16 @@ export const Config = {
     fogFar: 1100,
     renderExposure: 1.0,
 
+    // Performance: render resolution adapts to the measured frame rate.
+    adaptiveResolution: true,
+    maxPixelRatio: 1.5,
+    minPixelRatio: 0.6,
+    adaptiveLowFps: 48,
+    adaptiveHighFps: 57,
+
     // Shadows
     shadowEnabled: true,
-    shadowMapSize: 4096,
+    shadowMapSize: 2048,
     shadowType: 'Basic',
     shadowRadius: 4.0,
     shadowBlurSamples: 32,
@@ -121,7 +128,7 @@ export const Config = {
     sharpenIntensity: 1, // Full sharpen
 
     // Bloom (glow effect)
-    bloomEnabled: true,
+    bloomEnabled: false, // flat toon colours; bloom adds ~10 GPU passes
     bloomIntensity: 0.08,
     bloomThreshold: 0.92,
     bloomRadius: 0.81,

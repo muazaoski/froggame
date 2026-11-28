@@ -42,7 +42,7 @@ const node = modelOutline(vec4(1), texture(new DepthTexture(16,16)), new Perspec
 });
 assert.ok(node.isNode, 'valid TSL graph');
 const world = fs.readFileSync('src/World.js', 'utf8');
-assert.ok(world.indexOf('postFX = modelOutline(') < world.indexOf('const fxaaPass ='), 'FXAA smooths the outline');
-assert.ok(world.indexOf('postFX = modelOutline(') < world.indexOf('const fxaaPass = fxaa(postFX)'), 'outline runs before FXAA');
+assert.ok(world.indexOf('postFX = modelOutline(') < world.indexOf('postFX = fxaa(postFX)'), 'FXAA smooths the outline');
+assert.ok(world.indexOf('postFX = modelOutline(') < world.indexOf('postFX = fxaa(postFX)'), 'outline runs before FXAA');
 assert.match(world, /outlineWidth: uniform\(Config.outlineWidth \* this.renderer.getPixelRatio\(\)\)/);
 console.log('PASS: shared black depth silhouettes, flat/slope/background rejection, alpha, resolution, four taps and TSL graph');

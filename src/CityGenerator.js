@@ -8,8 +8,9 @@
 //   beach and open sea with wind turbines.
 import * as THREE from 'three/webgpu';
 import * as CANNON from 'cannon-es';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-    PALETTE as P, toonMaterial, checkerTexture, signTexture, cloudTexture, graffitiTexture
+    PALETTE as P, toonMaterial, checkerTexture, cloudTexture, SignAtlas
 } from './ToonStyle.js';
 
 export const CITY = {
@@ -74,7 +75,7 @@ const _c = new THREE.Color();
 
 // Instances are bucketed into square chunks so frustum and shadow-camera
 // culling skip most of the city each frame.
-const CHUNK = 96;
+const CHUNK = 144;
 class Batch {
     constructor(name, geometry, { castShadow = true, solid = false } = {}) {
         this.name = name; this.geometry = geometry; this.castShadow = castShadow; this.solid = solid;
@@ -130,7 +131,9 @@ export class CityGenerator {
         this.alwaysBodies = [];
         this.cells = new Map();
         this.activeCells = new Set();
-        this.textured = [];
+        this.atlas = new SignAtlas();
+        this.signQuads = [];
+        this.decalQuads = [];
         this.animated = [];
         this.houses = [];
         this.restaurants = [];
@@ -200,21 +203,47 @@ export class CityGenerator {
                 const [x, z] = to(lx, lz); self.batches.roof.add(x, ly, z, sx, sy, sz, color, ry);
                 self.body(prismShape(sx, sy, sz), x, ly, z, ry);
             },
-            plane(texture, lx, ly, lz, w, h, lry = 0, emissive = false) {
+            plane(rect, lx, ly, lz, w, h, lry = 0, decal = false) {
                 const [x, z] = to(lx, lz);
-                self.texturedPlane(texture, x, ly, z, w, h, ry + lry, emissive);
+                self.quad(rect, x, ly, z, w, h, ry + lry, decal);
             },
         };
     }
 
-    texturedPlane(texture, x, y, z, w, h, ry = 0, transparent = false) {
-        const material = toonMaterial({ map: texture, transparent, alphaTest: transparent ? .4 : 0 });
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
-        mesh.position.set(x, y, z); mesh.rotation.y = ry;
-        mesh.receiveShadow = true;
+    // Queue a vertical textured quad (facing local +z after rotating by ry).
+    quad(rect, x, y, z, w, h, ry = 0, decal = false) {
+        if (!rect) return;
+        const list = decal ? this.decalQuads : this.signQuads;
+        const c = Math.cos(ry), s = Math.sin(ry);
+        const corner = (u, v) => [x + u * c, y + v, z - u * s];
+        list.push({ p: [corner(-w / 2, -h / 2), corner(w / 2, -h / 2), corner(w / 2, h / 2), corner(-w / 2, h / 2)], n: [s, 0, c], rect });
+    }
+
+    buildQuads(list, material, name) {
+        if (!list.length) return;
+        const pos = [], nor = [], uv = [], idx = [];
+        list.forEach((q, i) => {
+            for (const p of q.p) pos.push(...p);
+            for (let k = 0; k < 4; k++) nor.push(...q.n);
+            const { u0, u1, v0, v1 } = q.rect;
+            uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+            const o = i * 4; idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+        });
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        g.setIndex(idx);
+        g.computeBoundingSphere();
+        const mesh = new THREE.Mesh(g, material);
+        mesh.name = name; mesh.receiveShadow = true;
         this.group.add(mesh);
-        this.textured.push(mesh);
-        return mesh;
+    }
+
+    graffitiColors(text) {
+        let h = 0; for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        const a = [P.pink, P.sun, P.mint, P.lilac], b = [P.sky, P.coral, P.grape, P.teal];
+        return [a[h % a.length], P.white, b[(h >>> 3) % b.length]];
     }
 
     // --- whole city ------------------------------------------------------
@@ -228,6 +257,8 @@ export class CityGenerator {
         this.buildBackdrop();
         this.buildSky();
 
+        this.buildQuads(this.signQuads, toonMaterial({ map: this.atlas.texture }), 'City signs');
+        this.buildQuads(this.decalQuads, toonMaterial({ map: this.atlas.texture, transparent: true, alphaTest: .4, depthWrite: true }), 'City graffiti');
         const material = toonMaterial();
         this.stats = {};
         for (const [name, batch] of Object.entries(this.batches)) {
@@ -505,20 +536,20 @@ export class CityGenerator {
         for (let k = 0; k < stripes; k++) {
             f.put('detail', -awnW / 2 + awnW * (k + .5) / stripes, 3.55, front + 1, awnW / stripes, .14, 2.2, k % 2 ? P.white : signColor, 0, -.35);
         }
-        const sign = signTexture(name, signColor, P.white, isFood ? 'EAT · DELIVERY' : '');
-        f.plane(sign, 0, 4.9, front + .12, Math.min(8, W - 2), 2.5);
+        const signW = Math.min(7, W - 2);
+        f.plane(this.atlas.sign(name, signColor, P.white, isFood ? 'EAT · DELIVERY' : ''), 0, 4.45, front + .12, signW, signW / 4);
         // Window grid on upper floors, all faces.
         const glass = this.chance(.5) ? P.glass : P.navy;
         for (let k = 1; k < floors; k++) {
-            const y = k * fh + 2.4;
+            const y = k * fh + 3; // clears the shop sign on the first floor
             this.facadeWindows(f, 0, z0, W, D, y, glass, trim, k);
         }
         // Balconies.
         if (this.chance(.5)) {
             for (let k = 2; k < floors; k += 2) {
                 for (const x of [-W / 4, W / 4]) {
-                    f.put('detail', x, k * fh + 1.05, front + .8, 3.2, .25, 1.6, trim);
-                    f.put('detail', x, k * fh + 1.65, front + 1.55, 3.2, .9, .1, P.ink);
+                    f.put('detail', x, k * fh + 1.95, front + .8, 3.2, .25, 1.6, trim);
+                    f.put('detail', x, k * fh + 2.55, front + 1.55, 3.2, .9, .1, P.ink);
                 }
             }
         }
@@ -535,7 +566,8 @@ export class CityGenerator {
             const bw = Math.min(W - 2, 12);
             for (const x of [-bw / 2 + .5, bw / 2 - .5]) f.put('cyl', x, H + 2.6, z0, .25, 4.4, .25, P.ink);
             f.put('detail', 0, H + 5, z0 - .1, bw + .4, 4.4, .2, P.ink);
-            f.plane(graffitiTexture(this.pick(tags), [this.pick([P.pink, P.sun, P.mint]), P.white, this.pick([P.sky, P.coral, P.grape])]), 0, H + 5, z0 + .02, bw, 4, 0, true);
+            const tag = this.pick(tags);
+            f.plane(this.atlas.graffiti(tag, this.graffitiColors(tag)), 0, H + 5, z0 + .02, bw, 4, 0, true);
             f.put('detail', 0, H + 5, z0 + .01, bw, 4, .02, this.pick([P.sky, P.sun, P.coral]));
         }
         const [dx, dz] = f.to(W * .3, front + 1.4);
@@ -639,9 +671,9 @@ export class CityGenerator {
         const arch = this.frame(cx, cz - 20.5, Math.PI);
         for (const s of [-1, 1]) arch.put('cyl', s * 7, 3.5, 0, .5, 7, .5, P.ink);
         arch.put('detail', 0, 7.6, 0, 15, 3, .4, P.ink);
-        arch.plane(signTexture('UNFROG CITY', P.sky, P.white, 'FROG FOOD DELIVERY'), 0, 7.6, .22, 14.4, 2.6);
+        arch.plane(this.atlas.sign('UNFROG CITY', P.sky, P.white, 'FROG FOOD DELIVERY'), 0, 7.6, .22, 14.4, 2.6);
         const back = this.frame(cx, cz - 20.5, 0);
-        back.plane(signTexture('UNFROG CITY', P.coral, P.white, 'HOP · DELIVER · REPEAT'), 0, 7.6, .22, 14.4, 2.6);
+        back.plane(this.atlas.sign('UNFROG CITY', P.coral, P.white, 'HOP · DELIVER · REPEAT'), 0, 7.6, .22, 14.4, 2.6);
         for (const s of [-1, 1]) for (const t of [-1, 1]) this.scooterSpawns.push(new THREE.Vector3(cx + s * 6 + t * 1.5, .6, cz + 16));
         this.scooterSpawns.push(new THREE.Vector3(cx - 16, .6, cz), new THREE.Vector3(cx + 16, .6, cz));
     }
@@ -719,7 +751,8 @@ export class CityGenerator {
         for (const [x, z, ry] of [[0, half - .6, Math.PI], [-half + .6, -half / 2, Math.PI / 2]]) {
             const f = this.frame(cx + x, cz + z, ry);
             f.solid(0, 2, 0, 16, 4, .8, P.stucco);
-            f.plane(graffitiTexture(this.pick(tags)), 0, 2.1, .45, 15, 3.6, 0, true);
+            const tag = this.pick(tags);
+            f.plane(this.atlas.graffiti(tag, this.graffitiColors(tag)), 0, 2.1, .45, 15, 3.6, 0, true);
         }
     }
 
@@ -862,14 +895,17 @@ export class CityGenerator {
         for (let k = 0; k < 9; k++) {
             const x = -380 + k * 95 + this.r(-20, 20), z = 560 + this.r(-40, 60), s = this.r(.9, 1.2);
             this.batches.cyl.add(x, 22 * s - 3, z, 1.4 * s, 50 * s, 1.4 * s, P.white);
-            const hub = new THREE.Group();
-            hub.position.set(x, 47 * s - 3, z + 1.2);
-            const bladeMat = toonMaterial({ color: P.white });
+            // Rotor = 3 blades + nose merged into one mesh (one draw call).
+            const parts = [];
             for (let b = 0; b < 3; b++) {
-                const blade = new THREE.Mesh(new THREE.BoxGeometry(1.4 * s, 18 * s, .4), bladeMat);
-                blade.position.y = 9 * s; const pivot = new THREE.Group(); pivot.rotation.z = b * Math.PI * 2 / 3; pivot.add(blade); hub.add(pivot);
+                const blade = new THREE.BoxGeometry(1.4 * s, 18 * s, .4);
+                blade.translate(0, 9 * s, 0); blade.rotateZ(b * Math.PI * 2 / 3);
+                parts.push(blade.toNonIndexed());
             }
-            const nose = new THREE.Mesh(new THREE.SphereGeometry(1.3 * s, 10, 8), bladeMat); hub.add(nose);
+            parts.push(new THREE.SphereGeometry(1.3 * s, 10, 8).toNonIndexed());
+            for (const part of parts) part.deleteAttribute('uv');
+            const hub = new THREE.Mesh(mergeGeometries(parts), this.turbineMaterial ||= toonMaterial({ color: P.white }));
+            hub.position.set(x, 47 * s - 3, z + 1.2);
             this.group.add(hub);
             this.animated.push({ object: hub, speed: this.r(.5, .9) });
         }
@@ -898,9 +934,10 @@ export class CityGenerator {
     }
 
     buildSky() {
+        const cloudMaterials = [1, 2, 3, 4].map(seed => new THREE.SpriteNodeMaterial({ map: cloudTexture(seed), transparent: true, alphaTest: .5, fog: false, depthWrite: false }));
         for (let k = 0; k < 22; k++) {
             const a = this.r(0, Math.PI * 2), r = this.r(650, 950);
-            const material = new THREE.SpriteNodeMaterial({ map: cloudTexture(k + 1), transparent: true, alphaTest: .5, fog: false, depthWrite: false });
+            const material = cloudMaterials[k % cloudMaterials.length];
             const sprite = new THREE.Sprite(material);
             const s = this.r(120, 220);
             sprite.scale.set(s, s / 2, 1);

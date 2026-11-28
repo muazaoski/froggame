@@ -94,21 +94,87 @@ export function checkerTexture(a = PALETTE.coral, b = PALETTE.cream, cells = 8) 
     return texture;
 }
 
-// Bold sticker-style shop sign: chunky outlined lettering on a colour plate.
+// Bold sticker-style shop sign drawn into any canvas region.
+export function drawSign(ctx, x, y, w, h, text, bg = PALETTE.coral, fg = PALETTE.white, sub = '') {
+    const k = h / 160;
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = css(PALETTE.ink); ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = css(bg); ctx.fillRect(8 * k, 8 * k, w - 16 * k, h - 16 * k);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    let size = (sub ? 70 : 84) * k;
+    ctx.font = `900 ${size}px "Arial Black", Impact, sans-serif`;
+    while (ctx.measureText(text).width > w - 40 * k && size > 20) { size -= 4; ctx.font = `900 ${size}px "Arial Black", Impact, sans-serif`; }
+    ctx.lineJoin = 'round'; ctx.lineWidth = 14 * k; ctx.strokeStyle = css(PALETTE.ink);
+    const ty = sub ? 66 * k : h / 2 + 4 * k;
+    ctx.strokeText(text, w / 2, ty); ctx.fillStyle = css(fg); ctx.fillText(text, w / 2, ty);
+    if (sub) {
+        ctx.font = `800 ${30 * k}px Arial, sans-serif`; ctx.fillStyle = css(PALETTE.ink);
+        ctx.fillText(sub, w / 2, 126 * k);
+    }
+    ctx.restore();
+}
+
 export function signTexture(text, bg = PALETTE.coral, fg = PALETTE.white, sub = '') {
-    return canvasTexture(512, 160, (ctx, w, h) => {
-        ctx.fillStyle = css(PALETTE.ink); ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = css(bg); ctx.fillRect(8, 8, w - 16, h - 16);
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.font = `900 ${sub ? 70 : 84}px "Arial Black", Impact, sans-serif`;
-        ctx.lineJoin = 'round'; ctx.lineWidth = 14; ctx.strokeStyle = css(PALETTE.ink);
-        const y = sub ? 66 : h / 2 + 4;
-        ctx.strokeText(text, w / 2, y); ctx.fillStyle = css(fg); ctx.fillText(text, w / 2, y);
-        if (sub) {
-            ctx.font = '800 30px Arial, sans-serif'; ctx.fillStyle = css(PALETTE.ink);
-            ctx.fillText(sub, w / 2, 126);
+    return canvasTexture(512, 160, (ctx, w, h) => drawSign(ctx, 0, 0, w, h, text, bg, fg, sub));
+}
+
+// Spray-paint style tag drawn into any canvas region (transparent background).
+export function drawGraffiti(ctx, x, y, w, h, text, colors = [PALETTE.pink, PALETTE.sun, PALETTE.teal]) {
+    const k = h / 256;
+    ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(-.08);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    let size = 112 * k;
+    ctx.font = `italic 900 ${size}px "Arial Black", Impact, sans-serif`;
+    while (ctx.measureText(text).width > w - 50 * k && size > 20) { size -= 4; ctx.font = `italic 900 ${size}px "Arial Black", Impact, sans-serif`; }
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 34 * k; ctx.strokeStyle = css(PALETTE.ink); ctx.strokeText(text, 0, 0);
+    ctx.lineWidth = 18 * k; ctx.strokeStyle = css(colors[1]); ctx.strokeText(text, 0, 0);
+    const g = ctx.createLinearGradient(0, -50 * k, 0, 50 * k); g.addColorStop(0, css(colors[0])); g.addColorStop(1, css(colors[2]));
+    ctx.fillStyle = g; ctx.fillText(text, 0, 0);
+    ctx.restore();
+}
+
+// One canvas holding every sign/tag so the whole city's lettering is drawn
+// by a couple of merged meshes instead of one mesh + texture per sign.
+export class SignAtlas {
+    constructor(width = 2048, height = 2048, cellW = 512, cellH = 128) {
+        this.canvas = document.createElement('canvas');
+        this.canvas.width = width; this.canvas.height = height;
+        this.ctx = this.canvas.getContext('2d');
+        this.cellW = cellW; this.cellH = cellH;
+        this.cols = Math.floor(width / cellW); this.rows = Math.floor(height / cellH);
+        this.next = 0; this.cache = new Map();
+        this.texture = new THREE.CanvasTexture(this.canvas);
+        this.texture.colorSpace = THREE.SRGBColorSpace;
+        this.texture.anisotropy = 8;
+    }
+    // Reserve `rows` stacked cells; returns UV rect {u0,v0,u1,v1}.
+    region(key, rows, draw) {
+        if (this.cache.has(key)) return this.cache.get(key);
+        let col = this.next % this.cols, row = Math.floor(this.next / this.cols);
+        if (row + rows > this.rows) return null;
+        // Keep multi-row items in one column.
+        this.next += 1;
+        if (rows > 1) {
+            // Claim the cells below in the same column by marking them used.
+            this.used ||= new Set();
+            for (let r = 1; r < rows; r++) this.used.add((row + r) * this.cols + col);
         }
-    });
+        while (this.used?.has(this.next)) this.next++;
+        const pad = 3, x = col * this.cellW, y = row * this.cellH, w = this.cellW, h = this.cellH * rows;
+        draw(this.ctx, x + pad, y + pad, w - pad * 2, h - pad * 2);
+        const W = this.canvas.width, H = this.canvas.height;
+        const rect = { u0: (x + pad) / W, u1: (x + w - pad) / W, v0: 1 - (y + h - pad) / H, v1: 1 - (y + pad) / H };
+        this.cache.set(key, rect);
+        this.texture.needsUpdate = true;
+        return rect;
+    }
+    sign(text, bg, fg = PALETTE.white, sub = '') {
+        return this.region(`s|${text}|${bg}|${fg}|${sub}`, 1, (ctx, x, y, w, h) => drawSign(ctx, x, y, w, h, text, bg, fg, sub));
+    }
+    graffiti(text, colors) {
+        return this.region(`g|${text}|${colors.join(',')}`, 2, (ctx, x, y, w, h) => drawGraffiti(ctx, x, y, w, h, text, colors));
+    }
 }
 
 // Hand-drawn cloud: puffs with ink outline and a lavender belly.
@@ -133,16 +199,5 @@ export function cloudTexture(seed = 1) {
 
 // Spray-paint style tag for walls and billboards.
 export function graffitiTexture(text, colors = [PALETTE.pink, PALETTE.sun, PALETTE.teal]) {
-    return canvasTexture(512, 256, (ctx, w, h) => {
-        ctx.clearRect(0, 0, w, h);
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.font = 'italic 900 112px "Arial Black", Impact, sans-serif';
-        ctx.save(); ctx.translate(w / 2, h / 2); ctx.rotate(-.08);
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 34; ctx.strokeStyle = css(PALETTE.ink); ctx.strokeText(text, 0, 0);
-        ctx.lineWidth = 18; ctx.strokeStyle = css(colors[1]); ctx.strokeText(text, 0, 0);
-        const g = ctx.createLinearGradient(0, -50, 0, 50); g.addColorStop(0, css(colors[0])); g.addColorStop(1, css(colors[2]));
-        ctx.fillStyle = g; ctx.fillText(text, 0, 0);
-        ctx.restore();
-    });
+    return canvasTexture(512, 256, (ctx, w, h) => { ctx.clearRect(0, 0, w, h); drawGraffiti(ctx, 0, 0, w, h, text, colors); });
 }
