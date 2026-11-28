@@ -1078,5 +1078,12 @@ body.in-garage #interact-btn, body.in-garage .interact-button { display: none !i
     #store-ui .sx-tabs button { font-size: 13px; padding: 3px 0; }
     #store-ui .sx-tabs button span { display: none; }
     #store-ui .sx-sw { grid-template-columns: repeat(8, 1fr); gap: 4px; }
-    #store-ui .sx-hint, #store-ui .sx-count { display: none; }
+    #store-ui .sx-hint, #store-ui .sx-count, #store-ui .sx-outfit, #store-ui .sx-title small { display: none; }
+    #store-ui .sx-logo { font-size: 9px; padding: 4px 5px; }
+    #store-ui .sx-chip { font-size: 10px; padding: 3px 6px; border-radius: 8px; }
+    #store-ui .sx-chip small { display: none; }
+    #store-ui .sx-lines, #store-ui .sx-pats { gap: 3px; margin-bottom: 5px; }
+    #store-ui .sx-tag { padding: 6px 8px; }
+    #store-ui .sx-tag-btns button, #store-ui .sx-leave { padding: 5px 9px; font-size: 12px; }
+    #store-ui .sx-views button { padding: 3px 0; }
 }
