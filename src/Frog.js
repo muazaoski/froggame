@@ -2507,7 +2507,12 @@ export class Frog {
         this.vehicleHitUntil = now + 650;
         this.hurt(12 + impactSpeed * 4.2, 'vehicle');
         if (this.isDead) return true;
-        if (this.isRidingScooter && this.currentScooter) this.currentScooter.dismount();
+        const scooter = this.isRidingScooter ? this.currentScooter : null;
+        if (scooter) {
+            scooter.dismount();
+            // The scooter gets ploughed away too.
+            scooter.wreckOut?.(new THREE.Vector3(vehicleVel.x * .9 + normal.x * 4, 0, vehicleVel.z * .9 + normal.z * 4), impactSpeed);
+        }
         if (this.tongue.state !== 'idle') this.finishTongue(true);
         const launch = Math.min(impactSpeed, 32);
         const v = this.body.velocity;
@@ -2532,6 +2537,30 @@ export class Frog {
             this.audio.playSpatial('punch', pos, { volume: Math.min(1, .5 + launch / 30) });
             this.audio.playSpatial(Math.random() > .5 ? 'grunt1' : 'grunt2', pos, { volume: .8 });
         }
+        return true;
+    }
+
+    // Thrown off a scooter (wipeout): fly with this velocity and tumble.
+    crashOff(vel, impact, source = 'scooter') {
+        if (!this.body || this.isDead) return false;
+        this.vehicleHitUntil = performance.now() + 500;
+        this.hurt(6 + impact * 2.2, source);
+        if (this.isDead) return true;
+        if (this.tongue.state !== 'idle') this.finishTongue(true);
+        this.body.velocity.set(vel.x, vel.y, vel.z);
+        const flat = new THREE.Vector3(vel.x, 0, vel.z);
+        if (flat.lengthSq() < 1e-4) flat.set(Math.sin(this.facingAngle), 0, Math.cos(this.facingAngle));
+        flat.normalize();
+        const launch = Math.min(impact, 30);
+        this.tumble = {
+            axis: new THREE.Vector3(flat.z, 0, -flat.x),
+            angle: 0, spin: 8 + launch * .6, time: 0, stun: .6 + launch * .025,
+            landed: false, q: new THREE.Quaternion(),
+            wobble: new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).normalize(),
+        };
+        const pos = this.mesh.position;
+        this.particles?.spawnPunchImpact?.(pos, flat);
+        if (this.audio) this.audio.playSpatial(Math.random() > .5 ? 'grunt1' : 'grunt2', pos, { volume: .8 });
         return true;
     }
 

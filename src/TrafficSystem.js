@@ -656,6 +656,17 @@ export class TrafficSystem {
                 this.world.npcs?.emitEvent({ type: 'carHit', position: p.clone(), victim: 'player', severity: 1 });
                 continue;
             }
+            // Riding into a slow / parked-in-traffic car: scooter crash.
+            if (riding && n.y < 0.7) {
+                const sc = frog.currentScooter;
+                const into = -(sc.cmd.x * n.x + sc.cmd.z * n.z) + (v.vel.x * n.x + v.vel.z * n.z);
+                if (into > 2.5 && sc.impactCooldown <= 0) {
+                    const flat = Math.hypot(n.x, n.z) || 1;
+                    sc.impact({ x: n.x / flat, z: n.z / flat }, into, 'car');
+                    if (v.speed < 1 && into > 6) { v.rock = { t: 0, sign: Math.random() < .5 ? -1 : 1, amount: .12 }; }
+                    if (!frog.isRidingScooter) { prev.set(p.x, p.y, p.z); continue; }
+                }
+            }
             // Slow / stopped: solid. Push out and cancel motion into it.
             p.x += n.x * depth; p.y += n.y * depth; p.z += n.z * depth;
             const into = body.velocity.x * n.x + body.velocity.y * n.y + body.velocity.z * n.z;
@@ -681,7 +692,9 @@ export class TrafficSystem {
                 const hit = this.contact(v, sp, .7);
                 if (!hit) continue;
                 sp.x += hit.normal.x * hit.depth; sp.z += hit.normal.z * hit.depth;
-                if (v.speed > 2) {
+                if (v.speed > 5 && !scooter.wreck && scooter.wreckOut) {
+                    scooter.wreckOut(new THREE.Vector3(v.vel.x * 1.1 + hit.normal.x * 4, 0, v.vel.z * 1.1 + hit.normal.z * 4), v.speed * .6);
+                } else if (v.speed > 2) {
                     scooter.body.velocity.x = v.vel.x * 1.1 + hit.normal.x * 4;
                     scooter.body.velocity.z = v.vel.z * 1.1 + hit.normal.z * 4;
                     scooter.body.velocity.y = Math.max(scooter.body.velocity.y, 3);

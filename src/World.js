@@ -1723,6 +1723,7 @@ transform - origin: right center;
         );
         scooter.particles = this.particles;
         scooter.audio = this.audio;
+        scooter.world = this;
         this.scooters.push(scooter);
 
         // Use zone position (X and Z) with a small Y lift to let it fall flush

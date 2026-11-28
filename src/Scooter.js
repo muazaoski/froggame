@@ -7,6 +7,11 @@ import { MeshoptDecoder } from 'three-stdlib';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Config } from './Config.js';
 
+const SCOOTER_HIT = ['WATCH WHERE YOU RIDE!', 'My toes!!', 'Get a licence!', 'OOF', 'Hit and run!!', 'Sidewalk is for walking!'];
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e1 = new THREE.Euler();
+const TAU = Math.PI * 2;
+const wrapAngle = (a) => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+
 export class Scooter {
     static loader = (() => {
         const l = new GLTFLoader();
@@ -39,6 +44,19 @@ export class Scooter {
         // Terrain Alignment
         this.terrainNormal = new THREE.Vector3(0, 1, 0);
         this.targetQuaternion = new THREE.Quaternion();
+        this.alignQuat = new THREE.Quaternion(); // terrain-aligned pose (before wobble/wreck)
+
+        // Crash physics
+        this.world = null;            // set by World
+        this.contacts = [];           // wall normals touched during the last physics step
+        this.cmd = new THREE.Vector3();   // velocity we asked for last frame
+        this.push = new THREE.Vector3();  // rebound impulse, fades out
+        this.wob = { p: 0, r: 0, vp: 0, vr: 0 }; // pitch/roll spring (bumps, hits, landings)
+        this.dip = 0;                 // suspension squash
+        this.stun = 0;                // seconds of lost control after a hit
+        this.impactCooldown = 0;
+        this.prevVy = 0;
+        this.wreck = null;            // tumbling / lying on its side after a wipeout
         this.raycaster = new THREE.Raycaster();
         this.isGrounded = true; // Track if we are on the ground
         this._lastGroundY = null; // Will be set by alignWithTerrain raycast
@@ -200,6 +218,20 @@ export class Scooter {
 
         this.body.position.set(0, 1, 0);
         this.physicsWorld.world.addBody(this.body);
+
+        // Remember what we ran into (static world only: walls, poles, trees,
+        // parked cars). Floors and curb tops are ignored by their normal.
+        this.body.addEventListener('collide', (e) => {
+            const other = e.body;
+            if (!other || other.mass > 0 || !this.rider) return;
+            const c = e.contact;
+            let nx = c.ni.x, ny = c.ni.y, nz = c.ni.z;
+            if (c.bi === this.body) { nx = -nx; ny = -ny; nz = -nz; } // normal from the obstacle to us
+            if (Math.abs(ny) > .5) return;
+            const l = Math.hypot(nx, nz);
+            if (l < 1e-4) return;
+            this.contacts.push({ x: nx / l, z: nz / l });
+        });
     }
 
     createPromptLabel() {
@@ -240,6 +272,9 @@ export class Scooter {
         // solver shoves it out every step, which made the frog bounce up.
         if (frog.body) { frog.body.collisionResponse = false; frog.body.velocity.set(0, 0, 0); }
         frog.jiggleOffset = 0;
+        this.wreck = null; this.stun = 0; this.push.set(0, 0, 0); this.contacts.length = 0;
+        this.wob.p = this.wob.r = this.wob.vp = this.wob.vr = 0;
+        this.prevVy = 0;
         if (frog.laserLine) frog.laserLine.visible = false; // tongue aim line would freeze in place
         if (frog.laserDot) frog.laserDot.visible = false;
 
@@ -428,17 +463,59 @@ export class Scooter {
                 }
             }
 
+            this.contacts.length = 0;
+            if (!this.rider) this.updateWreck(dt);
+            this.applyPose(dt);
             this.animateWheels(dt);
             this.spawnDustParticles(dt);
             return;
         }
 
         // === RIDING LOGIC ===
+        this.impactCooldown = Math.max(0, this.impactCooldown - dt);
+        this.stun = Math.max(0, this.stun - dt);
 
-        // Get input
-        const forward = input.keys.forward ? 1 : (input.keys.backward ? -1 : 0);
-        const turn = input.keys.left ? 1 : (input.keys.right ? -1 : 0);
-        const jump = input.keys.jump;
+        // What did the last physics step do to us? Walls first...
+        if (this.contacts.length) {
+            let best = null, bestVn = 0;
+            for (const n of this.contacts) {
+                const vn = -(this.cmd.x * n.x + this.cmd.z * n.z);
+                if (vn > bestVn) { bestVn = vn; best = n; }
+            }
+            this.contacts.length = 0;
+            // Scraping along a wall bleeds some speed and turns you parallel
+            // to it, so you slide off instead of grinding to a halt.
+            const bv = this.body.velocity;
+            const along = bv.x * Math.sin(this.facingAngle) + bv.z * Math.cos(this.facingAngle);
+            if (along < this.velocity && this.velocity > 0) this.velocity = Math.max(along, this.velocity - (2 + bestVn * 2.5) * dt);
+            if (best && this.velocity > 1 && bestVn < 2.5) {
+                const tx = this.cmd.x + best.x * bestVn, tz = this.cmd.z + best.z * bestVn;
+                if (Math.hypot(tx, tz) > .5) this.facingAngle += wrapAngle(Math.atan2(tx, tz) - this.facingAngle) * Math.min(1, dt * 4);
+            }
+            if (best && bestVn > 2.5 && this.impactCooldown <= 0) {
+                this.impact(best, bestVn, 'wall');
+                if (!this.rider) return; // wiped out
+            }
+        }
+        // ...then landings: suspension squash, and big drops hurt or throw you.
+        const vy = this.body.velocity.y;
+        if (this.prevVy < -6 && vy > this.prevVy + 4) {
+            const fall = -this.prevVy;
+            this.dip = Math.min(.32, fall * .016);
+            this.kickWobble(-.02 - fall * .004, (Math.random() - .5) * fall * .006);
+            this.particles?.spawnLandingDust?.(this.mesh.position.clone().setY(this.mesh.position.y - .45), Math.min(14, fall * .5), '#ffffff');
+            if (fall > 27) { this.prevVy = 0; this.wipeout(null, fall * .55); return; }
+            if (fall > 15) { this.rider.hurt?.((fall - 15) * 2.2, 'fall'); this.stun = .25; this.world?.triggerScreenShake?.(.12, .2); }
+        }
+        this.prevVy = vy;
+        this.hitNpcs();
+        if (!this.rider) return;
+
+        // Get input (none while you're still wobbling from a hit)
+        const control = this.stun <= 0;
+        const forward = !control ? 0 : input.keys.forward ? 1 : (input.keys.backward ? -1 : 0);
+        const turn = !control ? 0 : input.keys.left ? 1 : (input.keys.right ? -1 : 0);
+        const jump = control && input.keys.jump;
 
         // Acceleration/Deceleration
         if (forward !== 0) {
@@ -465,8 +542,10 @@ export class Scooter {
         // Apply movement using VELOCITY (not position) so physics collisions work!
         if (this.body) {
             // Calculate velocity direction
-            const velX = Math.sin(this.facingAngle) * this.velocity;
-            const velZ = Math.cos(this.facingAngle) * this.velocity;
+            this.push.multiplyScalar(Math.max(0, 1 - dt * 5));
+            const velX = Math.sin(this.facingAngle) * this.velocity + this.push.x;
+            const velZ = Math.cos(this.facingAngle) * this.velocity + this.push.z;
+            this.cmd.set(velX, 0, velZ);
 
             // Set horizontal velocity (preserve vertical velocity for gravity/jumping)
             this.body.velocity.x = velX;
@@ -478,7 +557,7 @@ export class Scooter {
             }
 
             // Jump - require grounded (low y velocity) AND cooldown expired
-            const isGrounded = Math.abs(this.body.velocity.y) < 1.0 && this.body.position.y < 3;
+            const isGrounded = Math.abs(this.body.velocity.y) < 1.0 && this.isGrounded;
             if (jump && isGrounded && this.jumpCooldown <= 0) {
                 this.body.velocity.y = 10;
                 this.jumpCooldown = 0.5; // 500ms cooldown
@@ -508,6 +587,7 @@ export class Scooter {
         }
 
         // Update visual children
+        this.applyPose(dt);
         this.updateRiderPosition();
         this.animateWheels(dt);
         this.spawnDustParticles(dt);
@@ -561,7 +641,149 @@ export class Scooter {
             this.targetQuaternion.multiply(rollQuat);
         }
 
-        this.mesh.quaternion.slerp(this.targetQuaternion, dt * 15);
+        this.alignQuat.slerp(this.targetQuaternion, Math.min(1, dt * 15));
+        this.mesh.quaternion.copy(this.alignQuat);
+    }
+
+    // ---- crash physics ---------------------------------------------------
+
+    kickWobble(pitch, roll) {
+        this.wob.vp += pitch * 60;
+        this.wob.vr += roll * 60;
+    }
+
+    // Terrain pose + suspension wobble + wreck tumble.
+    applyPose(dt) {
+        const w = this.wob, h = Math.min(dt, .05);
+        w.vp += (-140 * w.p - 11 * w.vp) * h; w.vr += (-140 * w.r - 11 * w.vr) * h;
+        w.p = THREE.MathUtils.clamp(w.p + w.vp * h, -.6, .6);
+        w.r = THREE.MathUtils.clamp(w.r + w.vr * h, -.6, .6);
+        this.dip *= Math.max(0, 1 - dt * 9);
+        this.mesh.quaternion.copy(this.alignQuat);
+        if (this.wreck) this.mesh.quaternion.multiply(_q1.setFromEuler(_e1.set(this.wreck.pitch, 0, this.wreck.roll)));
+        this.mesh.quaternion.multiply(_q2.setFromEuler(_e1.set(w.p, 0, w.r)));
+        let drop = this.dip;
+        if (this.wreck) drop += Math.abs(Math.sin(this.wreck.roll)) * .22; // lying on its side
+        this.mesh.position.y -= drop;
+    }
+
+    // We hit something solid at speed vn (into its surface along normal n).
+    impact(n, vn, source = 'wall') {
+        this.impactCooldown = .3;
+        const speed = Math.max(Math.hypot(this.cmd.x, this.cmd.z), vn, .01);
+        const frontal = Math.min(1, vn / speed); // 1 = head-on, 0 = scrape
+        const pos = this.mesh.position;
+        const into = new THREE.Vector3(-n.x, 0, -n.z);
+        if (this.rider && vn >= 11 && frontal > .55) { this.wipeout(n, vn); return; }
+
+        // Bounce off: keep (some of) the slide along the surface, rebound off it.
+        const tx = this.cmd.x + n.x * vn, tz = this.cmd.z + n.z * vn;
+        const rebound = vn * (.3 + .2 * frontal);
+        this.push.set(n.x * rebound, 0, n.z * rebound);
+        const fx = Math.sin(this.facingAngle), fz = Math.cos(this.facingAngle);
+        this.velocity = (tx * fx + tz * fz) * .7;
+        // A glancing hit steers you along the wall.
+        if (frontal < .9 && Math.hypot(tx, tz) > 1 && this.velocity >= 0) {
+            this.facingAngle += wrapAngle(Math.atan2(tx, tz) - this.facingAngle) * .5 * (1 - frontal);
+        }
+        this.stun = .12 + vn * .035;
+        const side = Math.sign(fx * n.z - fz * n.x) || 1;
+        this.kickWobble(-(.04 + vn * .02) * frontal, side * (.03 + vn * .014) * (1 - frontal * .5));
+        this.particles?.spawnPunchImpact?.(pos.clone().addScaledVector(into, .6), into);
+        if (vn > 5) this.world?.triggerScreenShake?.(.06 + vn * .012, .2);
+        this.audio?.playSpatial('punch', pos, { volume: Math.min(.9, .2 + vn / 14), playbackRate: 1.25 });
+        if (vn > 7 && this.rider) this.rider.hurt?.((vn - 7) * 2.2, 'crash');
+    }
+
+    // Too hard: the rider goes over the handlebars and the scooter cartwheels.
+    wipeout(n, strength) {
+        const frog = this.rider;
+        const fwd = new THREE.Vector3(Math.sin(this.facingAngle), 0, Math.cos(this.facingAngle));
+        const speed = Math.max(Math.abs(this.velocity), strength);
+        const pos = this.mesh.position.clone();
+        this.dismount();
+        if (frog?.body && !frog.isDead) {
+            const vel = n
+                ? new THREE.Vector3(fwd.x * speed * .25 + n.x * (2 + strength * .25), 7 + strength * .45, fwd.z * speed * .25 + n.z * (2 + strength * .25))
+                : new THREE.Vector3(fwd.x * speed * .7, 6 + strength * .3, fwd.z * speed * .7);
+            frog.body.position.set(pos.x, pos.y + 1.1, pos.z);
+            frog.crashOff?.(vel, strength, 'scooter');
+        }
+        const away = n
+            ? new THREE.Vector3(n.x, 0, n.z).multiplyScalar(strength * .35).addScaledVector(fwd, -strength * .05)
+            : fwd.clone().multiplyScalar(speed * .5);
+        this.wreckOut(away, strength);
+        this.particles?.spawnPunchImpact?.(pos, fwd);
+        this.world?.triggerScreenShake?.(.3 + strength * .02, .35);
+        this.audio?.playSpatial('punch', pos, { volume: 1, playbackRate: .8 });
+    }
+
+    // Send an empty scooter tumbling (wipeout, or traffic ploughing into it).
+    wreckOut(vel, strength) {
+        if (this.rider || !this.body) return;
+        this.body.velocity.set(vel.x, Math.max(this.body.velocity.y, 3 + strength * .25), vel.z);
+        this.velocity = 0; this.push.set(0, 0, 0);
+        this.wreck = {
+            time: 0, pitch: 0, roll: 0, landed: false,
+            spin: (5 + strength * .55) * (Math.random() < .25 ? -1 : 1),
+            yawSpin: (Math.random() - .5) * (2 + strength * .3),
+            rollTarget: (Math.random() < .5 ? -1 : 1) * Math.PI / 2,
+        };
+    }
+
+    updateWreck(dt) {
+        const k = this.wreck;
+        if (!k) return;
+        k.time += dt;
+        if (!k.landed) {
+            k.pitch += k.spin * dt;
+            k.roll += (k.rollTarget * .4 - k.roll) * Math.min(1, dt * 3);
+            this.facingAngle += k.yawSpin * dt;
+            if (k.time > .3 && this.isGrounded && Math.abs(this.body.velocity.y) < 2) {
+                k.landed = true;
+                k.pitchTarget = Math.round(k.pitch / TAU) * TAU;
+                this.particles?.spawnLandingDust?.(this.mesh.position.clone().setY(this.mesh.position.y - .45), 10, '#ffffff');
+                this.audio?.playSpatial('land', this.mesh.position, { volume: .6 });
+                this.kickWobble(.05, 0);
+            }
+        } else {
+            k.pitch += (k.pitchTarget - k.pitch) * Math.min(1, dt * 10);
+            k.roll += (k.rollTarget - k.roll) * Math.min(1, dt * 7);
+            this.body.velocity.x *= Math.max(0, 1 - dt * 4); // scrapes to a stop
+            this.body.velocity.z *= Math.max(0, 1 - dt * 4);
+        }
+    }
+
+    // Riding into frogs on the street knocks them flying (and slows you down).
+    hitNpcs() {
+        const npcs = this.world?.npcs;
+        if (!npcs || !this.rider?.isLocal) return;
+        const p = this.body.position, vx = this.cmd.x, vz = this.cmd.z;
+        const now = performance.now();
+        for (const npc of npcs.all) {
+            if (!npc.active || npc.down || !npc.body) continue;
+            const q = npc.body.position;
+            if (Math.abs(q.y - p.y) > 1.6) continue;
+            const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+            if (d > 1.3 || d < 1e-3) continue;
+            const closing = (vx * dx + vz * dz) / d;
+            if (closing < 3 || now < (npc.scooterHitUntil || 0)) continue;
+            npc.scooterHitUntil = now + 700;
+            const dir = new THREE.Vector3(vx, 0, vz).normalize().multiplyScalar(.6).add(new THREE.Vector3(dx / d, 0, dz / d).multiplyScalar(.4)).normalize();
+            if (!npc.knock(dir, .45 + closing / 13, SCOOTER_HIT, 6 + closing * 2.4)) continue;
+            const at = npc.mesh.position;
+            if (closing > 7) this.world.blood?.spray(at, dir, .4 + closing / 12);
+            this.particles?.spawnPunchImpact?.(at, dir);
+            this.world.triggerScreenShake?.(.08 + closing * .01, .2);
+            this.audio?.playSpatial('punch', at, { volume: Math.min(1, .3 + closing / 15) });
+            // The scooter takes the hit too.
+            this.velocity *= closing > 12 ? .35 : .6;
+            this.kickWobble(-.05 - closing * .012, (Math.random() - .5) * .12);
+            this.stun = Math.max(this.stun, .1 + closing * .015);
+            if (npc.role === 'cop') this.world.wanted?.report('cop-scooter-' + now, 1);
+            else if (closing > 6) npcs.emitEvent({ type: 'melee', position: new THREE.Vector3(q.x, q.y, q.z), victim: npc, attacker: 'player', severity: 1 });
+            if (closing > 15 && Math.random() < .6) { this.wipeout(null, closing * .8); return; }
+        }
     }
 
     animateWheels(dt) {
