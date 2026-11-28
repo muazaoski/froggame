@@ -71,13 +71,53 @@ test('hot and cold on opposite ends are fine; divider separates neighbours', () 
     settle(bag);
     assert.ok(!bag.grade().issues.includes('hot-cold'));
 
-    const div = new FoodBag(fx({ divider: true }));
+    const div = new FoodBag(fx({ divider: true, pockets: 1 }));
     div.load(defsByName(['Boba', 'Fries']));
     const [b2, f2] = div.items, m = (div.bag.x0 + div.bag.x1) / 2;
     place(div, b2, m + 26, div.bag.floor - 1);
     place(div, f2, m - 26, div.bag.floor - 1);
     settle(div);
     assert.ok(!div.grade().issues.includes('hot-cold'), JSON.stringify(div.grade()));
+});
+
+test('pocket dividers slide while packing, stop at food, stay when zipped', () => {
+    const bag = new FoodBag(fx({ pockets: 2 }));
+    assert.equal(bag.dividers.length, 2);
+    bag.load(defsByName(['Burger box']));
+    const [burger] = bag.items, b = bag.bag, [d1, d2] = bag.dividers;
+    // grab the first divider by its knob and slide it to the left wall
+    const top = d1.bounds.min.y;
+    assert.ok(bag.grab(d1.position.x, top - 8)?.divider, 'knob grabs the divider');
+    for (let x = d1.position.x; x > b.x0; x -= 4) bag.move(x, top);
+    bag.release();
+    assert.ok(d1.position.x < b.x0 + 14, 'slid to the wall: ' + d1.position.x);
+    // a burger in the middle blocks the second divider
+    place(bag, burger, (b.x0 + b.x1) / 2, b.floor - 1);
+    settle(bag, 1);
+    bag.grab(d2.position.x, top - 8);
+    for (let x = d2.position.x; x > b.x0; x -= 4) bag.move(x, top);
+    bag.release();
+    assert.ok(d2.position.x > burger.body.bounds.max.x - 1, 'stopped at the burger');
+    const at = d2.position.x;
+    bag.zip();
+    assert.equal(bag.grab(d2.position.x, top - 8), null, 'locked once zipped');
+    for (let i = 0; i < 60; i++) bag.step(1 / 60, { fwd: 150, up: 0 });
+    assert.equal(d2.position.x, at);
+});
+
+test('insulated divider between hot and cold stops melting', () => {
+    const mk = (fxo) => {
+        const bag = new FoodBag(fx(fxo));
+        bag.load(defsByName(['Boba', 'Fries']));
+        const [boba, fries] = bag.items, b = bag.bag, m = bag.dividers[0]?.position.x ?? (b.x0 + b.x1) / 2;
+        place(bag, fries, m - 4 - fries.def.w / 2, b.floor - 1);
+        place(bag, boba, m + 5 + boba.def.w / 2, b.floor - 1);
+        settle(bag);
+        bag.zip(); settle(bag, .5);
+        return bag.items[0].melting;
+    };
+    assert.equal(mk({ pockets: 1 }), true, 'plain card divider: still melts');
+    assert.equal(mk({ pockets: 1, divider: true }), false, 'insulated: no melting');
 });
 
 test('heavy on fragile is flagged', () => {

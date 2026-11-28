@@ -927,3 +927,37 @@ body.spectator-mode #bag-hud { display: none; }
     #pack-panel .pk-actions { grid-area: actions; flex-direction: column-reverse; justify-content: center; }
     #pack-panel .pk-btn { padding: 10px 12px; font-size: 13px; }
 }
+
+/* ---------- centre job popups (accepted / packed / delivered) ---------- */
+#job-pop { position: fixed; left: 50%; top: 27%; z-index: 2400; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
+#job-pop.on { animation: jp-in .32s cubic-bezier(.2, 1.6, .4, 1) both; }
+#job-pop.on.out { animation: jp-out .5s ease-in both; }
+@keyframes jp-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.6); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+@keyframes jp-out { from { opacity: 1; transform: translate(-50%, -50%); } to { opacity: 0; transform: translate(-50%, calc(-50% - 48px)); } }
+#job-pop .jp-card {
+    min-width: 220px; max-width: min(420px, 86vw); padding: 10px 22px 12px; text-align: center;
+    background: var(--paper); color: var(--ink); border: 3px solid var(--ink); border-radius: 20px; box-shadow: 5px 5px 0 var(--ink);
+    font-family: var(--hud-font);
+}
+#job-pop .jp-title { display: inline-flex; align-items: center; gap: 8px; font: 900 20px var(--hud-font); letter-spacing: .04em; text-transform: uppercase; }
+#job-pop .jp-icon { font-size: 22px; }
+#job-pop .jp-money { font: 900 44px/1.05 var(--hud-font); color: #1f9d4a; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 3px 3px 0 var(--ink); margin-top: 2px; }
+#job-pop .jp-sub { font: 800 14px var(--hud-font); margin-top: 4px; }
+#job-pop .jp-detail { font: 700 12px var(--hud-font); opacity: .75; margin-top: 2px; }
+#job-pop.jp-accept .jp-card { background: #e6fbf8; }
+#job-pop.jp-packed .jp-card { background: #fff6d6; }
+#job-pop.jp-done .jp-card { background: #e9fde9; }
+#job-pop.jp-badge .jp-card { background: #fff0b8; }
+#job-pop.jp-fail .jp-card { background: #ffe4e0; }
+#job-pop.jp-fail .jp-title { color: #c21f30; }
+@media (orientation: landscape) and (max-height: 520px) {
+    #job-pop { top: 30%; }
+    #job-pop .jp-card { min-width: 180px; padding: 6px 16px 8px; border-radius: 16px; }
+    #job-pop .jp-title { font-size: 15px; }
+    #job-pop .jp-money { font-size: 32px; }
+    #job-pop .jp-sub { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #job-pop.on, #job-pop.on.out { animation-duration: .01s; }
+}
+#pack-panel .pk-canvas.slide { cursor: ew-resize; }

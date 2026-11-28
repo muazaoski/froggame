@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu';
 import { FoodBag, makeOrder } from './FoodBag.js';
 import { PackingPanel, BagHud } from './PackingUI.js';
+import { JobPopup } from './JobPopup.js';
 
 export const APP_NAME = 'HopEats';
 
@@ -95,7 +96,7 @@ export class Deliveries {
         this.registered = false;
         this.streak = 0;
         try { this.reviews = JSON.parse(localStorage.getItem('unfrog-reviews') || '[]'); } catch { this.reviews = []; }
-        if (typeof document !== 'undefined') { this.packer = new PackingPanel(); this.bagHud = new BagHud(); }
+        if (typeof document !== 'undefined') { this.packer = new PackingPanel(); this.bagHud = new BagHud(); this.popup = new JobPopup(world); }
         this.buildBeacon();
         this.buildHud();
         this.connect();
@@ -131,7 +132,11 @@ export class Deliveries {
             if (j && why === 'Not at the restaurant') { j.stage = 'packed'; j.retryAt = performance.now() + 800; return; }
             if (j && why === 'Not at the customer') { j.stage = 'dropoff'; j.retryAt = performance.now() + 800; return; }
             if (j?.stage === 'delivering') j.stage = 'dropoff';
-            if (why === 'Too fast' || why === 'No active order' || /voided/.test(why)) { this.job = null; this.beacon.visible = false; this.changed(); }
+            if (why === 'Too fast' || why === 'No active order' || /voided/.test(why)) {
+                this.job = null; this.beacon.visible = false; this.bagHud?.hide(); this.bag = null; this.changed();
+                this.popup?.show({ kind: 'fail', title: 'Order voided', sub: why });
+                return;
+            }
             this.world.showToast?.(`${APP_NAME}: ${why}`);
         });
     }
@@ -145,6 +150,7 @@ export class Deliveries {
             suspension: [1, .7, .5, .35][u.suspension || 0],     // softer jolts
             wrap: [1, .65, .35][u.wrap || 0],                    // Bubble Wrap: less damage per hit
             cupholder: !!u.cupholder, divider: !!u.divider,
+            pockets: Math.max(u.pockets || 0, u.divider ? 1 : 0),   // movable bag dividers
         };
     }
 
@@ -213,21 +219,21 @@ export class Deliveries {
         if (this.job) return false;
         this.job = { ...offer, stage: 'pickup', timeLeft: offer.timeLimit, quality: 100, lastHealth: this.world.localFrog?.health ?? 0 };
         this.offers = this.offers.filter(o => o !== offer);
-        this.world.showToast?.(`${APP_NAME}: pick up ${orderLabel(offer)} at ${offer.restaurant.name}`);
+        this.popup?.show({ kind: 'accept', title: 'Order accepted', sub: `Pick up at ${offer.restaurant.name}`, detail: `${orderLabel(offer)} · ${money(offer.pay)} + tip` });
         this.changed();
         return true;
     }
 
     cancel(reason = 'cancelled') {
         if (!this.job) return;
-        const msg = reason === 'timeout' ? 'Order cancelled — the customer gave up 😤' : 'Order cancelled.';
+        const sub = reason === 'timeout' ? 'The customer gave up 😤' : 'No pay this time';
         this.job = null;
         this.beacon.visible = false;
         this.packing = false;
         this.packer?.close(false);
         this.bagHud?.hide(); this.bag = null;
         this.socket?.emit('econ:cancel');
-        this.world.showToast?.(msg);
+        this.popup?.show({ kind: 'fail', title: 'Order cancelled', sub });
         this.changed();
     }
 
@@ -258,7 +264,7 @@ export class Deliveries {
             let ax = (v.x - prev.x) / h, ay = (v.y - prev.y) / h, az = (v.z - prev.z) / h;
             if (Math.hypot(v.x - prev.x, v.y - prev.y, v.z - prev.z) > 60) ax = ay = az = 0; // teleport/respawn, not a bump
             this._prevVel = { x: v.x, y: v.y, z: v.z };
-            const fa = frog.facingAngle || 0, fwd = ax * Math.sin(fa) + az * Math.cos(fa);
+            const fa = (frog.isRidingScooter && frog.currentScooter ? frog.currentScooter.facingAngle : frog.facingAngle) || 0, fwd = ax * Math.sin(fa) + az * Math.cos(fa);
             const sm = this._acc ||= { fwd: 0, up: 0 };
             sm.fwd += (fwd - sm.fwd) * .5; sm.up += (ay - sm.up) * .5; // light smoothing
             this.bag.step(dt, sm, kick);
@@ -299,9 +305,10 @@ export class Deliveries {
         const review = this.review(j, r);
         const rating = '⭐'.repeat(review.stars);
         this.wallet.pop(r.total);
-        this.world.showToast?.(`Delivered! ${rating} +${money(r.total)}${r.tip ? ` (tip ${money(r.tip)})` : r.late ? ' (late)' : ''}${r.proPacker ? ' · Pro Packer!' : ''}`);
-        setTimeout(() => this.world.showToast?.(`${review.customer}: “${review.text}”`), 1800);
-        if (r.badge) setTimeout(() => this.world.showToast?.('🏅 Smooth Operator! 10 perfect deliveries in a row'), 3600);
+        const extras = [r.tip ? `tip ${money(r.tip)}` : r.late ? 'late' : '', r.proPacker ? 'Pro Packer!' : ''].filter(Boolean).join(' · ');
+        this.popup?.show({ kind: 'done', title: 'Delivered!', amount: r.total, sub: `${rating}  ${review.customer}`, detail: extras || `“${review.text}”` });
+        setTimeout(() => this.world.showToast?.(`${review.customer}: “${review.text}”`), 2600);
+        if (r.badge) this.popup?.show({ kind: 'badge', title: 'Smooth Operator!', sub: '10 perfect deliveries in a row' });
         this.bagHud?.hide(); this.bag = null;
         if (this.world.localFrog?.mesh) this.world.audio?.playSpatial?.('respawn', this.world.localFrog.mesh.position, { volume: .7, playbackRate: 1.25 });
         if (j) { this.job = null; this.beacon.visible = false; }
@@ -329,7 +336,7 @@ export class Deliveries {
                 j.lastHealth = frog?.health ?? 0;
                 this._prevVel = null;
                 this.bagHud?.show(this.bag);
-                this.world.showToast?.(`Packed! Grade ${grade.grade}${grade.grade === 'A' ? ' 🏆' : ''} — deliver to ${j.customer}, ${j.house.address}`);
+                this.popup?.show({ kind: 'packed', title: `Packed · Grade ${grade.grade}${grade.grade === 'A' ? ' 🏆' : ''}`, sub: `Deliver to ${j.customer}`, detail: j.house.address });
             },
             onCancel: () => { this.packing = false; this.cancel(); },
         });

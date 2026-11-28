@@ -140,7 +140,7 @@ export class Minimap {
 
         // Zoom out with speed (scooter, swinging, falling cars...).
         const v = frog.body.velocity;
-        const speed = Math.hypot(v.x, v.z);
+        const speed = frog.isRidingScooter && frog.currentScooter ? Math.abs(frog.currentScooter.velocity || 0) : Math.hypot(v.x, v.z);
         const want = 70 + Math.min(1, speed / 30) * 55 + (frog.isRidingScooter ? 15 : 0);
         this.radius = this.radius ? this.radius + (want - this.radius) * Math.min(1, dt * 3 + .05) : want;
         const R = this.radius, s = (W / 2) / R; // device px per world unit
@@ -224,7 +224,9 @@ export class Minimap {
         }
 
         // You: a chunky coral arrow pointing where the frog faces.
-        const face = frog.facingAngle ?? 0;
+        // On a scooter the scooter steers; the frog's own facing is frozen while seated.
+        const ride = frog.isRidingScooter && frog.currentScooter;
+        const face = (ride ? ride.facingAngle : frog.facingAngle) ?? 0;
         g.save();
         g.translate(W / 2, W / 2);
         g.rotate(Math.PI - face + a);

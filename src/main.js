@@ -917,7 +917,7 @@ function updatePlayerList() {
     playerList.innerHTML = '';
 
     // Get local player ID
-    const localId = network.socket?.id;
+    const localId = network?.socket?.id;
 
     // Add all players
     for (const id in world.frogs) {

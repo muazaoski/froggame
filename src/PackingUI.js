@@ -40,7 +40,12 @@ export class PackingPanel {
             return { x: (e.clientX - r.left) * s, y: (e.clientY - r.top) * s - (e.pointerType === 'touch' ? 22 : 0) };
         };
         this.canvas.addEventListener('pointerdown', (e) => { if (!this.bag) return; const p = toWorld(e); if (this.bag.grab(p.x, p.y)) { this.canvas.setPointerCapture(e.pointerId); this.canvas.classList.add('grabbing'); } e.preventDefault(); });
-        this.canvas.addEventListener('pointermove', (e) => { if (this.bag?.drag) { const p = toWorld(e); this.bag.move(p.x, p.y); } });
+        this.canvas.addEventListener('pointermove', (e) => {
+            if (!this.bag) return;
+            const p = toWorld(e);
+            if (this.bag.drag || this.bag.dragDivider) this.bag.move(p.x, p.y);
+            else if (e.pointerType === 'mouse') this.canvas.classList.toggle('slide', !!this.bag.dividerAt(p.x, p.y));
+        });
         const up = () => { this.bag?.release(); this.canvas.classList.remove('grabbing'); };
         this.canvas.addEventListener('pointerup', up);
         this.canvas.addEventListener('pointercancel', up);
@@ -53,7 +58,8 @@ export class PackingPanel {
         this.canvas.width = W * 2; this.canvas.height = H * 2;
         this.el.querySelector('.pk-sub').innerHTML = `<b>${esc(job.restaurant.name)}</b> for ${esc(job.customer)} · ${bag.items.map(i => i.def.emoji).join(' ')}`;
         const traits = Object.keys(TRAIT_ICONS).filter(k => bag.items.some(i => i.def[k]));
-        this.el.querySelector('.pk-legend').innerHTML = traits.map(k => `<span title="${esc(TRAIT_TIPS[k])}">${TRAIT_ICONS[k]} ${esc(TRAIT_TIPS[k])}</span>`).join('');
+        this.el.querySelector('.pk-legend').innerHTML = traits.map(k => `<span title="${esc(TRAIT_TIPS[k])}">${TRAIT_ICONS[k]} ${esc(TRAIT_TIPS[k])}</span>`).join('')
+            + (bag.dividers.length ? `<span>↔ Slide the dividers to make pockets${bag.effects.divider ? ' (they block heat)' : ''}</span>` : '');
         this.el.hidden = false;
         this.last = performance.now();
         const loop = (t) => {

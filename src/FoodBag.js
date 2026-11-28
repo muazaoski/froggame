@@ -14,6 +14,7 @@
 // fragile), a visible settle so damage never feels random, finger-sized grab
 // radius + springy drag + fling, and nothing you can't undo while packing.
 import Matter from 'matter-js';
+import { drawFood, shapePath } from './FoodArt.js';
 
 const { Engine, Bodies, Body, Composite, Constraint, Events, Query, Vector } = Matter;
 
@@ -91,8 +92,22 @@ export class FoodBag {
             Bodies.rectangle(b.x0 - wall / 2, (b.top + b.floor) / 2, wall, b.floor - b.top, opt),
             Bodies.rectangle(b.x1 + wall / 2, (b.top + b.floor) / 2, wall, b.floor - b.top, opt),
         ];
-        // The divider upgrade splits hot and cold with an insulated wall.
-        if (this.effects.divider) this.walls.push(Bodies.rectangle((b.x0 + b.x1) / 2, b.floor - 28, 6, 56, { ...opt, label: 'divider' }));
+        // Pocket dividers (upgrade): card walls you slide along the bag while
+        // packing; they stay put once zipped so food keeps to its pocket.
+        // Insulated Divider makes them block heat too.
+        const n = this.effects.pockets || 0;
+        this.dividers = [];
+        if (n) {
+            const dh = Math.round((b.floor - b.top) * .58);
+            let saved = null;
+            try { saved = JSON.parse(localStorage.getItem('hopeats-dividers') || 'null'); } catch { /* none yet */ }
+            for (let k = 0; k < n; k++) {
+                const f = Array.isArray(saved) && saved.length === n ? saved[k] : (k + 1) / (n + 1);
+                const x = b.x0 + clamp(f, .08, .92) * (b.x1 - b.x0);
+                this.dividers.push(Bodies.rectangle(x, b.floor - dh / 2, DIV_W, dh, { ...opt, friction: .5, label: 'divider' }));
+            }
+            this.walls.push(...this.dividers);
+        }
         this.counter = [
             Bodies.rectangle((COUNTER.x0 + COUNTER.x1) / 2, COUNTER.y + 8, COUNTER.x1 - COUNTER.x0, 16, { isStatic: true, friction: .9, label: 'counter' }),
             Bodies.rectangle(W / 2, H + 40, W * 2, 60, { isStatic: true, label: 'floor' }), // anything dropped lands somewhere
@@ -137,6 +152,9 @@ export class FoodBag {
     settled() { return this.items.every(i => i.body.speed < .6); }
 
     grab(x, y) {
+        // A divider under the pointer (and no food right there) slides instead.
+        const dv = this.dividerAt(x, y);
+        if (dv) { this.dragDivider = dv; return { divider: true }; }
         let best = null, bestD = 34; // finger-sized grab radius
         for (const it of this.items) {
             const inside = Query.point([it.body], { x, y }).length > 0;
@@ -150,8 +168,36 @@ export class FoodBag {
         best.held = true;
         return best;
     }
-    move(x, y) { if (this.drag) this.drag.pointA = { x, y }; }
+    move(x, y) {
+        if (this.dragDivider) return this.slideDivider(this.dragDivider, x);
+        if (this.drag) this.drag.pointA = { x, y };
+    }
+    // The divider under the pointer while packing (food on top wins).
+    dividerAt(x, y) {
+        if (this.stage !== 'packing' || this.items.some(it => Query.point([it.body], { x, y }).length)) return null;
+        return this.dividers.find(d => Math.abs(d.position.x - x) < 16 && y > d.bounds.min.y - 22 && y < this.bag.floor + 4) || null;
+    }
+    // Slide a divider sideways; it stops against food instead of shoving it.
+    slideDivider(dv, x) {
+        const b = this.bag, others = this.dividers.filter(d => d !== dv);
+        const target = clamp(x, b.x0 + 10, b.x1 - 10);
+        const step = Math.sign(target - dv.position.x) * Math.min(Math.abs(target - dv.position.x), 6);
+        for (let moved = 0; Math.abs(target - dv.position.x) > .5 && moved < 12; moved++) {
+            const nx = dv.position.x + (Math.abs(target - dv.position.x) < Math.abs(step) ? target - dv.position.x : step);
+            const box = { min: { x: nx - DIV_W / 2, y: dv.bounds.min.y + 5 }, max: { x: nx + DIV_W / 2, y: b.floor - 1 } };
+            if (Query.region(this.items.map(i => i.body), box).length) break;
+            if (others.some(o => Math.abs(o.position.x - nx) < 14)) break;
+            Body.setPosition(dv, { x: nx, y: dv.position.y });
+        }
+    }
     release() {
+        if (this.dragDivider) {
+            const b = this.bag;
+            this.dragDivider = null;
+            const f = this.dividers.map(d => (d.position.x - b.x0) / (b.x1 - b.x0)).sort((p, q) => p - q);
+            try { localStorage.setItem('hopeats-dividers', JSON.stringify(f)); } catch { /* private mode */ }
+            return;
+        }
         if (!this.drag) return;
         const it = this.items.find(i => i.body === this.drag.bodyB);
         if (it) it.held = false;
@@ -179,8 +225,9 @@ export class FoodBag {
     warms(a, b) {
         if (!touching(a, b, 10)) return false;
         if (!this.effects.divider) return true;
-        const mid = (this.bag.x0 + this.bag.x1) / 2;
-        return (a.body.position.x < mid) === (b.body.position.x < mid);
+        // Insulated: any divider standing between them blocks the heat.
+        const lo = Math.min(a.body.position.x, b.body.position.x), hi = Math.max(a.body.position.x, b.body.position.x);
+        return !this.dividers.some(d => d.position.x > lo && d.position.x < hi);
     }
 
     heavyAbove(it) {
@@ -295,12 +342,25 @@ export class FoodBag {
         ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#d2a970';
         ctx.fillRect(b.x0, b.top - 10, b.x1 - b.x0, 10);
-        if (this.effects.divider) { ctx.fillStyle = '#9fe3c5'; ctx.fillRect((b.x0 + b.x1) / 2 - 3, b.floor - 56, 6, 56); ctx.strokeRect((b.x0 + b.x1) / 2 - 3, b.floor - 56, 6, 56); }
         ctx.save(); ctx.globalAlpha = .25; ctx.fillStyle = INK; ctx.font = '900 18px Outfit, Arial'; ctx.textAlign = 'center';
         ctx.fillText('HopEats', (b.x0 + b.x1) / 2, (b.top + b.floor) / 2 + 6); ctx.restore();
         // spills
         for (const st of this.stains) { ctx.globalAlpha = .55; ctx.fillStyle = st.c; ctx.beginPath(); ctx.ellipse(st.x, st.y, st.r * 1.6, st.r * .5, 0, 0, Math.PI * 2); ctx.fill(); }
         ctx.globalAlpha = 1;
+        // dividers: card (or insulated foil) walls; a grip knob while packing
+        for (const d of this.dividers) {
+            const x0 = d.bounds.min.x, y0 = d.bounds.min.y, dh = b.floor - y0;
+            ctx.fillStyle = this.effects.divider ? '#bfe9ff' : '#c99b60'; ctx.strokeStyle = INK; ctx.lineWidth = 2.5;
+            roundRect(ctx, x0, y0, DIV_W, dh, 2); ctx.fill(); ctx.stroke();
+            if (this.effects.divider) { ctx.fillStyle = '#ffffff'; for (let yy = y0 + 6; yy < b.floor - 4; yy += 10) ctx.fillRect(x0 + 2, yy, DIV_W - 4, 3); }
+            if (opts.counter && this.stage === 'packing') {
+                const on = d === this.dragDivider;
+                ctx.fillStyle = on ? '#ffd23f' : '#ffffff'; ctx.lineWidth = 2.5;
+                ctx.beginPath(); ctx.arc(d.position.x, y0 - 9, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = INK; ctx.font = '900 11px Outfit, Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText('↔', d.position.x, y0 - 9);
+            }
+        }
         // food
         for (const it of this.items) this.drawItem(ctx, it, opts);
         if (this.lid && opts.lid) { ctx.fillStyle = '#c99b60'; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.fillRect(b.x0 - 8, b.top - 16, b.x1 - b.x0 + 16, 8); ctx.strokeRect(b.x0 - 8, b.top - 16, b.x1 - b.x0 + 16, 8); }
@@ -312,31 +372,20 @@ export class FoodBag {
         ctx.save();
         ctx.translate(body.position.x, body.position.y);
         ctx.rotate(body.angle);
-        const damaged = it.hp / 100;
-        let fill = def.color;
-        if (it.soggy > .2) fill = mix(fill, '#8c7a5c', it.soggy * .5);
-        ctx.fillStyle = it.hit > 0 ? '#ffffff' : fill;
-        ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.lineJoin = 'round';
-        const w = def.w, h = def.h;
-        ctx.beginPath();
-        if (def.shape === 'round') ctx.arc(0, 0, w / 2, 0, Math.PI * 2);
-        else if (def.shape === 'cup') { ctx.moveTo(-w / 2, -h / 2); ctx.lineTo(w / 2, -h / 2); ctx.lineTo(w * .39, h / 2); ctx.lineTo(-w * .39, h / 2); ctx.closePath(); }
-        else if (def.shape === 'bowl') { ctx.moveTo(-w * .64, -h / 2); ctx.lineTo(w * .64, -h / 2); ctx.lineTo(w * .36, h / 2); ctx.lineTo(-w * .36, h / 2); ctx.closePath(); }
-        else roundRect(ctx, -w / 2, -h / 2, w, h, Math.min(7, h / 3));
-        ctx.fill(); ctx.stroke();
-        if (def.shape === 'cup' && def.liquid) { ctx.beginPath(); ctx.moveTo(w * .15, -h / 2); ctx.lineTo(w * .3, -h / 2 - 10); ctx.stroke(); }
-        // cracks as it gets damaged
+        const w = def.w, h = def.h, damaged = it.hp / 100;
+        drawFood(ctx, def, { flash: it.hit, soggy: it.soggy });
+        // dents and cracks as the packaging takes damage
         if (damaged < .75) {
+            ctx.save(); shapePath(ctx, def); ctx.clip();
             ctx.strokeStyle = INK; ctx.lineWidth = 2;
             const n = damaged < .35 ? 3 : damaged < .55 ? 2 : 1;
             for (let k = 0; k < n; k++) { const ox = (k - 1) * w * .22; ctx.beginPath(); ctx.moveTo(ox, -h / 2); ctx.lineTo(ox + 5, -h / 6); ctx.lineTo(ox - 4, h / 8); ctx.lineTo(ox + 3, h / 2 - 2); ctx.stroke(); }
+            ctx.restore();
         }
         ctx.rotate(-body.angle);
-        ctx.font = `${Math.min(28, Math.max(14, h * .7))}px serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(def.emoji, 0, 1);
         if (opts.traits) {
             const tr = Object.keys(TRAIT_ICONS).filter(k => def[k]).map(k => TRAIT_ICONS[k]).join('');
-            if (tr) { ctx.font = '11px serif'; ctx.fillText(tr, 0, -Math.max(w, h) / 2 - 10); }
+            if (tr) { ctx.font = '11px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = INK; ctx.fillText(tr, 0, -Math.max(w, h) / 2 - 18); }
         }
         if (it.leaking) { ctx.fillStyle = def.color; for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc((Math.random() - .5) * w, h / 2 + 4 + Math.random() * 8, 2.5, 0, Math.PI * 2); ctx.fill(); } }
         ctx.restore();
@@ -347,6 +396,7 @@ export class FoodBag {
 }
 
 const INK = '#15131c';
+const DIV_W = 9;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // Bounding boxes closer than `gap` px: side by side or stacked, either counts.
 const touching = (a, b, gap) => { const p = a.body.bounds, q = b.body.bounds; return p.min.x - gap < q.max.x && q.min.x - gap < p.max.x && p.min.y - gap < q.max.y && q.min.y - gap < p.max.y; };
