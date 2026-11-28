@@ -364,6 +364,14 @@ export class CityGenerator {
             grad.addColorStop(0, `rgba(${rgb},${.85 * k})`); grad.addColorStop(.45, `rgba(${rgb},${.4 * k})`); grad.addColorStop(1, `rgba(${rgb},0)`);
             g.fillStyle = grad; g.fillRect(px - pr, pz - pr, pr * 2, pr * 2);
         }
+        // A tiny CPU copy (128x128 brightness) so gameplay can ask "how lit is
+        // this spot of road?" (drivers see you better under a streetlamp).
+        const L = 128, small = document.createElement('canvas'); small.width = small.height = L;
+        const sg = small.getContext('2d', { willReadFrequently: true });
+        sg.drawImage(c, 0, 0, L, L);
+        const px = sg.getImageData(0, 0, L, L).data;
+        this.lightLum = new Float32Array(L * L);
+        for (let i = 0; i < L * L; i++) this.lightLum[i] = Math.min(1, (px[i * 4] * .3 + px[i * 4 + 1] * .59 + px[i * 4 + 2] * .11) / 170);
         const map = new THREE.CanvasTexture(c);
         map.flipY = false; map.colorSpace = THREE.SRGBColorSpace;
         map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
@@ -372,6 +380,14 @@ export class CityGenerator {
         const height = float(1).sub(smoothstep(.4, 5.5, positionWorld.y)); // ground and the bottom of walls
         const glow = texture(map, uv).rgb.mul(height).mul(this.nightLight).mul(1.35);
         for (const m of this.litMaterials) m.emissiveNode = glow;
+    }
+
+    // Street lighting at a world XZ point, 0 (dark) .. 1 (right under a lamp).
+    lightAt(x, z) {
+        if (!this.lightLum) return 0;
+        const L = 128, u = (x - LIGHT_X0) / (LIGHT_X1 - LIGHT_X0), v = (z - LIGHT_Z0) / (LIGHT_Z1 - LIGHT_Z0);
+        if (u < 0 || u >= 1 || v < 0 || v >= 1) return 0;
+        return this.lightLum[Math.floor(v * L) * L + Math.floor(u * L)];
     }
 
     buildGround() {

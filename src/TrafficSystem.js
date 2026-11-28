@@ -16,8 +16,12 @@ const STYLES = {
     normal: { mult: [1.2, 1.38], k: 1.4, gap: 2.6, acc: 11, turn: 9.5, patience: 3 },
     rush:   { mult: [1.45, 1.7], k: 1.75, gap: 2.1, acc: 15, turn: 11, patience: 1.2 },
 };
+// Perceived brightness of a colour (0..1): a yellow frog stands out at night, a purple one doesn't.
+const colorLum = (c) => { const k = new THREE.Color(c ?? 0x4caf50); return .3 * k.r + .59 * k.g + .11 * k.b; };
 const pickOne = list => list[Math.floor(Math.random() * list.length)];
 const DRIVER_EXIT = ['HEY! That\'s my car!', 'Oh you did NOT just kick my car!', 'Right. I\'m getting out.', 'You dented it!!', 'That\'s a brand new car!'];
+const LATE_SEE = ['WHOA!', 'Where did YOU come from?!', "I can't see a thing!", 'Jeez, a frog!', 'Get some lights, frog!'];
+const DIDNT_SEE = ["I DIDN'T SEE YOU!", 'Oh no oh no oh no', "It's so dark!", 'You came out of nowhere!', 'Sorry!! Sorry!!'];
 const DRIVER_SCARED = ['AAAH! Psycho frog!', 'Nope nope nope!', 'Not today!', 'Floor it!!'];
 const DRIVER_HONK = ['HEY! Watch it!', 'Do you mind?!', 'Kick your own car!', 'Unbelievable!', 'I\'m calling my lawyer!'];
 const COP_CAR = ['That\'s police property!', 'Kicking a cruiser, huh?', 'Big mistake, frog.'];
@@ -144,11 +148,13 @@ export class TrafficSystem {
         }
         this.beamMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xfff1c4, map, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
         this.beamMaterial.visible = false;
-        this.beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.beamMaterial, n);
+        // (one extra slot at the end: the player's scooter headlight)
+        this.beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.beamMaterial, n + 1);
+        this.scooterBeamSlot = n;
         this.beams.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         this.beams.frustumCulled = false; this.beams.renderOrder = 2; this.beams.raycast = () => {};
         this.beams.name = 'Headlights';
-        for (let i = 0; i < n; i++) this.beams.setMatrixAt(i, _zero);
+        for (let i = 0; i <= n; i++) this.beams.setMatrixAt(i, _zero);
         this.world.scene.add(this.beams);
     }
 
@@ -337,6 +343,10 @@ export class TrafficSystem {
             v.stunned = 0;
             v.kicks = 0; v.driverOut = null; v.exitIn = 0; v.panicUntil = 0; v.angryUntil = 0;
             v.honkAt = 0; v.blockedFor = 0; v.frogAhead = false; v.abandoned = false;
+            // How quick this driver is to notice things: rushers and the odd
+            // phone-checker are slow, calm drivers are sharp.
+            v.alert = (v.style === 'rush' ? 1.3 : v.style === 'calm' ? .85 : 1) * (Math.random() < .1 ? 2 : 1);
+            v.spot = 0; v.sawFrog = false;
             v.hornPitch = (spec.l > 5 ? 300 : 410) * (.9 + Math.random() * .25);
             v.rock = null;
             this.leaveCrossing(v);
@@ -568,7 +578,31 @@ export class TrafficSystem {
         }
         const frog = this.world.localFrog;
         const beforeFrog = gap;
-        if (!v.police?.chasing && frog?.body && !frog.isDead && frog.body.position.y < 4) check(frog.body.position.x, frog.body.position.z, .5, 2.4);
+        if (!v.police?.chasing && frog?.body && !frog.isDead && frog.body.position.y < 4) {
+            // Drivers only brake for a frog they've actually noticed: within
+            // what they can see right now, for at least their reaction time.
+            const fp = frog.body.position, rx = fp.x - v.pos.x, rz = fp.z - v.pos.z;
+            const along = rx * fx + rz * fz, lateral = Math.abs(rx * fz - rz * fx);
+            const sight = this.sight, dt = this.lastDt || 1 / 60;
+            const inLane = along > 0 && along < 32 && lateral < 2.4;
+            if (inLane && along - front < sight.range) v.spot += dt;
+            else v.spot = Math.max(0, v.spot - dt * 2);
+            const react = sight.react * (v.alert || 1);
+            if (v.spot >= react) {
+                check(fp.x, fp.z, .5, 2.4);
+                if (!v.sawFrog && inLane) {
+                    v.sawFrog = true;
+                    // Noticed too late to stop comfortably: slam on, screech, yell.
+                    const stopDist = v.speed * v.speed / (2 * sight.brake);
+                    if (v.speed > 6 && along - front < stopDist + 3) {
+                        v.lateBrake = 1.2;
+                        this.screech(v);
+                        this.shout(v, pickOne(LATE_SEE));
+                    }
+                }
+            }
+            if (!inLane) v.sawFrog = false;
+        }
         v.frogAhead = gap < beforeFrog && gap < 12;
         for (const npc of this.world.npcs?.all || []) if (npc.active) check(npc.mesh.position.x, npc.mesh.position.z, .5, 2.2);
         return gap;
@@ -578,6 +612,12 @@ export class TrafficSystem {
         if (!dt) return;
         this.lastDt = dt;
         const center = this.world.localFrog?.mesh?.position || this.world.camera.position;
+        this.sight = this.frogVisibility();
+        // First time it gets properly dark or stormy near traffic: tell the player once.
+        if (!this.sightTipShown && this.sight.range < 15 && this.vehicles.some(v => v.active && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) < 30)) {
+            this.sightTipShown = true;
+            this.world.showToast?.(this.sight.dark > .5 ? '🌙 Drivers can barely see you in the dark. Stay under streetlights, or ride with your headlight.' : '🌧️ Bad weather: drivers see you late and skid. Careful on the road!');
+        }
         this.recycleTimer -= dt;
         const recycle = this.recycleTimer <= 0;
         if (recycle) this.recycleTimer = 0.5;
@@ -636,7 +676,9 @@ export class TrafficSystem {
                 this.honk(v, v.style === 'rush' ? .7 : .3, v.style === 'calm' ? 1 : 2);
                 if (v.frogAhead || Math.random() < .4) this.shout(v, pickOne(v.frogAhead ? MOVE_FROG : HONK_LINES));
             }
-            const rate = target < v.speed ? 22 : S.acc; // brakes harder than it accelerates
+            // Brakes harder than it accelerates; wet roads give less grip.
+            if (v.lateBrake > 0) v.lateBrake -= dt;
+            const rate = target < v.speed ? (v.lateBrake > 0 ? this.sight.brake * 1.15 : this.sight.brake) : S.acc;
             v.speed += THREE.MathUtils.clamp(target - v.speed, -rate * dt, rate * dt);
             if (v.police?.deployed && v.parkTarget === undefined) v.parkTarget = this.curbFree(v) ? 2.6 : 0;
             if (!v.police?.deployed) v.parkTarget = undefined;
@@ -732,6 +774,7 @@ export class TrafficSystem {
             const closing = -(body.velocity.x - v.vel.x) * n.x - (body.velocity.z - v.vel.z) * n.z;
             if (v.speed > 3.5 && n.y < 0.7 && frog.hitByVehicle?.(v.vel, n, v.speed + Math.max(0, closing) * .3)) {
                 v.stunned = 1.6; v.speed *= 0.35; // driver slams the brakes
+                if (this.sight.range < 24 || !v.sawFrog) { this.screech(v); this.shout(v, pickOne(DIDNT_SEE)); }
                 this.world.blood?.spray(p, v.fwd, 1.5 + v.speed / 8);
                 this.world.npcs?.emitEvent({ type: 'carHit', position: p.clone(), victim: 'player', severity: 1 });
                 continue;
@@ -864,6 +907,55 @@ export class TrafficSystem {
         if (v.driverOut !== driver) return;
         v.driverOut = null;
         v.abandoned = true;
+    }
+
+    // How well drivers can see the player frog right now (shared by all cars).
+    // Numbers follow road-safety data scaled to the game: in daylight a frog
+    // is seen from the full 32 m look-ahead with a short reaction; at night a
+    // dark, unlit frog is only picked out ~11 m ahead and drivers react
+    // slower; streetlights, the scooter's headlight and a bright frog colour
+    // all help; rain, storm and fog cut both sight and braking grip.
+    frogVisibility() {
+        const env = this.world.environment?.state;
+        const frog = this.world.localFrog;
+        if (!env || !frog?.body) return { range: 32, react: .3, brake: 22, dark: 0 };
+        const dark = THREE.MathUtils.clamp((1 - env.daylight) * 1.15 + env.storm * .35, 0, 1);
+        const p = frog.body.position;
+        const lamp = this.world.city?.lightAt?.(p.x, p.z) ?? 0;
+        const riding = frog.isRidingScooter && frog.currentScooter;
+        if (this._lumFor !== frog.color) { this._lumFor = frog.color; this._frogLum = colorLum(frog.color); }
+        const col = this._frogLum;
+        let range = THREE.MathUtils.lerp(32, 13 + 22 * lamp + (riding ? 8 : 0), dark);
+        range *= .85 + .3 * col;
+        range *= (1 - .3 * env.rain - .15 * env.storm) * (1 - .55 * env.fog);
+        range = Math.max(5, Math.min(32, range));
+        const react = .3 + .5 * dark + .35 * env.rain + .25 * env.fog;
+        const brake = 22 * (1 - .3 * env.rain);
+        return { range, react, brake, dark, lamp };
+    }
+
+    // Tyre screech: a falling band of noise, quieter with distance.
+    screech(v) {
+        const ctx = this.world.audio?.listener?.context;
+        if (!ctx || ctx.state !== 'running') return;
+        const c = this.world.localFrog?.mesh?.position || this.world.camera.position;
+        const d = Math.hypot(v.pos.x - c.x, v.pos.z - c.z);
+        const vol = .22 * Math.pow(Math.max(0, 1 - d / 80), 1.4);
+        if (vol < .004) return;
+        const len = .55 + Math.min(.5, v.speed / 30);
+        if (!this._noise) {
+            const b = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), ch = b.getChannelData(0);
+            for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+            this._noise = b;
+        }
+        const src = ctx.createBufferSource(); src.buffer = this._noise;
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 9;
+        const t0 = ctx.currentTime;
+        bp.frequency.setValueAtTime(2900, t0); bp.frequency.exponentialRampToValueAtTime(1500, t0 + len);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + .03); g.gain.setValueAtTime(vol, t0 + len * .7); g.gain.linearRampToValueAtTime(0, t0 + len);
+        src.connect(bp).connect(g).connect(this.world.audio.listener.getInput?.() || ctx.destination);
+        src.start(t0); src.stop(t0 + len + .05);
     }
 
     // Two-tone horn synthesised with WebAudio, quieter with distance.
@@ -1023,6 +1115,16 @@ export class TrafficSystem {
         }
         this.parts.instanceMatrix.needsUpdate = true;
         this.wheels.instanceMatrix.needsUpdate = true;
-        if (this.beams) this.beams.instanceMatrix.needsUpdate = true;
+        if (this.beams) {
+            // Your scooter's headlight (it also helps drivers see you).
+            const frog = this.world.localFrog, sc = frog?.isRidingScooter && frog.currentScooter;
+            if (sc && this.beamMaterial.visible) {
+                const a = sc.facingAngle || 0, p = sc.mesh.position;
+                _q.setFromAxisAngle(_yAxis, a);
+                _t.set(p.x + Math.sin(a) * 3.6, .07, p.z + Math.cos(a) * 3.6);
+                this.beams.setMatrixAt(this.scooterBeamSlot, _part.compose(_t, _q, _s.set(2.4, 1, 6)));
+            } else this.beams.setMatrixAt(this.scooterBeamSlot, _zero);
+            this.beams.instanceMatrix.needsUpdate = true;
+        }
     }
 }
