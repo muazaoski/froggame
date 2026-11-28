@@ -195,7 +195,7 @@ export class Minimap {
         g.setTransform(1, 0, 0, 1, 0, 0);
         for (const cop of this.world.npcs?.cops || []) if (cop.active && !cop.down) dot(cop.body.position.x, cop.body.position.z, 3, blink ? '#3b6bff' : '#ff3b3b');
         for (const other of Object.values(this.world.frogs || {})) {
-            if (other === frog || !other?.mesh) continue;
+            if (other === frog || !other?.mesh || other.awayInGarage) continue;
             dot(other.mesh.position.x, other.mesh.position.z, 3.4, '#ffd23f');
         }
 

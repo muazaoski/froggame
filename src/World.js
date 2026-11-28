@@ -7,6 +7,7 @@ import * as CANNON from 'cannon-es';
 import { Physics } from './Physics.js';
 import { Frog } from './Frog.js';
 import { Ball } from './Ball.js';
+import { inGarageZone } from './Garage.js';
 import { Scooter } from './Scooter.js';
 import { createWaterMaterial } from './WaterMaterial.js';
 import { modelOutline } from './ModelOutline.js';
@@ -516,7 +517,7 @@ this.ppUniforms = {
             if (!gltf || !gltf.scene) return;
             Scooter.modelCache = gltf.scene.clone();
             console.log('🛴 Scooter model preloaded');
-            for (const position of this.city?.scooterSpawns || []) this.spawnScooterAtZone({ position });
+            // No random scooters any more: every frog has their own (see ensureMyScooter).
         });
         Ball.loader.setMeshoptDecoder(MeshoptDecoder);
         Ball.loader.load('/models/ball.glb', (gltf) => {
@@ -1018,7 +1019,24 @@ this.ppUniforms = {
             return this.checkPunchCollision(id, position, direction, radius); // Return result
         };
 
+        this.ensureMyScooter(frog);
         return frog;
+    }
+
+    // Your own scooter, parked next to you when you join. Its look (paint,
+    // food box, stickers, add-ons) comes from your saved garage setup.
+    ensureMyScooter(frog) {
+        if (this.myScooter || !frog?.body) return;
+        const sc = new Scooter('my_scooter', '#2ecc71', this.scene, this.physics);
+        sc.particles = this.particles; sc.audio = this.audio; sc.world = this;
+        sc.mine = true;
+        const p = frog.body.position, a = frog.facingAngle || 0;
+        const x = p.x + Math.cos(a) * 2, z = p.z - Math.sin(a) * 2;
+        sc.mesh.position.set(x, p.y + .6, z);
+        if (sc.body) sc.body.position.set(x, p.y + .6, z);
+        sc.applyLook(this.deliveries?.upgrades?._ride);
+        this.scooters.push(sc);
+        this.myScooter = sc;
     }
 
     addRemoteFrog(id, data) {
@@ -1033,6 +1051,7 @@ this.ppUniforms = {
             if (data.bio !== undefined) existing.bio = data.bio;
             if (data.badges) existing.badges = data.badges;
             if (data.userId) existing.userId = data.userId;
+            if (data.look) existing.applyLook(data.look);
             return existing;
         }
 
@@ -1049,6 +1068,7 @@ this.ppUniforms = {
 
         // Initial state sync
         frog.applySyncState(data);
+        if (data.look) frog.applyLook(data.look);
 
         // Initial drawing state
         if (data.isDrawing) {
@@ -1257,6 +1277,7 @@ transform - origin: right center;
     }
 
     updateCamera(input,dt=1/60) {
+        if (this.cameraOverride) { this.cameraOverride(dt); return; }
         if (!this.localFrog || !this.localFrog.mesh) return;
 
         // Get target position (frog)
@@ -1387,14 +1408,18 @@ transform - origin: right center;
     step(dt, input) {
         this.environment?.update();
         this.city?.update(dt);
-        this.npcs?.update(dt);
-        this.police?.update(dt);
+        // Inside your garage the city holds still (no traffic or pedestrians
+        // to spawn around a room that's off the map).
+        const outside = !this.inGarage;
+        if (outside) this.npcs?.update(dt);
+        if (outside) this.police?.update(dt);
+        this.garage?.update(dt);
         this.blood?.update(dt);
         this.updateHealth(dt);
-        this.minimap?.update(dt);
+        if (outside) this.minimap?.update(dt);
         this.deliveries?.update(dt);
         this.wanted?.update();
-        this.traffic?.update(dt);
+        if (outside) this.traffic?.update(dt);
         this.updateColliderStreaming();
         this.updateChunkVisibility();
         this.updateLabelVisibility();
@@ -1466,6 +1491,14 @@ transform - origin: right center;
             const frog = this.frogs[id];
             if (!frog.isLocal) {
                 frog.update(dt, null, frog.targetLook);
+                // Players in their own garage are "inside": hidden from everyone.
+                const away = inGarageZone(frog.mesh.position);
+                if (away !== !!frog.awayInGarage) {
+                    frog.awayInGarage = away;
+                    frog.mesh.visible = !away;
+                    for (const o of [frog.nameTag, frog.healthBar, frog.chatBubble]) if (o) o.visible = !away;
+                    if (frog.remoteScooter) frog.remoteScooter.mesh.visible = !away;
+                }
             }
         }
 
@@ -1679,6 +1712,7 @@ transform - origin: right center;
     }
 
     checkScooterSpawnZones(input) {
+        if (this.inGarage) { input?.setInteractionAvailable(false, false); return; }
         let available = !!this.localFrog?.isRidingScooter;
         input?.setInteractionAvailable(available, available);
         if (!this.localFrog || !this.localFrog.mesh) return;

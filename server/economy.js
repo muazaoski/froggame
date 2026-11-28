@@ -21,8 +21,39 @@ const SHOP = {
     vest:    { name: 'Hi-Vis Vest',   icon: '🦺', desc: 'Reflective vest: drivers spot you twice as far away at night and in storms.', prices: [180] },
     legs:    { name: 'Spring Legs',   icon: '🦵', desc: 'Jump higher: +10% per level.', prices: [200, 600] },
     charm:   { name: 'Lucky Charm',   icon: '🍀', desc: '+20% tips on every delivery.', prices: [300] },
+    // Garage parts for your personal scooter (bought and fitted in the garage).
+    p_lights:  { name: 'Headlight',     icon: '🔦', desc: 'A real headlight, in the colour you pick.', prices: [90], part: true },
+    p_glow:    { name: 'Underglow',     icon: '🌈', desc: 'Neon glow under the deck.', prices: [220], part: true },
+    p_duck:    { name: 'Rubber Duck',   icon: '🦆', desc: 'Rides on your handlebar. Wobbles.', prices: [60], part: true },
+    p_dice:    { name: 'Fuzzy Dice',    icon: '🎲', desc: 'Swing when you steer.', prices: [60], part: true },
+    p_flag:    { name: 'Tall Flag',     icon: '🚩', desc: 'So everyone sees you coming.', prices: [80], part: true },
+    p_spoiler: { name: 'Spoiler',       icon: '🏁', desc: 'Adds 0 km/h. Looks fast.', prices: [150], part: true },
+    p_basket:  { name: 'Flower Basket', icon: '🧺', desc: 'A wicker basket of flowers up front.', prices: [90], part: true },
+    p_eyes:    { name: 'Googly Eyes',   icon: '👀', desc: 'They rattle when you ride.', prices: [50], part: true },
+    p_horn:    { name: 'Clown Horn',    icon: '📯', desc: 'A brass horn with a squeezy bulb.', prices: [70], part: true },
     snack:   { name: 'Fly Smoothie',  icon: '🥤', desc: 'Heal to full right now.', prices: [25], consumable: true },
 };
+
+// ---- personal ride looks: checked here so nobody shows parts they don't own ----
+const HEX = /^#[0-9a-f]{6}$/i;
+const LIGHTS = ['off', 'warm', 'white', 'ice', 'pink', 'lime'];
+const ADDONS = ['duck', 'dice', 'flag', 'spoiler', 'basket', 'eyes', 'horn'];
+const STICKER_IDS = ['hop', 'frog', 'star', 'heart', 'flame', 'bolt', 'fast', 'smile', 'pizza', 'fly', 'lily', 'no1', 'ribbit', 'skull', 'peace', 'honk'];
+const num = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+function sanitizeRide(raw, up) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const hex = (v, d) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : d);
+    return {
+        paint: hex(r.paint, '#2ecc71'), trim: hex(r.trim, '#f6f0e4'), wheels: hex(r.wheels, '#3b3548'), bag: hex(r.bag, '#ffd23f'),
+        light: up.p_lights && LIGHTS.includes(r.light) ? r.light : 'off',
+        glow: up.p_glow ? hex(r.glow, null) : null,
+        addons: Array.isArray(r.addons) ? [...new Set(r.addons.filter(a => ADDONS.includes(a) && up['p_' + a]))] : [],
+        stickers: Array.isArray(r.stickers) ? r.stickers.slice(0, 12).filter(st => st && STICKER_IDS.includes(st.s)).map(st => ({
+            s: st.s, f: [0, 1, 2].includes(st.f) ? st.f : 1, u: num(st.u, 0, 1, .5), v: num(st.v, 0, 1, .5), r: num(st.r, -3.2, 3.2, 0), k: num(st.k, .5, 1.8, 1),
+        })) : undefined,
+    };
+}
+const lookOf = (w) => ({ vest: !!w.upgrades.vest, ride: w.upgrades._ride ? sanitizeRide(w.upgrades._ride, w.upgrades) : null });
 
 const NEAR = 9;                 // metres: server position must be this close to the door
 const MIN_GAP_MS = 8000;        // at most one delivery every 8 s
@@ -103,6 +134,35 @@ function attach(io, db, { auth, players }) {
             if (!userId) q.newGuest.run(token);
             sessions.set(socket.id, s);
             socket.emit('econ:state', state(s));
+            shareLook(s);
+        });
+
+        // Everyone sees your vest and scooter: the look lives on players[id]
+        // (so late joiners get it in currentPlayers) and changes are broadcast.
+        const shareLook = (s) => {
+            const w = load(s);
+            if (!w) return;
+            s.look = lookOf(w);
+            if (players[socket.id]) { players[socket.id].look = s.look; io.emit('playerLook', { id: socket.id, look: s.look }); }
+        };
+        // joinGame may arrive after econ:hello: attach the look once the player exists.
+        socket.on('joinGame', () => setImmediate(() => {
+            const s = session();
+            if (s?.look && players[socket.id]) { players[socket.id].look = s.look; socket.broadcast.emit('playerLook', { id: socket.id, look: s.look }); }
+        }));
+
+        // Garage: save your scooter's look (rate-limited, validated against what you own).
+        socket.on('econ:look', (ride, cb) => {
+            const s = session(), reply = typeof cb === 'function' ? cb : () => {};
+            if (!s) return reply({ ok: false });
+            const now = Date.now();
+            if (now - (s.lastLook || 0) < 400) return reply({ ok: false, error: 'Too fast' });
+            s.lastLook = now;
+            const w = load(s);
+            w.upgrades._ride = sanitizeRide(ride, w.upgrades);
+            save(s, w);
+            shareLook(s);
+            reply({ ok: true, ride: w.upgrades._ride });
         });
 
         // Picked up an order: the server must see the player at the restaurant.
@@ -175,6 +235,7 @@ function attach(io, db, { auth, players }) {
             q.log.run(s.owner, s.userId, -price, `Shop · ${item.name}${item.consumable ? '' : ` Lv.${level + 1}`}`, 'purchase');
             reply({ ok: true, item: itemId, level: w.upgrades[itemId] || 0, price });
             socket.emit('econ:state', state(s));
+            if (itemId === 'vest' || item.part) shareLook(s);
         });
 
         socket.on('econ:leaderboard', (cb) => {
@@ -192,4 +253,4 @@ function attach(io, db, { auth, players }) {
     });
 }
 
-module.exports = { attach, SHOP };
+module.exports = { attach, SHOP, sanitizeRide };

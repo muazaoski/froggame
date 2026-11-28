@@ -101,6 +101,12 @@ export class Network {
             }
         });
 
+        // Someone changed their look (vest, scooter paint, stickers, add-ons).
+        this.socket.on('playerLook', ({ id, look } = {}) => {
+            if (id === this.socket.id) return;
+            this.world.frogs[id]?.applyLook?.(look);
+        });
+
         // Player Disconnected
         this.socket.on('playerDisconnected', (id) => {
             this.world.removeFrog(id);

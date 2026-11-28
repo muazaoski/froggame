@@ -6,6 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three-stdlib';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Config } from './Config.js';
+import { buildKit, fullLook, lookKey } from './RideLook.js';
 
 const SCOOTER_HIT = ['WATCH WHERE YOU RIDE!', 'My toes!!', 'Get a licence!', 'OOF', 'Hit and run!!', 'Sidewalk is for walking!'];
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e1 = new THREE.Euler();
@@ -151,6 +152,33 @@ export class Scooter {
 
         model.position.y = Config.scooterVisualOffsetY; // Push model down to floor
         this.mesh.add(model);
+        if (this.look) { const l = this.look; this.look = null; this.applyLook(l); }
+    }
+
+    // Personal ride look (paint, lights, food box, add-ons): see RideLook.js.
+    applyLook(look) {
+        const next = fullLook(look);
+        const prev = this.look;
+        this.look = next;
+        if (!this.board) return; // model still loading; setupModel re-applies
+        this.setColor(next.paint);
+        for (const m of this.allMeshes) {
+            const n = m.name.toLowerCase();
+            if (n.includes('handle')) m.material.color.set(next.trim);
+            else if (n.includes('wheel')) m.material.color.set(next.wheels);
+        }
+        // Stickers only: repaint the box; anything else: rebuild the kit.
+        const shape = (l) => lookKey({ ...l, stickers: null });
+        if (this.kit && prev && shape(prev) === shape(next)) { this.kit.repaint(next); return; }
+        if (this.kit) {
+            // Free the old parts a moment later: the renderer may still have
+            // them queued (pipelines compile async on the first frames).
+            const old = this.kit;
+            this.mesh.remove(old.group);
+            setTimeout(() => old.dispose(), 2000);
+        }
+        this.kit = typeof document !== 'undefined' ? buildKit(next) : null;
+        if (this.kit) this.mesh.add(this.kit.group);
     }
 
     setColor(color) {
@@ -430,6 +458,9 @@ export class Scooter {
 
     // === SIMPLIFIED UPDATE ===
     update(dt, input, terrainMeshes) {
+        this.kit?.update(dt, this.velocity, this.steerAmount);
+        // Parked on the garage turntable: the garage poses it.
+        if (this.showroom) { this.velocity = 0; return; }
         // Sync mesh to physics body when not riding
         if (!this.rider || !this.rider.isLocal) {
             // REMOTE FOLLOW LOGIC

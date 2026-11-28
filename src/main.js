@@ -31,6 +31,7 @@ import { addShaderGUI } from './ShaderSettings.js';
 import { installPopupDismiss } from './PopupDismiss.js';
 import { installTooltips } from './Tooltips.js';
 import { setupMobileGate, setupServiceWorker } from './MobileGate.js';
+import { Garage } from './Garage.js';
 
 // Phones/tablets: installed app (PWA) + landscape only. Service worker in production.
 setupMobileGate();
@@ -2203,6 +2204,9 @@ function setupPoseEditor(frog) {
         world.wallet = new Wallet();
         world.deliveries = new Deliveries(world, world.wallet);
         world.phone = new Phone(world, input, world.deliveries, world.wallet);
+        // Your garage (Home on the phone): personal scooter customisation.
+        world.garage = new Garage(world, world.deliveries);
+        world.garage.bindPointer();
         setupBloodToggle(world);
         setupSkyOptions(world);
         setupSettingsTabs();

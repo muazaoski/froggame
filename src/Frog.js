@@ -903,6 +903,7 @@ export class Frog {
                 );
                 this.remoteScooter.particles = this.particles; // Helper for dust
                 this.remoteScooter.rider = this; // Set rider for following
+                if (this.rideLook) this.remoteScooter.applyLook(this.rideLook);
 
                 // Immediate update to prevent "stuck at origin" frame
                 const terrain = this.world ? this.world.terrainMeshes : null;
@@ -1229,6 +1230,15 @@ export class Frog {
         }, duration);
     }
 
+
+    // Another player's look, as the server shares it: their vest and their
+    // personal scooter's paint / box / add-ons (shown whenever they ride).
+    applyLook(look) {
+        if (!look) return;
+        this.setVest(!!look.vest);
+        this.rideLook = look.ride || null;
+        if (this.remoteScooter && this.rideLook) this.remoteScooter.applyLook(this.rideLook);
+    }
 
     // Hi-Vis Vest (shop upgrade): fluoro yellow wrap, open at the front so
     // the face shows, with two silver reflective bands that stay bright at

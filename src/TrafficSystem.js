@@ -8,6 +8,7 @@ import { PALETTE as P, toonMaterial } from './ToonStyle.js';
 import { Config } from './Config.js';
 import { HIT_BY_CAR } from './NpcSystem.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { LIGHTS } from './RideLook.js';
 
 // Driver personalities. Calm drivers dawdle and leave space; rushing ones
 // speed, tailgate, accelerate hard, gun yellow lights and lean on the horn.
@@ -18,6 +19,7 @@ const STYLES = {
 };
 // Perceived brightness of a colour (0..1): a yellow frog stands out at night, a purple one doesn't.
 const colorLum = (c) => { const k = new THREE.Color(c ?? 0x4caf50); return .3 * k.r + .59 * k.g + .11 * k.b; };
+const _beamColor = new THREE.Color();
 const pickOne = list => list[Math.floor(Math.random() * list.length)];
 const DRIVER_EXIT = ['HEY! That\'s my car!', 'Oh you did NOT just kick my car!', 'Right. I\'m getting out.', 'You dented it!!', 'That\'s a brand new car!'];
 const LATE_SEE = ['WHOA!', 'Where did YOU come from?!', "I can't see a thing!", 'Jeez, a frog!', 'Get some lights, frog!'];
@@ -154,7 +156,7 @@ export class TrafficSystem {
         this.beams.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         this.beams.frustumCulled = false; this.beams.renderOrder = 2; this.beams.raycast = () => {};
         this.beams.name = 'Headlights';
-        for (let i = 0; i <= n; i++) this.beams.setMatrixAt(i, _zero);
+        for (let i = 0; i <= n; i++) { this.beams.setMatrixAt(i, _zero); this.beams.setColorAt(i, _beamColor.set(0xffffff)); }
         this.world.scene.add(this.beams);
     }
 
@@ -922,7 +924,7 @@ export class TrafficSystem {
         const dark = THREE.MathUtils.clamp((1 - env.daylight) * 1.15 + env.storm * .35, 0, 1);
         const p = frog.body.position;
         const lamp = this.world.city?.lightAt?.(p.x, p.z) ?? 0;
-        const riding = frog.isRidingScooter && frog.currentScooter;
+        const riding = frog.isRidingScooter && frog.currentScooter && LIGHTS[frog.currentScooter.look?.light]; // only a fitted headlight helps
         if (this._lumFor !== frog.color) { this._lumFor = frog.color; this._frogLum = colorLum(frog.color); }
         const col = this._frogLum;
         // Hi-Vis Vest: retroreflective trim is picked out 2-4x farther at night
@@ -1121,7 +1123,9 @@ export class TrafficSystem {
         if (this.beams) {
             // Your scooter's headlight (it also helps drivers see you).
             const frog = this.world.localFrog, sc = frog?.isRidingScooter && frog.currentScooter;
-            if (sc && this.beamMaterial.visible) {
+            const lampCol = sc && LIGHTS[sc.look?.light];
+            if (lampCol && this.beamMaterial.visible) {
+                if (this._beamCol !== lampCol) { this._beamCol = lampCol; this.beams.setColorAt(this.scooterBeamSlot, _beamColor.set(lampCol)); this.beams.instanceColor.needsUpdate = true; }
                 const a = sc.facingAngle || 0, p = sc.mesh.position;
                 _q.setFromAxisAngle(_yAxis, a);
                 _t.set(p.x + Math.sin(a) * 3.6, .07, p.z + Math.cos(a) * 3.6);

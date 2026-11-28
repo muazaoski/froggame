@@ -185,7 +185,9 @@ export class EnvironmentCycle {
         const lightsTarget = Math.max(smooth((.62 - target.daylight) / .45), m.storm * .45, m.fog * .35, m.rain * .25);
         m.lights += (lightsTarget - m.lights) * (1 - Math.exp(-dt / 1.5));
 
-        const s = this.state = { ...target, cloud: m.cloud, rain: m.rain, fog: m.fog, wind: m.wind, storm: m.storm, lights: m.lights, night: 1 - target.daylight };
+        let s = this.state = { ...target, cloud: m.cloud, rain: m.rain, fog: m.fog, wind: m.wind, storm: m.storm, lights: m.lights, night: 1 - target.daylight };
+        // In your garage: bright indoor light, no rain, whatever the weather outside.
+        if (this.world.inGarage) s = this.state = { ...s, daylight: 1, twilight: 0, sun: .8, angle: Math.PI * .42, cloud: 0, rain: 0, fog: 0, storm: 0, wind: 0, lights: 1, night: 0 };
         this.updateLightning(dt, s);
         s.flash = this.flash;
         this.applyLighting(s);

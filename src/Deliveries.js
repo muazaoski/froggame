@@ -120,6 +120,8 @@ export class Deliveries {
             this.stats = { done: st.deliveries || 0, earned: st.earned || 0 };
             this.upgrades = st.upgrades || {};
             this.world.localFrog?.setVest?.(!!this.upgrades.vest);
+            if (!this.world.garage?.inside) this.world.myScooter?.applyLook(this.upgrades._ride);
+            else this.world.garage.render();
             this.streak = st.upgrades?._streak || 0;
             this.smooth = !!st.upgrades?._smooth;
             this.shop = st.shop || {};

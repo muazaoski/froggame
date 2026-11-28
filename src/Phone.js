@@ -219,7 +219,7 @@ export class Phone {
 
     view_shop() {
         const shop = this.deliveries.shop || {}, up = this.deliveries.upgrades || {}, cash = this.wallet.money;
-        const items = Object.entries(shop);
+        const items = Object.entries(shop).filter(([, it]) => !it.part); // garage parts are fitted in the garage
         const body = items.length ? items.map(([id, it]) => {
             const lvl = up[id] || 0, max = it.prices.length, done = !it.consumable && lvl >= max;
             const price = it.prices[it.consumable ? 0 : Math.min(lvl, max - 1)];
@@ -312,10 +312,15 @@ export class Phone {
         if (frog.isRidingScooter && frog.currentScooter) frog.currentScooter.dismount();
         frog.finishTongue?.(true);
         if (this.deliveries.job) this.deliveries.cancel(); // no teleporting with someone's food
-        // Stand on the path just outside the front door.
+        // Outside the front door is where you come back out.
         const [bi, bj] = h.block, cx = bi * 60, cz = bj * 60;
         const ox = h.door.x - cx, oz = h.door.z - cz, len = Math.hypot(ox, oz) || 1;
-        frog.body.position.set(h.door.x + ox / len * 1.6, 1.4, h.door.z + oz / len * 1.6);
+        const door = { x: h.door.x + ox / len * 1.6, z: h.door.z + oz / len * 1.6, a: Math.atan2(ox, oz) };
+        this.cooldowns.home = HOME_COOLDOWN;
+        this.toggle(false);
+        // Inside: your garage.
+        if (this.world.garage?.enter(door)) return;
+        frog.body.position.set(door.x, 1.4, door.z);
         frog.body.velocity.set(0, 0, 0);
         if (this.world.traffic) this.world.traffic._prevFrog = null;
         this.cooldowns.home = HOME_COOLDOWN;
