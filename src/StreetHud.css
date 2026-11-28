@@ -840,3 +840,21 @@ body.spectator-mode #money-hud { display: none; }
     #phone .ph-clock { font-size: 34px; margin-bottom: 12px; }
     #phone .ph-icon span { width: 44px; height: 44px; font-size: 22px; }
 }
+
+/* phone: shop + leaderboard */
+#phone .ph-balance.small { font-size: 24px; margin: 2px 0 4px; }
+#phone .ph-dots { display: inline-flex; gap: 3px; }
+#phone .ph-dots i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--ink); background: #fff; }
+#phone .ph-dots i.on { background: var(--sun); }
+#phone .ph-seg { display: flex; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; box-shadow: 2px 2px 0 var(--ink); }
+#phone .ph-seg button { flex: 1; padding: 7px 4px; border: 0; background: #fff; font: 900 12px var(--hud-font); color: var(--ink); cursor: pointer; }
+#phone .ph-seg button.on { background: var(--sun); }
+#phone .ph-seg button + button { border-left: 2px solid var(--ink); }
+#phone .ph-board { list-style: none; margin: 0; padding: 0; background: #fff; border: 2px solid var(--ink); border-radius: 14px; box-shadow: 2px 2px 0 var(--ink); overflow: hidden; }
+#phone .ph-board li { display: flex; align-items: center; gap: 8px; padding: 7px 10px; font: 800 12px var(--hud-font); }
+#phone .ph-board li + li { border-top: 2px dashed #e8dfca; }
+#phone .ph-board li.me { background: #fff3d6; }
+#phone .ph-board .rk { width: 28px; text-align: center; font-size: 14px; }
+#phone .ph-board .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#phone .ph-board b { color: #1f9a3a; }
+#phone .ph-note.center { text-align: center; font-size: 10.5px; }

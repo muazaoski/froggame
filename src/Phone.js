@@ -10,6 +10,8 @@ const APPS = [
     { id: 'hopeats', name: APP_NAME, icon: '🛵', color: '#23b5a5' },
     { id: 'home', name: 'Home', icon: '🏠', color: '#ff7a6b' },
     { id: 'scooter', name: 'Scooter', icon: '🛴', color: '#3d9bf5' },
+    { id: 'shop', name: 'Shop', icon: '🛍️', color: '#ffb02e' },
+    { id: 'ranks', name: 'Leaders', icon: '🏆', color: '#ff8a3d' },
     { id: 'bank', name: 'Bank', icon: '💵', color: '#45c460' },
     { id: 'weather', name: 'Weather', icon: '⛅', color: '#7c5cd6' },
     { id: 'music', name: 'Music', icon: '🎵', color: '#ff8fc4' },
@@ -24,7 +26,8 @@ export class Phone {
         this.open = false; this.screen = 'home'; this.focus = 0;
         this.cooldowns = { home: 0, scooter: 0 };
         this.build();
-        deliveries.onChange(() => { if (this.open && this.screen === 'hopeats') this.render(); });
+        deliveries.onChange(() => { if (this.open && ['hopeats', 'shop', 'bank'].includes(this.screen)) this.render(true); });
+        this.boardTab = 'weekly';
         window.addEventListener('keydown', (e) => this.onKey(e), true);
         setInterval(() => { if (this.open) this.tick(); }, 1000);
     }
@@ -211,10 +214,41 @@ export class Phone {
             <button type="button" class="ph-btn" data-act="call-scooter" ${riding || cd ? 'disabled' : ''}>🛴 Call a scooter</button></div>`);
     }
 
+    view_shop() {
+        const shop = this.deliveries.shop || {}, up = this.deliveries.upgrades || {}, cash = this.wallet.money;
+        const items = Object.entries(shop);
+        const body = items.length ? items.map(([id, it]) => {
+            const lvl = up[id] || 0, max = it.prices.length, done = !it.consumable && lvl >= max;
+            const price = it.prices[it.consumable ? 0 : Math.min(lvl, max - 1)];
+            const dots = it.consumable ? '' : `<span class="ph-dots">${Array.from({ length: max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('')}</span>`;
+            return `<div class="ph-card shop">
+                <div class="ph-row top"><b>${it.icon} ${esc(it.name)}</b>${dots}</div>
+                <p class="ph-note">${esc(it.desc)}</p>
+                <button type="button" class="ph-btn" data-act="buy" data-arg="${id}" ${done || cash < price ? 'disabled' : ''}>${done ? 'MAXED' : `Buy · ${money(price)}`}</button></div>`;
+        }).join('') : '<p class="ph-empty">Shop is loading…</p>';
+        return this.page('🛍️ Shop', '#ffb02e', `<div class="ph-balance small"><small>You have</small>${esc(money(cash))}</div>${body}`);
+    }
+
+    view_ranks() {
+        const b = this.board;
+        if (!b) return this.page('🏆 Leaders', '#ff8a3d', '<p class="ph-empty">Loading the leaderboard…</p>');
+        const list = this.boardTab === 'weekly' ? b.weekly : b.allTime;
+        const medal = (i) => ['🥇', '🥈', '🥉'][i] || `#${i + 1}`;
+        const rows = list.length ? `<ol class="ph-board">${list.map((r, i) => `<li class="${b.you && r.name === b.you.name ? 'me' : ''}"><span class="rk">${medal(i)}</span><span class="nm">${esc(r.name)}</span><b>${esc(money(r.earned))}</b></li>`).join('')}</ol>`
+            : '<p class="ph-empty">No deliveries yet. Be the first! 🛵</p>';
+        const you = b.you
+            ? `<div class="ph-card current"><div class="ph-tag">YOU</div><div class="ph-row"><span>This week: <b>${b.you.rankWeek ? '#' + b.you.rankWeek : '—'}</b> · ${money(b.you.weekEarned)}</span><span>All time: <b>${b.you.rankAll ? '#' + b.you.rankAll : '—'}</b> · ${money(b.you.earned)}</span></div></div>`
+            : `<div class="ph-card"><p class="ph-note">Guests aren't ranked. <b>Register an account</b> to get on the board (your cash is saved either way).</p></div>`;
+        return this.page('🏆 Leaders', '#ff8a3d', `
+            <div class="ph-seg"><button type="button" data-act="board-tab" data-arg="weekly" class="${this.boardTab === 'weekly' ? 'on' : ''}">This week</button><button type="button" data-act="board-tab" data-arg="all" class="${this.boardTab === 'all' ? 'on' : ''}">All time</button></div>
+            ${you}${rows}<p class="ph-note center">Ranked by HopEats earnings · weeks start Monday (UTC)</p>`);
+    }
+
     view_bank() {
         const h = this.wallet.history.slice(0, 10);
         return this.page('💵 Bank', '#45c460', `
             <div class="ph-balance"><small>Balance</small>${esc(money(this.wallet.money))}</div>
+            <div class="ph-stats"><span>🧾 ${this.deliveries.stats.done} deliveries</span><span>💰 ${money(this.deliveries.stats.earned)} earned</span></div>
             <div class="ph-tag">RECENT</div>
             ${h.length ? `<ul class="ph-list">${h.map(t => `<li><span>${esc(t.label)}</span><b class="${t.amount > 0 ? 'in' : 'out'}">${t.amount > 0 ? '+' : '−'}${esc(money(Math.abs(t.amount)))}</b></li>`).join('')}</ul>` : '<p class="ph-empty">No transactions yet. Deliver some food!</p>'}`);
     }
@@ -244,7 +278,17 @@ export class Phone {
         if (action === 'back') return this.go('home');
         if (action === 'open') {
             if (arg === 'settings') { this.toggle(false); document.getElementById('settings-btn')?.click(); return; }
+            if (arg === 'ranks') { this.board = null; this.deliveries.leaderboard().then(b => { this.board = b || { weekly: [], allTime: [], you: null }; if (this.screen === 'ranks') this.render(); }); }
             return this.go(arg === 'home' ? 'home_screen' : arg);
+        }
+        if (action === 'board-tab') { this.boardTab = arg === 'all' ? 'all' : 'weekly'; return this.render(); }
+        if (action === 'buy') {
+            this.deliveries.buy(arg).then(r => {
+                const it = this.deliveries.shop?.[arg];
+                this.world.showToast?.(r.ok ? `${it?.icon || '🛍️'} ${it?.name || 'Item'}${r.level ? ` Lv.${r.level}` : ''} — bought!` : `Shop: ${r.error}`);
+                this.render(true);
+            });
+            return;
         }
         if (action === 'accept') { const o = this.deliveries.getOffers()[+arg]; if (o) this.deliveries.accept(o); this.render(); return; }
         if (action === 'cancel') { this.deliveries.cancel(); this.render(); return; }
@@ -264,6 +308,7 @@ export class Phone {
         if (!frog?.body || !h || (this.world.wanted?.level || 0) > 0 || this.cooldowns.home) return;
         if (frog.isRidingScooter && frog.currentScooter) frog.currentScooter.dismount();
         frog.finishTongue?.(true);
+        if (this.deliveries.job) this.deliveries.cancel(); // no teleporting with someone's food
         // Stand on the path just outside the front door.
         const [bi, bj] = h.block, cx = bi * 60, cz = bj * 60;
         const ox = h.door.x - cx, oz = h.door.z - cz, len = Math.hypot(ox, oz) || 1;

@@ -176,6 +176,8 @@ app.use((req, res, next) => {
 });
 
 const players = {};
+// HopEats pay, shop and leaderboards (server-authoritative).
+require('./economy').attach(io, db.raw, { auth, players });
 
 // Initialize server-authoritative physics with death callback
 const serverPhysics = new ServerPhysics(io, {

@@ -519,8 +519,9 @@ export class Scooter {
 
         // Acceleration/Deceleration
         if (forward !== 0) {
-            this.velocity += forward * Config.scooterAcceleration * dt;
-            this.velocity = THREE.MathUtils.clamp(this.velocity, -Config.scooterSpeed * 0.5, Config.scooterSpeed);
+            const boost = this.world?.deliveries?.effects?.scooter || 1; // Turbo Scooter upgrade
+            this.velocity += forward * Config.scooterAcceleration * boost * dt;
+            this.velocity = THREE.MathUtils.clamp(this.velocity, -Config.scooterSpeed * 0.5, Config.scooterSpeed * boost);
         } else {
             // Decelerate
             if (Math.abs(this.velocity) > 0.1) {

@@ -1,0 +1,183 @@
+// Server-authoritative economy: HopEats pay, the shop, and leaderboards.
+//
+// The client never says "give me $X". It reports a pickup (at a restaurant)
+// and a drop-off (at a house); the server checks the player's own
+// server-side position at both moments, that the trip wasn't impossibly
+// fast, rate-limits deliveries, and works out the pay itself from the
+// distance and time. Purchases are priced and checked here too.
+//
+// Wallets belong to an account (persistent, ranked on the leaderboard) or,
+// for guests, to a random token stored in their browser (persistent, not
+// ranked).
+
+const SHOP = {
+    scooter: { name: 'Turbo Scooter', icon: '🛴', desc: 'Faster scooter: +12% speed per level.', prices: [150, 400, 900] },
+    bag:     { name: 'Insulated Bag', icon: '🎒', desc: 'Food takes less damage: −35% per level.', prices: [120, 350] },
+    legs:    { name: 'Spring Legs',   icon: '🦵', desc: 'Jump higher: +10% per level.', prices: [200, 600] },
+    charm:   { name: 'Lucky Charm',   icon: '🍀', desc: '+20% tips on every delivery.', prices: [300] },
+    snack:   { name: 'Fly Smoothie',  icon: '🥤', desc: 'Heal to full right now.', prices: [25], consumable: true },
+};
+
+const NEAR = 9;                 // metres: server position must be this close to the door
+const MIN_GAP_MS = 8000;        // at most one delivery every 8 s
+const MAX_SPEED = 45;           // faster than any legal way of moving (scooter, swings)
+
+const tripPay = (trip) => ({ base: Math.round(10 + trip * .12), tipMax: Math.round(4 + trip * .05), timeLimit: Math.round(trip / 6.5 + 22) });
+const finite = (...v) => v.every(n => typeof n === 'number' && Number.isFinite(n));
+const weekStartUtc = () => {
+    const d = new Date(); const day = (d.getUTCDay() + 6) % 7; // Monday = 0
+    d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - day);
+    return d.toISOString().replace('T', ' ').slice(0, 19);
+};
+
+function setup(db) {
+    for (const col of ['money INTEGER DEFAULT 0', 'deliveries INTEGER DEFAULT 0', 'earned INTEGER DEFAULT 0', "upgrades TEXT DEFAULT '{}'"]) {
+        try { db.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch { /* exists */ }
+    }
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS guest_wallets (
+            token TEXT PRIMARY KEY, money INTEGER DEFAULT 0, deliveries INTEGER DEFAULT 0, earned INTEGER DEFAULT 0,
+            upgrades TEXT DEFAULT '{}', updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS economy_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, user_id INTEGER, amount INTEGER NOT NULL,
+            label TEXT NOT NULL, kind TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_econ_owner ON economy_log(owner, id);
+        CREATE INDEX IF NOT EXISTS idx_econ_board ON economy_log(kind, created_at);
+    `);
+    return {
+        getUser: db.prepare('SELECT id, username, money, deliveries, earned, upgrades FROM users WHERE id = ?'),
+        setUser: db.prepare('UPDATE users SET money = ?, deliveries = ?, earned = ?, upgrades = ? WHERE id = ?'),
+        getGuest: db.prepare('SELECT token, money, deliveries, earned, upgrades FROM guest_wallets WHERE token = ?'),
+        newGuest: db.prepare('INSERT OR IGNORE INTO guest_wallets (token) VALUES (?)'),
+        setGuest: db.prepare('UPDATE guest_wallets SET money = ?, deliveries = ?, earned = ?, upgrades = ?, updated_at = CURRENT_TIMESTAMP WHERE token = ?'),
+        log: db.prepare('INSERT INTO economy_log (owner, user_id, amount, label, kind) VALUES (?, ?, ?, ?, ?)'),
+        history: db.prepare('SELECT amount, label, created_at FROM economy_log WHERE owner = ? ORDER BY id DESC LIMIT 12'),
+        topAll: db.prepare('SELECT username AS name, earned, deliveries FROM users WHERE earned > 0 ORDER BY earned DESC, deliveries DESC LIMIT 10'),
+        rankAll: db.prepare('SELECT COUNT(*) + 1 AS rank FROM users WHERE earned > ?'),
+        topWeek: db.prepare(`SELECT u.username AS name, SUM(l.amount) AS earned, COUNT(*) AS deliveries FROM economy_log l JOIN users u ON u.id = l.user_id
+            WHERE l.kind = 'delivery' AND l.user_id IS NOT NULL AND l.created_at >= ? GROUP BY l.user_id ORDER BY earned DESC LIMIT 10`),
+        weekOf: db.prepare(`SELECT COALESCE(SUM(amount), 0) AS earned FROM economy_log WHERE kind = 'delivery' AND user_id = ? AND created_at >= ?`),
+        rankWeek: db.prepare(`SELECT COUNT(*) + 1 AS rank FROM (SELECT user_id, SUM(amount) AS e FROM economy_log WHERE kind = 'delivery' AND user_id IS NOT NULL AND created_at >= ? GROUP BY user_id) WHERE e > ?`),
+    };
+}
+
+function attach(io, db, { auth, players }) {
+    const q = setup(db);
+    const sessions = new Map(); // socket.id -> { owner, userId, token, job, lastDelivery }
+
+    const load = (s) => {
+        const row = s.userId ? q.getUser.get(s.userId) : q.getGuest.get(s.token);
+        if (!row) return null;
+        let upgrades = {};
+        try { upgrades = JSON.parse(row.upgrades || '{}'); } catch { /* corrupt -> reset */ }
+        return { money: row.money || 0, deliveries: row.deliveries || 0, earned: row.earned || 0, upgrades };
+    };
+    const save = (s, w) => {
+        const up = JSON.stringify(w.upgrades);
+        if (s.userId) q.setUser.run(w.money, w.deliveries, w.earned, up, s.userId);
+        else q.setGuest.run(w.money, w.deliveries, w.earned, up, s.token);
+    };
+    const state = (s) => {
+        const w = load(s);
+        if (!w) return null;
+        return { ...w, registered: !!s.userId, history: q.history.all(s.owner), shop: SHOP };
+    };
+
+    io.on('connection', (socket) => {
+        const session = () => sessions.get(socket.id);
+
+        // Client says hello after joining; we bind the wallet (account or guest token).
+        socket.on('econ:hello', (data) => {
+            const userId = auth.getUserId(socket.id);
+            let token = typeof data?.guestToken === 'string' && /^[a-z0-9]{16,40}$/i.test(data.guestToken) ? data.guestToken : null;
+            if (!userId && !token) return;
+            const s = { userId: userId || null, token, owner: userId ? `u:${userId}` : `g:${token}`, job: null, lastDelivery: 0, lastMsg: 0 };
+            if (!userId) q.newGuest.run(token);
+            sessions.set(socket.id, s);
+            socket.emit('econ:state', state(s));
+        });
+
+        // Picked up an order: the server must see the player at the restaurant.
+        socket.on('econ:pickup', (d) => {
+            const s = session(), p = players[socket.id];
+            if (!s || !p || !d || !finite(d.rx, d.rz, d.hx, d.hz)) return;
+            if (Math.hypot(p.x - d.rx, p.z - d.rz) > NEAR) return socket.emit('econ:reject', 'Not at the restaurant');
+            const trip = Math.hypot(d.hx - d.rx, d.hz - d.rz);
+            if (trip < 30 || trip > 700) return socket.emit('econ:reject', 'Bad order');
+            s.job = { id: String(d.id || '').slice(0, 24), rx: d.rx, rz: d.rz, hx: d.hx, hz: d.hz, trip, pickedAt: Date.now(), restaurant: String(d.restaurant || 'Order').slice(0, 24),
+                path: 0, last: { x: p.x, z: p.z }, teleported: false };
+        });
+
+        // Watch the trip: the player has to actually travel it. A jump of
+        // more than 40 m between two position updates is a teleport.
+        socket.on('playerMove', (d) => {
+            const j = session()?.job;
+            if (!j || !d || !finite(d.x, d.z)) return;
+            const step = Math.hypot(d.x - j.last.x, d.z - j.last.z);
+            if (step > 40) j.teleported = true;
+            else j.path += step;
+            j.last = { x: d.x, z: d.z };
+        });
+
+        socket.on('econ:cancel', () => { const s = session(); if (s) s.job = null; });
+
+        // Delivered: at the door, not impossibly fast, not too often. Pay is computed here.
+        socket.on('econ:deliver', (d) => {
+            const s = session(), p = players[socket.id], j = s?.job;
+            if (!s || !p || !d) return;
+            if (!j || String(d.id) !== j.id) return socket.emit('econ:reject', 'No active order');
+            if (Math.hypot(p.x - j.hx, p.z - j.hz) > NEAR) return socket.emit('econ:reject', 'Not at the customer');
+            const now = Date.now(), elapsed = (now - j.pickedAt) / 1000;
+            if (elapsed < j.trip / MAX_SPEED || j.teleported || j.path < j.trip * .6) { s.job = null; return socket.emit('econ:reject', j.teleported ? 'Order voided (teleport)' : 'Too fast'); }
+            if (now - s.lastDelivery < MIN_GAP_MS) return socket.emit('econ:reject', 'Slow down');
+            const w = load(s);
+            const quality = Math.max(0, Math.min(100, finite(d.quality) ? d.quality : 100)) / 100;
+            const { base, tipMax, timeLimit } = tripPay(j.trip);
+            const late = elapsed > timeLimit;
+            const charm = w.upgrades.charm ? 1.2 : 1;
+            const tip = late ? 0 : Math.round(tipMax * ((timeLimit - elapsed) / timeLimit + .25) * quality * charm);
+            const pay = Math.round((late ? base * .5 : base) * (.6 + .4 * quality));
+            const total = pay + tip;
+            w.money += total; w.deliveries += 1; w.earned += total;
+            save(s, w);
+            q.log.run(s.owner, s.userId, total, `HopEats · ${j.restaurant}`, 'delivery');
+            s.job = null; s.lastDelivery = now;
+            socket.emit('econ:paid', { total, tip, late, quality: Math.round(quality * 100), elapsed: Math.round(elapsed) });
+            socket.emit('econ:state', state(s));
+        });
+
+        // Shop: the server knows the prices and what you own.
+        socket.on('econ:buy', (itemId, cb) => {
+            const s = session(), item = SHOP[itemId];
+            const reply = typeof cb === 'function' ? cb : () => {};
+            if (!s || !item) return reply({ ok: false, error: 'Unknown item' });
+            const w = load(s), level = w.upgrades[itemId] || 0;
+            if (!item.consumable && level >= item.prices.length) return reply({ ok: false, error: 'Maxed out' });
+            const price = item.prices[item.consumable ? 0 : level];
+            if (w.money < price) return reply({ ok: false, error: 'Not enough cash' });
+            w.money -= price;
+            if (!item.consumable) w.upgrades[itemId] = level + 1;
+            save(s, w);
+            q.log.run(s.owner, s.userId, -price, `Shop · ${item.name}${item.consumable ? '' : ` Lv.${level + 1}`}`, 'purchase');
+            reply({ ok: true, item: itemId, level: w.upgrades[itemId] || 0, price });
+            socket.emit('econ:state', state(s));
+        });
+
+        socket.on('econ:leaderboard', (cb) => {
+            if (typeof cb !== 'function') return;
+            const s = session(), week = weekStartUtc();
+            const out = { allTime: q.topAll.all(), weekly: q.topWeek.all(week), you: null, registered: !!s?.userId };
+            if (s?.userId) {
+                const u = q.getUser.get(s.userId), wk = q.weekOf.get(s.userId, week).earned;
+                out.you = { name: u.username, earned: u.earned || 0, deliveries: u.deliveries || 0, rankAll: u.earned ? q.rankAll.get(u.earned).rank : null, weekEarned: wk, rankWeek: wk ? q.rankWeek.get(week, wk).rank : null };
+            }
+            cb(out);
+        });
+
+        socket.on('disconnect', () => sessions.delete(socket.id));
+    });
+}
+
+module.exports = { attach, SHOP };

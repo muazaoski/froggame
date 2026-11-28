@@ -156,6 +156,15 @@ export class Minimap {
         g.imageSmoothingEnabled = true;
         g.drawImage(this.base, X0, Z0, X1 - X0, Z1 - Z0);
 
+        // GPS route to the delivery target, along the street grid (GTA-style).
+        const route = this.routeTo(this.world.deliveries?.target, pp);
+        if (route) {
+            g.lineJoin = 'round'; g.lineCap = 'round';
+            g.beginPath(); route.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z)));
+            g.lineWidth = 7.5 / s * dpr; g.strokeStyle = INK; g.stroke();
+            g.lineWidth = 4.2 / s * dpr; g.strokeStyle = this.world.deliveries.target.kind === 'pickup' ? '#ff7a6b' : '#23b5a5'; g.stroke();
+        }
+
         // Vehicles: little cars pointing their way; police flash.
         const blink = Math.floor(performance.now() / 180) % 2;
         for (const car of this.world.traffic?.vehicles || []) {
@@ -244,6 +253,34 @@ export class Minimap {
         this.root.classList.toggle('blink', wanted && !!blink);
     }
 }
+
+// Street centre lines (same grid the traffic drives on).
+const ROAD_X = [], ROAD_Z = [];
+for (let i = CITY.minI; i <= CITY.maxI + 1; i++) ROAD_X.push((i - .5) * CITY.pitch);
+for (let j = CITY.minJ; j <= CITY.maxJ + 1; j++) ROAD_Z.push((j - .5) * CITY.pitch);
+const nearest = (list, v) => list.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+// Closest point on any street to (x, z), and whether that street runs along x or z.
+function onRoad(x, z) {
+    const rx = nearest(ROAD_X, x), rz = nearest(ROAD_Z, z);
+    return Math.abs(rx - x) < Math.abs(rz - z) ? { x: rx, z, along: 'z' } : { x, z: rz, along: 'x' };
+}
+
+Minimap.prototype.routeTo = function (target, from) {
+    if (!target || !from) { this._route = null; return null; }
+    const now = performance.now();
+    if (this._route && now - this._routeAt < 400) return this._route;
+    this._routeAt = now;
+    // You -> your street -> along the grid -> the target's street -> the door.
+    const a = onRoad(from.x, from.z), b = onRoad(target.x, target.z);
+    const pts = [[from.x, from.z], [a.x, a.z]];
+    // Leave along the street we're on, turn once or twice at crossings.
+    const ax = a.along === 'z' ? a.x : nearest(ROAD_X, a.x), az = a.along === 'x' ? a.z : nearest(ROAD_Z, a.z);
+    const bx = b.along === 'z' ? b.x : nearest(ROAD_X, b.x), bz = b.along === 'x' ? b.z : nearest(ROAD_Z, b.z);
+    if (a.along === 'z') pts.push([ax, bz], [bx, bz]); else pts.push([bx, az], [bx, bz]);
+    pts.push([b.x, b.z], [target.x, target.z]);
+    this._route = pts;
+    return pts;
+};
 
 function roundRect(g, x, y, w, h, r) {
     g.beginPath();

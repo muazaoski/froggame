@@ -27,14 +27,21 @@ const fmt = (n) => '$' + Math.round(n).toLocaleString('en-US');
 export const money = fmt;
 
 // ---------------------------------------------------------------- wallet
+// Pay preview (the server computes the real pay with the same formula).
+export const tripPay = (trip) => ({ base: Math.round(10 + trip * .12), tipMax: Math.round(4 + trip * .05), timeLimit: Math.round(trip / 6.5 + 22) });
+
+// The wallet only displays what the server says (money, history).
 export class Wallet {
     constructor() {
+        this.money = 0;
         this.history = [];
-        try {
-            this.money = Math.max(0, +localStorage.getItem('unfrog-money') || 0);
-            this.history = JSON.parse(localStorage.getItem('unfrog-money-log') || '[]');
-        } catch { this.money = 0; }
         this.build();
+    }
+
+    setState(st) {
+        this.money = st.money || 0;
+        this.history = (st.history || []).map(h => ({ amount: h.amount, label: h.label, at: h.created_at }));
+        this.render();
     }
 
     build() {
@@ -50,14 +57,10 @@ export class Wallet {
 
     render() { if (this.amountEl) this.amountEl.textContent = fmt(this.money); }
 
-    add(amount, label) {
+    // Visual "+$34" / "-$150" pop (the amount itself comes from the server).
+    pop(amount) {
         amount = Math.round(amount);
         if (!amount) return;
-        this.money = Math.max(0, this.money + amount);
-        this.history.unshift({ amount, label, at: Date.now() });
-        this.history.length = Math.min(this.history.length, 30);
-        try { localStorage.setItem('unfrog-money', String(this.money)); localStorage.setItem('unfrog-money-log', JSON.stringify(this.history)); } catch { /* storage denied */ }
-        this.render();
         if (!this.el) return;
         const pop = document.createElement('span');
         pop.className = 'mh-pop ' + (amount > 0 ? 'gain' : 'loss');
@@ -77,10 +80,73 @@ export class Deliveries {
         this.offers = [];
         this.offersAt = 0;
         this.listeners = new Set();
-        try { this.stats = JSON.parse(localStorage.getItem('unfrog-delivery-stats') || '{"done":0,"earned":0,"best":0}'); }
-        catch { this.stats = { done: 0, earned: 0, best: 0 }; }
+        this.stats = { done: 0, earned: 0 };
+        this.upgrades = {};
+        this.shop = {};
+        this.registered = false;
         this.buildBeacon();
         this.buildHud();
+        this.connect();
+    }
+
+    // ---- server economy -----------------------------------------------------
+    connect() {
+        const socket = this.world.network?.socket;
+        if (!socket) return;
+        this.socket = socket;
+        let token = null;
+        try {
+            token = localStorage.getItem('unfrog-guest-token');
+            if (!token) { token = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('unfrog-guest-token', token); }
+        } catch { token = null; }
+        const hello = () => socket.emit('econ:hello', { guestToken: token });
+        socket.on('selfJoined', () => setTimeout(hello, 100));
+        socket.on('econ:state', (st) => {
+            if (!st) return;
+            this.wallet.setState(st);
+            this.stats = { done: st.deliveries || 0, earned: st.earned || 0 };
+            this.upgrades = st.upgrades || {};
+            this.shop = st.shop || {};
+            this.registered = !!st.registered;
+            this.changed();
+        });
+        socket.on('econ:paid', (r) => this.onPaid(r));
+        socket.on('econ:reject', (why) => {
+            const j = this.job;
+            // Position not synced yet: step back and retry in a moment.
+            if (j && why === 'Not at the restaurant') { j.stage = 'pickup'; j.retryAt = performance.now() + 800; return; }
+            if (j && why === 'Not at the customer') { j.stage = 'dropoff'; j.retryAt = performance.now() + 800; return; }
+            if (j?.stage === 'delivering') j.stage = 'dropoff';
+            if (why === 'Too fast' || why === 'No active order' || /voided/.test(why)) { this.job = null; this.beacon.visible = false; this.changed(); }
+            this.world.showToast?.(`${APP_NAME}: ${why}`);
+        });
+    }
+
+    // Upgrade effects (levels come from the server).
+    get effects() {
+        const u = this.upgrades || {};
+        return { scooter: 1 + .12 * (u.scooter || 0), bag: Math.max(.3, 1 - .35 * (u.bag || 0)), jump: 1 + .1 * (u.legs || 0) };
+    }
+
+    buy(itemId) {
+        return new Promise((resolve) => {
+            if (!this.socket?.connected) return resolve({ ok: false, error: 'Offline' });
+            this.socket.emit('econ:buy', itemId, (r) => {
+                if (r?.ok) {
+                    this.wallet.pop(-r.price);
+                    if (itemId === 'snack') { const f = this.world.localFrog; if (f && !f.isDead) f.health = 200; }
+                }
+                resolve(r || { ok: false, error: 'No reply' });
+            });
+        });
+    }
+
+    leaderboard() {
+        return new Promise((resolve) => {
+            if (!this.socket?.connected) return resolve(null);
+            this.socket.emit('econ:leaderboard', (r) => resolve(r));
+            setTimeout(() => resolve(null), 4000);
+        });
     }
 
     onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -112,9 +178,8 @@ export class Deliveries {
                 item: menu[Math.floor(Math.random() * menu.length)], qty,
                 customer: CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)],
                 toShop, trip,
-                pay: Math.round(8 + trip * .11 + toShop * .03 + qty * 2),
-                tipMax: Math.round(4 + trip * .05),
-                timeLimit: Math.round(trip / 6.5 + 22), // seconds after pickup
+                ...tripPay(trip), // same formula as the server
+                pay: tripPay(trip).base,
             });
         }
         this.offers = offers.sort((a, b) => a.toShop - b.toShop);
@@ -136,6 +201,7 @@ export class Deliveries {
         const msg = reason === 'timeout' ? 'Order cancelled — the customer gave up 😤' : 'Order cancelled.';
         this.job = null;
         this.beacon.visible = false;
+        this.socket?.emit('econ:cancel');
         this.world.showToast?.(msg);
         this.changed();
     }
@@ -158,41 +224,44 @@ export class Deliveries {
         const frog = this.world.localFrog;
         // Food gets damaged when you do.
         if (frog) {
-            if (frog.health < j.lastHealth && !frog.isDead) j.quality = Math.max(0, j.quality - (j.lastHealth - frog.health) * .45);
+            if (frog.health < j.lastHealth && !frog.isDead) j.quality = Math.max(0, j.quality - (j.lastHealth - frog.health) * .45 * this.effects.bag);
             j.lastHealth = frog.health;
             if (frog.isDead && j.stage === 'dropoff') { j.quality = 0; }
         }
+        const waiting = performance.now() < (j.retryAt || 0);
         if (j.stage === 'pickup') {
-            if (Math.hypot(p.x - j.restaurant.door.x, p.z - j.restaurant.door.z) < PICKUP_RADIUS && Math.abs(p.y - 1) < 4) {
+            if (!waiting && Math.hypot(p.x - j.restaurant.door.x, p.z - j.restaurant.door.z) < PICKUP_RADIUS && Math.abs(p.y - 1) < 4) {
                 j.stage = 'dropoff';
                 j.timeLeft = j.timeLimit;
-                this.world.showToast?.(`Picked up ${j.qty}× ${j.item}! Deliver to ${j.customer}, ${j.house.address}`);
+                this.socket?.emit('econ:pickup', { id: j.id, restaurant: j.restaurant.name, rx: j.restaurant.door.x, rz: j.restaurant.door.z, hx: j.house.door.x, hz: j.house.door.z });
+                if (!j.toldPickup) this.world.showToast?.(`Picked up ${j.qty}× ${j.item}! Deliver to ${j.customer}, ${j.house.address}`);
+                j.toldPickup = true;
                 this.world.audio?.playSpatial?.('respawn', frog.mesh.position, { volume: .5, playbackRate: 1.6 });
                 this.changed();
             }
-        } else {
+        } else if (j.stage === 'dropoff') {
             j.timeLeft -= dt;
-            if (Math.hypot(p.x - j.house.door.x, p.z - j.house.door.z) < DROP_RADIUS && Math.abs(p.y - 1) < 4) this.complete();
+            if (!waiting && Math.hypot(p.x - j.house.door.x, p.z - j.house.door.z) < DROP_RADIUS && Math.abs(p.y - 1) < 4) this.complete();
             else if (j.timeLeft < -45) this.cancel('timeout');
         }
         if (hudDue || !this.job) this.renderHud();
     }
 
+    // At the door: the server checks where we are and pays (or says why not).
     complete() {
         const j = this.job;
-        const late = j.timeLeft < 0;
-        const q = j.quality / 100;
-        const base = late ? j.pay * .5 : j.pay;
-        const tip = late ? 0 : Math.round(j.tipMax * (j.timeLeft / j.timeLimit + .25) * q);
-        const total = Math.round(base * (.6 + .4 * q)) + tip;
-        this.wallet.add(total, `${APP_NAME} · ${j.restaurant.name}`);
-        this.stats.done++; this.stats.earned += total; this.stats.best = Math.max(this.stats.best, total);
-        try { localStorage.setItem('unfrog-delivery-stats', JSON.stringify(this.stats)); } catch { /* storage denied */ }
-        const rating = late ? '⭐⭐' : q > .8 && j.timeLeft > j.timeLimit * .35 ? '⭐⭐⭐⭐⭐' : q > .5 ? '⭐⭐⭐⭐' : '⭐⭐⭐';
-        this.world.showToast?.(`Delivered! ${rating} +${money(total)}${tip ? ` (tip ${money(tip)})` : late ? ' (late)' : ''}`);
-        this.world.audio?.playSpatial?.('respawn', this.world.localFrog.mesh.position, { volume: .7, playbackRate: 1.25 });
-        this.job = null;
-        this.beacon.visible = false;
+        j.stage = 'delivering';
+        if (!this.socket?.connected) { this.world.showToast?.(`${APP_NAME}: offline - can't get paid`); j.stage = 'dropoff'; return; }
+        this.socket.emit('econ:deliver', { id: j.id, quality: Math.round(j.quality) });
+    }
+
+    onPaid(r) {
+        const j = this.job;
+        const rating = r.late ? '⭐⭐' : r.quality > 80 && r.tip > 0 ? '⭐⭐⭐⭐⭐' : r.quality > 50 ? '⭐⭐⭐⭐' : '⭐⭐⭐';
+        this.wallet.pop(r.total);
+        this.world.showToast?.(`Delivered! ${rating} +${money(r.total)}${r.tip ? ` (tip ${money(r.tip)})` : r.late ? ' (late)' : ''}`);
+        if (this.world.localFrog?.mesh) this.world.audio?.playSpatial?.('respawn', this.world.localFrog.mesh.position, { volume: .7, playbackRate: 1.25 });
+        if (j) { this.job = null; this.beacon.visible = false; }
         this.offersAt = 0; // fresh orders
         this.changed();
     }

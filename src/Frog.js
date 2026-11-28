@@ -633,7 +633,7 @@ export class Frog {
         if (input.blocked) this.jumpBufferedUntil = -Infinity;
         if (!stunned && jumpTime <= this.jumpBufferedUntil && (this.onGround || (!this.isUnderwater && jumpTime - this.lastGroundTime <= 100)) && this.jumpCooldown <= 0) {
             this.jumpBufferedUntil = this.lastGroundTime = -Infinity;
-            this.body.velocity.y = Config.jumpVelocity;
+            this.body.velocity.y = Config.jumpVelocity * (this.isLocal ? (this.world?.deliveries?.effects?.jump || 1) : 1); // Spring Legs upgrade
             this.jumpRising = true;
             this.jumpCooldown = Config.jumpCooldown;
             // Trigger Kick Animation

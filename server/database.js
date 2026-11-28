@@ -440,6 +440,9 @@ module.exports = {
         return false; // Already has badge
     },
 
+    // Raw handle (used by the economy module for its own tables)
+    raw: db,
+
     // Close database (for graceful shutdown)
     close: () => {
         db.close();
