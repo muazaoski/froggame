@@ -344,8 +344,10 @@ export class CityGenerator {
     buildBlock(i, j) {
         const cx = i * CITY.pitch, cz = j * CITY.pitch, B = CITY.block, half = B / 2;
         const kind = this.blockKind(i, j);
-        // Sidewalk slab and curbs.
+        // Sidewalk slab and curbs. The slab is solid (frogs stand ON it, not
+        // in it); 0.14 is a small step up from the street.
         this.batches.flat.add(cx, .06, cz, B, .12, B, P.pavement);
+        this.boxBody(cx, .07, cz, B, .14, B);
         for (const [x, z, w, d] of [[0, -half, B, .5], [0, half, B, .5], [-half, 0, .5, B], [half, 0, .5, B]]) {
             this.batches.flat.add(cx + x, .09, cz + z, w, .18, d, P.curb);
         }
@@ -435,7 +437,7 @@ export class CityGenerator {
             const gx = (W / 2 + 2.2) * (doorX > 0 ? -1 : 1);
             if (Math.abs(gx) + 2.2 < lotW / 2) {
                 f.solid(gx, 1.5, frontZ - 2.6, 4.2, 3, 5.2, wall);
-                f.put('detail', gx, 3.1, frontZ - 2.6, 4.6, .3, 5.6, roofColor);
+                f.put('detail', gx, 2.85, frontZ - 2.6, 4.6, .3, 5.6, roofColor);
                 f.put('trim', gx, 1.25, frontZ + .02, 3.2, 2.5, .1, P.stucco);
                 for (let s = 0; s < 4; s++) f.put('trim', gx, .5 + s * .6, frontZ + .09, 3.2, .06, .05, 0xc9c1b4);
                 f.put('flat', gx, .02, frontZ + (lotD / 2 - frontZ) / 2, 3.4, .04, lotD / 2 - frontZ, 0xbcb5aa);
@@ -538,9 +540,9 @@ export class CityGenerator {
         f.solid(0, H / 2, z0, W, H, D, color);
         // Floor bands and cornice.
         for (let k = 1; k < floors; k++) f.put('trim', 0, k * fh + .9, z0, W + .25, .3, D + .25, trim);
-        f.put('detail', 0, H + .3, z0, W + .6, .6, D + .6, trim);
+        f.put('detail', 0, H - .3, z0, W + .6, .6, D + .6, trim); // cornice: top flush with the walkable roof
         // Parapet.
-        for (const [x, z, w, d] of [[0, -D / 2, W, .4], [0, D / 2, W, .4], [-W / 2, 0, .4, D], [W / 2, 0, .4, D]]) f.put('detail', x, H + .9, z0 + z, w, .8, d, color);
+        for (const [x, z, w, d] of [[0, -D / 2, W, .4], [0, D / 2, W, .4], [-W / 2, 0, .4, D], [W / 2, 0, .4, D]]) f.put('detail', x, H + .4, z0 + z, w, .8, d, color);
         // Shopfront.
         const front = z0 + D / 2;
         const isFood = this.chance(downtown ? .7 : .5);
@@ -575,13 +577,14 @@ export class CityGenerator {
             const tx = this.r(-W / 4, W / 4), tz = z0 + this.r(-D / 4, D / 4);
             for (const [a, b] of [[-.8, -.8], [.8, -.8], [-.8, .8], [.8, .8]]) f.put('cyl', tx + a, H + 1.2, tz + b, .15, 2.4, .15, P.ink);
             f.put('cyl', tx, H + 3.2, tz, 2.6, 2.4, 2.6, this.pick([P.wood, P.coral, P.teal]));
+            { const [wx, wz] = f.to(tx, tz); this.boxBody(wx, H + 2.2, wz, 2.4, 4.4, 2.4); } // tank you can stand on
             f.put('cone', tx, H + 4.9, tz, 2.8, 1, 2.8, P.ink);
         }
-        for (let k = this.ri(1, 3); k > 0; k--) f.put('detail', this.r(-W / 3, W / 3), H + .9, z0 + this.r(-D / 3, D / 3), 1.6, 1.2, 1.2, 0xbfc2cc);
+        for (let k = this.ri(1, 3); k > 0; k--) f.solid(this.r(-W / 3, W / 3), H + .6, z0 + this.r(-D / 3, D / 3), 1.6, 1.2, 1.2, 0xbfc2cc); // AC units sit on the roof
         if (downtown && this.chance(.35)) {
             const tags = ['UNFROG EATS', 'HOP IN!', 'RIBBIT', 'FAST FROG', 'CROAK'];
             const bw = Math.min(W - 2, 12);
-            for (const x of [-bw / 2 + .5, bw / 2 - .5]) f.put('cyl', x, H + 2.6, z0, .25, 4.4, .25, P.ink);
+            for (const x of [-bw / 2 + .5, bw / 2 - .5]) f.put('cyl', x, H + 2.2, z0, .25, 4.4, .25, P.ink);
             f.put('detail', 0, H + 5, z0 - .1, bw + .4, 4.4, .2, P.ink);
             const tag = this.pick(tags);
             f.plane(this.atlas.graffiti(tag, this.graffitiColors(tag)), 0, H + 5, z0 + .02, bw, 4, 0, true);
@@ -618,11 +621,11 @@ export class CityGenerator {
         const accent = this.pick([P.cobalt, P.teal, P.sky, P.coral, P.sun]);
         f.solid(0, H / 2, z0, W, H, D, P.stucco);
         for (const [x, z, w, d] of [[0, -D / 2, W, .3], [0, D / 2, W, .3], [-W / 2, 0, .3, D], [W / 2, 0, .3, D]]) f.put('detail', x, H + .45, z0 + z, w, .9, d, P.stucco);
-        f.put('detail', 0, H + .08, z0, W + .3, .16, D + .3, accent);
+        f.put('detail', 0, H - .08, z0, W + .3, .16, D + .3, accent);
         // Upper terrace on top of a smaller second volume.
         if (this.chance(.6)) {
             f.solid(-W / 4, H + 1.6, z0 - D / 6, W / 2, 3.2, D / 2, P.stucco);
-            f.put('detail', -W / 4, H + 3.3, z0 - D / 6, W / 2 + .4, .25, D / 2 + .4, accent);
+            f.put('detail', -W / 4, H + 3.075, z0 - D / 6, W / 2 + .4, .25, D / 2 + .4, accent);
         }
         const front = z0 + D / 2;
         f.put('trim', 0, 1.3, front + .06, 1.4, 2.6, .12, accent);

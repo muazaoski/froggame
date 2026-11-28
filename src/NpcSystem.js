@@ -574,7 +574,8 @@ class Npc {
         const p = this.body.position;
         // Sidewalks are visual only (no collider); lift the model onto them.
         const lx = Math.abs(p.x - this.block.x), lz = Math.abs(p.z - this.block.z);
-        const onBlock = lx < CITY.block / 2 && lz < CITY.block / 2 && p.y < WALK_Y + .3;
+        // (Dynamic NPCs stand on the sidewalk collider already.)
+        const onBlock = !this.dynamic && lx < CITY.block / 2 && lz < CITY.block / 2 && p.y < WALK_Y + .3;
         this.mesh.position.set(p.x, p.y + (onBlock ? .12 : 0), p.z);
         if (this.moving && !tumbling) this.phase += dt * (this.speedNow || this.speed) * 4.5;
         const hop = this.moving && !tumbling ? Math.abs(Math.sin(this.phase)) * 0.18 : 0;
