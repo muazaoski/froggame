@@ -119,6 +119,7 @@ export class Deliveries {
             this.wallet.setState(st);
             this.stats = { done: st.deliveries || 0, earned: st.earned || 0 };
             this.upgrades = st.upgrades || {};
+            this.world.localFrog?.setVest?.(!!this.upgrades.vest);
             this.streak = st.upgrades?._streak || 0;
             this.smooth = !!st.upgrades?._smooth;
             this.shop = st.shop || {};
@@ -247,6 +248,9 @@ export class Deliveries {
 
     update(dt) {
         const j = this.job, p = this.player();
+        // Wear the Hi-Vis Vest you own (also after a respawn / late frog load).
+        const me = this.world.localFrog;
+        if (me && !!this.upgrades.vest !== !!me.vest?.visible) me.setVest?.(!!this.upgrades.vest);
         this.updateBeacon(dt);
         this.hudTimer = (this.hudTimer || 0) - dt;
         const hudDue = this.hudTimer <= 0;

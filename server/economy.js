@@ -18,6 +18,7 @@ const SHOP = {
     cupholder: { name: 'Cup Holder',  icon: '🥤', desc: 'Drinks stay upright and never spill.', prices: [160] },
     pockets: { name: 'Pocket Dividers', icon: '🗂️', desc: 'Card walls you slide into place while packing: food stays in its pocket. +1 divider per level.', prices: [110, 280, 560] },
     divider: { name: 'Insulated Divider', icon: '🧊', desc: 'Your dividers block heat: hot and cold can sit either side. Comes with one divider.', prices: [220] },
+    vest:    { name: 'Hi-Vis Vest',   icon: '🦺', desc: 'Reflective vest: drivers spot you twice as far away at night and in storms.', prices: [180] },
     legs:    { name: 'Spring Legs',   icon: '🦵', desc: 'Jump higher: +10% per level.', prices: [200, 600] },
     charm:   { name: 'Lucky Charm',   icon: '🍀', desc: '+20% tips on every delivery.', prices: [300] },
     snack:   { name: 'Fly Smoothie',  icon: '🥤', desc: 'Heal to full right now.', prices: [25], consumable: true },

@@ -6,7 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three-stdlib';
 import { Config } from './Config.js';
 import { Scooter } from './Scooter.js';
-import { toonFromStandard } from './ToonStyle.js';
+import { toonFromStandard, toonMaterial } from './ToonStyle.js';
 
 // Shared objects for efficient target acquisition
 const _raycaster = new THREE.Raycaster();
@@ -1227,6 +1227,40 @@ export class Frog {
                 this.mouthMesh.scale.copy(this.mouthBaseScale);
             }
         }, duration);
+    }
+
+
+    // Hi-Vis Vest (shop upgrade): fluoro yellow wrap, open at the front so
+    // the face shows, with two silver reflective bands that stay bright at
+    // night (unlit material, like real retroreflective tape).
+    setVest(on) {
+        if (!on) { if (this.vest) this.vest.visible = false; return; }
+        if (!this.vest) {
+            Frog.vestParts ||= {
+                cloth: toonMaterial({ color: 0xd4ff2a, side: THREE.DoubleSide }),
+                tape: new THREE.MeshBasicNodeMaterial({ color: 0xeef6ff, side: THREE.DoubleSide }),
+            };
+            const P = Frog.vestParts;
+            // The frog's body is a near-square block (faces .57 out, corners
+            // ~.76), so the vest is a tight rounded-
+            // rectangle band (open at the front for the face), extruded upward.
+            const band = (grow, h, y, mat) => {
+                const pts = vestOutline(.605 + grow, .605 + grow, .13);
+                const inner = vestOutline(.575 + grow, .575 + grow, .1).reverse();
+                const shape = new THREE.Shape([...pts, ...inner].map(([x, z]) => new THREE.Vector2(x, z)));
+                const g = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 4 });
+                g.rotateX(Math.PI / 2); g.translate(0, y + h / 2, 0);
+                return new THREE.Mesh(g, mat);
+            };
+            const v = new THREE.Group();
+            v.name = 'HiVisVest';
+            v.add(band(0, .6, .12, P.cloth), band(.012, .08, .32, P.tape), band(.012, .07, .08, P.tape)); // sits high so it shows above the butt
+            v.position.set(0, .02, -.275);
+            v.traverse(c => { if (c.isMesh) { c.castShadow = false; c.raycast = () => {}; } });
+            this.bodyMesh.add(v);
+            this.vest = v;
+        }
+        this.vest.visible = true;
     }
 
     applyColor(model) {
@@ -3155,4 +3189,19 @@ export class Frog {
             }
         });
     }
+}
+
+// Perimeter of a rounded rectangle (half-width hw, half-depth hd, corner r)
+// as [x, z] points, from the front-left round the back to the front-right,
+// leaving the front centre open (where the frog's face is).
+function vestOutline(hw, hd, r, gap = .3, n = 6) {
+    const pts = [];
+    const corner = (cx, cz, a0) => { for (let i = 0; i <= n; i++) { const a = a0 + (i / n) * Math.PI / 2; pts.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]); } };
+    pts.push([-gap, hd]);
+    corner(-hw + r, hd - r, Math.PI / 2);          // front-left
+    corner(-hw + r, -hd + r, Math.PI);             // back-left
+    corner(hw - r, -hd + r, Math.PI * 1.5);        // back-right
+    corner(hw - r, hd - r, 0);                     // front-right
+    pts.push([gap, hd]);
+    return pts;
 }

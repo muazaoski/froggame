@@ -925,13 +925,16 @@ export class TrafficSystem {
         const riding = frog.isRidingScooter && frog.currentScooter;
         if (this._lumFor !== frog.color) { this._lumFor = frog.color; this._frogLum = colorLum(frog.color); }
         const col = this._frogLum;
-        let range = THREE.MathUtils.lerp(32, 13 + 22 * lamp + (riding ? 8 : 0), dark);
-        range *= .85 + .3 * col;
+        // Hi-Vis Vest: retroreflective trim is picked out 2-4x farther at night
+        // in road-safety studies; the game doubles the night sight distance.
+        const vest = !!this.world.deliveries?.upgrades?.vest;
+        let range = THREE.MathUtils.lerp(32, (13 + 22 * lamp + (riding ? 8 : 0)) * (vest ? 2 : 1), dark);
+        range *= vest ? 1.15 : .85 + .3 * col;
         range *= (1 - .3 * env.rain - .15 * env.storm) * (1 - .55 * env.fog);
         range = Math.max(5, Math.min(32, range));
         const react = .3 + .5 * dark + .35 * env.rain + .25 * env.fog;
         const brake = 22 * (1 - .3 * env.rain);
-        return { range, react, brake, dark, lamp };
+        return { range, react, brake, dark, lamp, vest };
     }
 
     // Tyre screech: a falling band of noise, quieter with distance.
