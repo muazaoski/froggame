@@ -511,3 +511,73 @@ body:has(#mobile-controls.visible) #chat-panel { top: 124px !important; }
 body:not(:has(#mobile-controls.visible)) .bottom-left-buttons,
 body:not(:has(#mobile-controls.visible)) #controls-mode,
 body:not(:has(#mobile-controls.visible)) #controls-help { display: none !important; }
+
+/* ---------- settings panel (street-art skin) ----------
+   The legacy dark theme painted titles, slider and controls white, which
+   vanished on the cream panel; the panel also outgrew the window and sat
+   under the HUD. */
+#settings-overlay { z-index: 3000 !important; }
+#settings-panel {
+    width: min(440px, calc(100vw - 32px)) !important; min-width: 0 !important; max-width: none !important;
+    max-height: min(86vh, 780px) !important; overflow-y: auto !important; overscroll-behavior: contain;
+    padding: 0 22px 18px !important;
+    scrollbar-width: thin; scrollbar-color: var(--ink) transparent;
+}
+#settings-panel::-webkit-scrollbar { width: 8px; }
+#settings-panel::-webkit-scrollbar-thumb { background: var(--ink); border-radius: 8px; }
+#settings-panel .settings-header {
+    position: sticky; top: 0; z-index: 2; margin: 0 -22px 16px !important; padding: 16px 22px 14px !important;
+    background: var(--paper); border-bottom: 3px solid var(--ink) !important;
+}
+#settings-panel .settings-title { color: var(--ink) !important; font: 900 22px/1 var(--hud-font) !important; }
+#settings-panel .settings-close {
+    width: 38px !important; height: 38px !important; border-radius: 12px !important;
+    background: var(--coral) !important; color: #fff !important; font-weight: 900 !important;
+    border: 3px solid var(--ink) !important; box-shadow: 2px 2px 0 var(--ink) !important;
+}
+#settings-panel .settings-close:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--ink) !important; }
+#settings-panel .settings-section { margin-bottom: 18px !important; }
+#settings-panel .settings-section-title {
+    display: inline-block; color: var(--ink) !important; opacity: 1 !important;
+    font: 900 12px/1 var(--hud-font) !important; letter-spacing: 1px; text-transform: uppercase;
+    background: var(--sun); border: 2px solid var(--ink); border-radius: 8px; padding: 4px 8px;
+    margin-bottom: 10px !important; transform: rotate(-1.5deg);
+}
+/* action buttons */
+#settings-panel .settings-btn-action {
+    background: var(--paper) !important; color: var(--ink) !important;
+    border: 3px solid var(--ink) !important; border-radius: 14px !important; box-shadow: var(--hud-shadow) !important;
+    font: 900 15px var(--hud-font) !important; padding: 12px 16px !important;
+}
+#settings-panel .settings-btn-action:hover { transform: translate(-1px, -1px) !important; box-shadow: 4px 4px 0 var(--ink) !important; }
+#settings-panel .settings-btn-action.primary { background: var(--teal) !important; color: #fff !important; }
+#settings-panel #btn-logout { background: var(--coral) !important; color: #fff !important; border: 3px solid var(--ink) !important; }
+/* music volume */
+#settings-panel .volume-slider-container {
+    background: var(--paper-2) !important; border: 3px solid var(--ink) !important; border-radius: 14px !important;
+    box-shadow: var(--hud-shadow); padding: 10px 14px !important; gap: 12px !important;
+}
+#settings-panel .volume-icon { font-size: 18px; filter: none; }
+#settings-panel .volume-slider {
+    height: 12px !important; background: #fff !important; border: 2px solid var(--ink) !important; border-radius: 99px !important;
+}
+#settings-panel .volume-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 20px !important; height: 20px !important; border-radius: 50% !important;
+    background: var(--sun) !important; border: 3px solid var(--ink) !important; box-shadow: none !important;
+}
+#settings-panel .volume-slider::-moz-range-thumb {
+    width: 16px; height: 16px; border-radius: 50%; background: var(--sun); border: 3px solid var(--ink);
+}
+#settings-panel .volume-value { color: var(--ink) !important; font: 900 13px var(--hud-font) !important; min-width: 38px; text-align: right; }
+/* controls list */
+#settings-panel .settings-controls { gap: 6px !important; }
+#settings-panel .control-item {
+    background: var(--paper-2) !important; border: 2px solid var(--ink) !important; border-radius: 10px !important; padding: 6px 10px !important;
+}
+#settings-panel .control-action { color: var(--ink) !important; font: 800 12px var(--hud-font) !important; opacity: .8; }
+#settings-panel .control-key {
+    background: #fff !important; color: var(--ink) !important; border: 2px solid var(--ink) !important;
+    border-radius: 7px !important; box-shadow: 1px 2px 0 var(--ink); font: 900 11px var(--hud-font) !important; padding: 2px 7px !important;
+}
+#settings-panel .settings-hint { color: var(--ink) !important; opacity: .55; text-align: center; font: 800 12px var(--hud-font) !important; margin-top: 4px; }
+@media (max-width: 420px) { #settings-panel .settings-controls { grid-template-columns: 1fr !important; } }
