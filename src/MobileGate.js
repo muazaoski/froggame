@@ -123,8 +123,34 @@ function setupLandscape() {
     window.addEventListener('pointerdown', lock, { once: true });
 }
 
+// Phone vs desktop is decided once at load (controls, HUD, install card).
+// If that changes while the page is open - a phone toggles "Desktop site",
+// a browser leaves phone emulation, a tablet docks a mouse - reload so the
+// game comes back in the right mode instead of keeping touch controls on a
+// desktop (or the other way round).
+function watchDeviceChanges() {
+    const coarse = window.matchMedia?.('(pointer: coarse)');
+    if (!coarse) return;
+    const started = coarse.matches; // the user agent may lag; the pointer type doesn't
+    let reloading = false;
+    const check = () => {
+        if (reloading || window.matchMedia('(pointer: coarse)').matches === started) return;
+        reloading = true;
+        setTimeout(() => location.reload(), 300);
+    };
+    // Not every switch fires a media-query change event, so also check on
+    // resize, when the window comes back into focus, and every few seconds.
+    coarse.addEventListener?.('change', check);
+    window.addEventListener('resize', check);
+    window.addEventListener('focus', check);
+    setInterval(check, 3000);
+}
+
 export function setupMobileGate() {
-    if (typeof document === 'undefined' || !isTouch()) return;
+    if (typeof document === 'undefined') return;
+    const touch = isTouch();
+    watchDeviceChanges();
+    if (!touch) return;
     document.body.classList.add('touch-device');
     const bypass = new URLSearchParams(location.search).has('browser');
     if (!isStandalone() && !bypass) { gate = new InstallGate(); return; }
