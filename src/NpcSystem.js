@@ -166,6 +166,9 @@ class Npc {
         const dist2 = dx * dx + dz * dz;
         const draw = Math.min(Config.viewDistance, Config.npcDrawDistance);
         this.mesh.visible = dist2 < draw * draw; // tiny at range; saves draw calls
+        // CSS2D labels ignore their parent's visibility, so the bubble needs
+        // its own distance check (otherwise it shows from across the city).
+        this.chat.visible = this.mesh.visible && dist2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
         // Greet the player when they hop close; complain when bumped.
         const now = performance.now();
         if (dist2 < 1.4 && now - this.greetedAt > 4000) { this.greetedAt = now; this.say(BUMPS[Math.floor(Math.random() * BUMPS.length)]); return; }

@@ -1354,6 +1354,7 @@ transform - origin: right center;
         this.traffic?.update(dt);
         this.updateColliderStreaming();
         this.updateChunkVisibility();
+        this.updateLabelVisibility();
         // Step Physics
         this.physics.step(dt);
 
@@ -1552,6 +1553,22 @@ transform - origin: right center;
             if (!c) continue;
             const dx = c.x - cx, dz = c.z - cz;
             mesh.visible = dx * dx + dz * dz <= reach2;
+        }
+    }
+
+    // Speech bubbles and name tags are DOM overlays (CSS2D) that would
+    // otherwise show at any distance, even through the whole city.
+    updateLabelVisibility() {
+        this._labelFrame = (this._labelFrame || 0) + 1;
+        if (this._labelFrame % 4 !== 0) return;
+        const cam = this.camera.position;
+        const chat2 = Config.chatBubbleDistance ** 2, name2 = Config.nameTagDistance ** 2;
+        for (const frog of Object.values(this.frogs)) {
+            if (frog.isLocal || !frog.mesh) continue;
+            const p = frog.mesh.position;
+            const d2 = (p.x - cam.x) ** 2 + (p.y - cam.y) ** 2 + (p.z - cam.z) ** 2;
+            if (frog.chatBubble) frog.chatBubble.visible = d2 < chat2;
+            if (frog.nameTag) frog.nameTag.visible = d2 < name2;
         }
     }
 
