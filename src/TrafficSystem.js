@@ -105,6 +105,7 @@ export class TrafficSystem {
             world.scene.add(mesh);
         }
         this.recycleTimer = 0;
+        this.crossings = new Map(); // node key -> Set of vehicles in it
     }
 
     // Road nodes are crossings (ix, iz) indices into xs / zs.
@@ -130,7 +131,7 @@ export class TrafficSystem {
         // Arc length by sampling.
         let length = 0, prev = p0.clone();
         for (let k = 1; k <= 8; k++) { const q = this.bezier(p0, c, p2, k / 8, new THREE.Vector3()); length += q.distanceTo(prev); prev = q; }
-        return { kind: 'curve', p0, c, p2, length, next, turning: d !== d2 };
+        return { kind: 'curve', p0, c, p2, length, next, turning: d !== d2, node: ix + ',' + iz, d, d2 };
     }
 
     bezier(p0, c, p2, t, out) {
@@ -172,6 +173,7 @@ export class TrafficSystem {
     }
 
     releasePolice(v) {
+        this.leaveCrossing(v);
         v.active = false; v.police = null;
         this.hide(v);
     }
@@ -202,6 +204,8 @@ export class TrafficSystem {
             v.speed = v.cruise * .8;
             v.stunned = 0;
             v.rock = null;
+            this.leaveCrossing(v);
+            v.nextTurn = null; v.stuckFor = 0; v.ghostUntil = 0; v.parkOffset = 0;
             v.color = spec.color ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
             v.active = true;
             this.place(v);
@@ -231,6 +235,7 @@ export class TrafficSystem {
         if (seg.kind === 'line') {
             v.pos.copy(seg.p0).lerp(seg.p1, t);
             v.fwd.subVectors(seg.p1, seg.p0).normalize();
+            if (v.parkOffset) v.pos.addScaledVector(_t.set(-v.fwd.z, 0, v.fwd.x), v.parkOffset); // pulled over
         } else {
             this.bezier(seg.p0, seg.c, seg.p2, t, v.pos);
             const u = 1 - t;
@@ -245,10 +250,71 @@ export class TrafficSystem {
             v.s -= v.seg.length;
             if (v.seg.kind === 'line') {
                 const [ix, iz] = v.seg.to;
-                v.seg = this.turnCurve(v.seg, v.seg.d, this.chooseTurn(ix, iz, v.seg.d, v.police?.chasing ? v.police.target : null), ix, iz);
-            } else v.seg = v.seg.next;
+                const d2 = v.nextTurn ?? this.chooseTurn(ix, iz, v.seg.d, v.police?.chasing ? v.police.target : null);
+                v.nextTurn = null;
+                v.seg = this.turnCurve(v.seg, v.seg.d, d2, ix, iz);
+                this.reserve(v, v.seg); // normally already held; make sure
+            } else {
+                this.leaveCrossing(v);
+                v.seg = v.seg.next;
+            }
         }
         this.place(v);
+    }
+
+    // ---- crossings: right of way ------------------------------------------
+    // One flow at a time through each crossing. Cars may share it only when
+    // their paths can't touch: both going straight along the same axis
+    // (opposite lanes), or right turns from opposite directions.
+    compatible(a, b) {
+        const aStraight = a.d === a.d2, bStraight = b.d === b.d2;
+        if (aStraight && bStraight) return a.d % 2 === b.d % 2;
+        const aRight = (a.d + 1) % 4 === a.d2, bRight = (b.d + 1) % 4 === b.d2;
+        if (aRight && bRight) return a.d === (b.d + 2) % 4;
+        return a.d === b.d && a.d2 === b.d2; // same movement: follow in line
+    }
+
+    canReserve(v, move) {
+        const node = this.crossings.get(move.node);
+        if (!node || !node.size) return true;
+        for (const other of node) {
+            if (other === v) continue;
+            if (!other.active || !other.crossing || other.crossing.node !== move.node) { node.delete(other); continue; }
+            if (!this.compatible(move, other.crossing)) return false;
+        }
+        return true;
+    }
+
+    reserve(v, move) {
+        if (v.crossing?.node === move.node) return;
+        this.leaveCrossing(v);
+        let node = this.crossings.get(move.node);
+        if (!node) this.crossings.set(move.node, node = new Set());
+        node.add(v);
+        v.crossing = { node: move.node, d: move.d, d2: move.d2 };
+    }
+
+    leaveCrossing(v) {
+        if (!v.crossing) return;
+        this.crossings.get(v.crossing.node)?.delete(v);
+        v.crossing = null;
+    }
+
+    // Approaching the end of a lane: decide the turn, then either reserve
+    // the crossing or plan to stop at the stop line. Returns the distance
+    // we may still drive (Infinity when the way is clear).
+    approachCrossing(v) {
+        if (v.seg.kind !== 'line') return Infinity;
+        const remaining = v.seg.length - v.s;
+        const brake = v.speed * v.speed / (2 * 14) + 4;
+        if (remaining > Math.max(brake, 6)) return Infinity;
+        const [ix, iz] = v.seg.to;
+        if (v.nextTurn == null) v.nextTurn = this.chooseTurn(ix, iz, v.seg.d, v.police?.chasing ? v.police.target : null);
+        const move = { node: ix + ',' + iz, d: v.seg.d, d2: v.nextTurn };
+        if (v.crossing?.node === move.node) return Infinity;
+        // Chasing cruisers have right of way but still won't plough through.
+        if (this.canReserve(v, move)) { this.reserve(v, move); return Infinity; }
+        return Math.max(0, remaining - 0.5);
     }
 
     // Distance to the nearest thing ahead in our lane (other vehicles, frogs).
@@ -260,7 +326,12 @@ export class TrafficSystem {
             const along = rx * fx + rz * fz, lateral = Math.abs(rx * fz - rz * fx);
             if (along > 0 && along < 26 && lateral < width) gap = Math.min(gap, along - front - halfLen);
         };
-        for (const o of this.vehicles) if (o.active && o !== v) check(o.pos.x, o.pos.z, o.spec.l / 2, 2.6);
+        for (const o of this.vehicles) {
+            if (!o.active || o === v) continue;
+            if (o.fwd.x * fx + o.fwd.z * fz < 0.25) continue; // crossing / oncoming
+            if (o.police?.deployed && o.parkOffset > 1.5) continue; // parked at the curb
+            check(o.pos.x, o.pos.z, o.spec.l / 2, 2.6);
+        }
         const frog = this.world.localFrog;
         if (!v.police?.chasing && frog?.body && !frog.isDead && frog.body.position.y < 4) check(frog.body.position.x, frog.body.position.z, .5, 2.4);
         for (const npc of this.world.npcs?.all || []) if (npc.active) check(npc.mesh.position.x, npc.mesh.position.z, .5, 2.2);
@@ -279,12 +350,24 @@ export class TrafficSystem {
             if (recycle && !v.police && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.spawn(v, center); continue; }
             if (recycle && v.police && !v.police.chasing && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.releasePolice(v); continue; }
             // Speed control: cruise, slow for turns, brake for anything ahead.
-            const gap = this.gapAhead(v);
+            const gap = performance.now() < (v.ghostUntil || 0) ? Infinity : this.gapAhead(v);
             let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(v.cruise, v.police?.chasing ? 11 : 7) : v.cruise;
             if (gap < 22) target = Math.min(target, Math.max(0, (gap - 2.5) * 1.1));
+            const stopLine = this.approachCrossing(v);
+            if (stopLine < 30) target = Math.min(target, Math.max(0, stopLine * 1.2));
+            // Unjam: a car stuck for a long time (not parked police) is
+            // quietly replaced if out of sight, or allowed to creep on.
+            if (v.speed < .5 && !v.police?.deployed && v.stunned <= 0) v.stuckFor = (v.stuckFor || 0) + dt; else v.stuckFor = 0;
+            if (v.stuckFor > 10) {
+                v.stuckFor = 0;
+                if (!v.police && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > 70) { this.spawn(v, center); continue; }
+                v.ghostUntil = performance.now() + 2500;
+            }
             if (v.stunned > 0) { v.stunned -= dt; target = 0; }
             const rate = target < v.speed ? 22 : 7; // brakes harder than it accelerates
             v.speed += THREE.MathUtils.clamp(target - v.speed, -rate * dt, rate * dt);
+            const park = v.police?.deployed ? 2.6 : 0;
+            v.parkOffset = THREE.MathUtils.lerp(v.parkOffset || 0, park, Math.min(1, dt * 2));
             this.advance(v, v.speed * dt);
             v.vel.copy(v.fwd).multiplyScalar(v.speed);
         }
