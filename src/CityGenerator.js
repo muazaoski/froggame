@@ -139,6 +139,7 @@ export class CityGenerator {
         };
         this.chunkMeshes = [];
         this.canopyMeshes = [];
+        this.parkedCars = [];
         this.colliders = [];        // streamed static bodies {body, cell}
         this.alwaysBodies = [];
         this.cells = new Map();
@@ -801,15 +802,17 @@ export class CityGenerator {
             const count = this.ri(1, 3);
             for (let k = 0; k < count; k++) {
                 const u = this.r(-half + 5, half - 5);
-                if (side === 'n') this.car(cx + u, cz - half - 2.2, Math.PI / 2);
-                else if (side === 's') this.car(cx + u, cz + half + 2.2, -Math.PI / 2);
-                else if (side === 'e') this.car(cx + half + 2.2, cz + u, 0);
-                else this.car(cx - half - 2.2, cz + u, Math.PI);
+                // Tight to the curb: clear of the driving lane.
+                if (side === 'n') this.car(cx + u, cz - half - 1.35, Math.PI / 2);
+                else if (side === 's') this.car(cx + u, cz + half + 1.35, -Math.PI / 2);
+                else if (side === 'e') this.car(cx + half + 1.35, cz + u, 0);
+                else this.car(cx - half - 1.35, cz + u, Math.PI);
             }
         }
     }
 
     car(x, z, ry) {
+        this.parkedCars.push({ x, z });
         const f = this.frame(x, z, ry);
         const color = this.pick(CAR_COLORS), van = this.chance(.25);
         if (van) {
@@ -853,14 +856,7 @@ export class CityGenerator {
                 }
             }
         }
-        // Traffic lights at the inner intersections.
-        for (const x of xs) for (const z of zs) {
-            if (Math.abs(x) > 2 * P2 || Math.abs(z) > 2 * P2 || this.chance(.3)) continue;
-            const px = x + roadHalf + .9, pz = z + roadHalf + .9;
-            this.batches.cyl.add(px, 2.4, pz, .25, 4.8, .25, P.ink);
-            this.batches.detail.add(px, 4.4, pz, .7, 1.9, .7, P.ink);
-            [0xff4d4d, P.sun, 0x4dff88].forEach((c, k) => this.batches.ball.add(px, 5 - k * .6, pz + .36, .4, .4, .2, c));
-        }
+        // (Working traffic lights are built and run by TrafficSystem.)
     }
 
     buildSeaside() {

@@ -63,6 +63,8 @@ const TYPES = {
 };
 const TYPE_BAG = Object.entries(TYPES).flatMap(([name, t]) => Array(t.weight).fill(name));
 const LIGHT_RED = new THREE.Color(0xff3b3b), LIGHT_BLUE = new THREE.Color(0x3b6bff), LIGHT_OFF = new THREE.Color(0x3a3a48);
+const SIGNAL_CYCLE = 20;
+const LAMP_RED = new THREE.Color(0xff3030), LAMP_YELLOW = new THREE.Color(0xffc21a), LAMP_GREEN = new THREE.Color(0x2bff6a), LAMP_OFF = new THREE.Color(0x2b2a36);
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // N E S W (x, z)
 
 const _m = new THREE.Matrix4(), _part = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _t = new THREE.Vector3();
@@ -106,6 +108,82 @@ export class TrafficSystem {
         }
         this.recycleTimer = 0;
         this.crossings = new Map(); // node key -> Set of vehicles in it
+        this.buildSignals();
+    }
+
+    // ---- traffic lights ------------------------------------------------------
+    // Downtown crossings get a signal head on each approach. North-south and
+    // east-west alternate: 7 s green, 2 s yellow, 1 s all-red.
+    buildSignals() {
+        this.signals = new Map();
+        const heads = [];
+        for (let ix = 0; ix < this.xs.length; ix++) for (let iz = 0; iz < this.zs.length; iz++) {
+            const n = this.node(ix, iz);
+            if (Math.abs(n.x) > 2 * CITY.pitch || Math.abs(n.z) > 2 * CITY.pitch) continue;
+            const signal = { key: ix + ',' + iz, offset: Math.random() * SIGNAL_CYCLE, state: null, heads: [] };
+            for (let d = 0; d < 4; d++) {
+                const [dx, dz] = DIRS[d];
+                if (!this.validNode(ix - dx, iz - dz)) continue; // no road arriving from that side
+                const rx = -dz, rz = dx, edge = (CITY.pitch - CITY.block) / 2 + 1.2;
+                const head = { d, x: n.x - dx * edge + rx * edge, z: n.z - dz * edge + rz * edge, fx: -dx, fz: -dz, lamp: heads.length * 3 };
+                signal.heads.push(head);
+                heads.push(head);
+            }
+            this.signals.set(signal.key, signal);
+        }
+        const mat = toonMaterial();
+        const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(.5, .5, 1, 8), mat, heads.length);
+        const boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, heads.length * 2);
+        this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(.5, 10, 8), toonMaterial(), heads.length * 3);
+        const c = new THREE.Color(INK);
+        heads.forEach((h, i) => {
+            const yaw = Math.atan2(h.fx, h.fz);
+            _q.setFromAxisAngle(_yAxis, yaw);
+            poles.setMatrixAt(i, _m.compose(_t.set(h.x, 2.6, h.z), _q, _s.set(.26, 5.2, .26)));
+            poles.setColorAt(i, c);
+            boxes.setMatrixAt(i * 2, _m.compose(_t.set(h.x, 4.4, h.z), _q, _s.set(.75, 2.1, .55)));
+            boxes.setMatrixAt(i * 2 + 1, _m.compose(_t.set(h.x + h.fx * .3, 5.55, h.z + h.fz * .3), _q, _s.set(.85, .1, .6))); // visor
+            boxes.setColorAt(i * 2, c); boxes.setColorAt(i * 2 + 1, c);
+            for (let k = 0; k < 3; k++) {
+                this.lamps.setMatrixAt(h.lamp + k, _m.compose(_t.set(h.x + h.fx * .3, 5 - k * .6, h.z + h.fz * .3), _q, _s.set(.42, .42, .22)));
+                this.lamps.setColorAt(h.lamp + k, LAMP_OFF);
+            }
+        });
+        for (const mesh of [poles, boxes, this.lamps]) {
+            mesh.name = 'Traffic lights'; mesh.castShadow = true; mesh.receiveShadow = true;
+            mesh.instanceMatrix.needsUpdate = true;
+            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+            mesh.computeBoundingSphere();
+            this.world.scene.add(mesh);
+        }
+    }
+
+    // 'G' | 'Y' | 'R' for traffic heading in direction d at this crossing.
+    signalFor(key, d) {
+        const signal = this.signals.get(key);
+        if (!signal) return null;
+        return (d % 2 === 0 ? signal.state?.ns : signal.state?.ew) || 'R';
+    }
+
+    updateSignals() {
+        const now = performance.now() / 1000;
+        let changed = false;
+        for (const signal of this.signals.values()) {
+            const t = (now + signal.offset) % SIGNAL_CYCLE;
+            const ns = t < 7 ? 'G' : t < 9 ? 'Y' : 'R';
+            const ew = t >= 10 && t < 17 ? 'G' : t >= 17 && t < 19 ? 'Y' : 'R';
+            const key = ns + ew;
+            if (signal.state?.key === key) continue;
+            signal.state = { ns, ew, key };
+            changed = true;
+            for (const h of signal.heads) {
+                const light = h.d % 2 === 0 ? ns : ew;
+                this.lamps.setColorAt(h.lamp, light === 'R' ? LAMP_RED : LAMP_OFF);
+                this.lamps.setColorAt(h.lamp + 1, light === 'Y' ? LAMP_YELLOW : LAMP_OFF);
+                this.lamps.setColorAt(h.lamp + 2, light === 'G' ? LAMP_GREEN : LAMP_OFF);
+            }
+        }
+        if (changed) this.lamps.instanceColor.needsUpdate = true;
     }
 
     // Road nodes are crossings (ix, iz) indices into xs / zs.
@@ -205,7 +283,7 @@ export class TrafficSystem {
             v.stunned = 0;
             v.rock = null;
             this.leaveCrossing(v);
-            v.nextTurn = null; v.stuckFor = 0; v.ghostUntil = 0; v.parkOffset = 0;
+            v.nextTurn = null; v.stuckFor = 0; v.stuckTotal = 0; v.triedReroute = false; v.atRed = false; v.parkOffset = 0;
             v.color = spec.color ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
             v.active = true;
             this.place(v);
@@ -305,21 +383,114 @@ export class TrafficSystem {
     // we may still drive (Infinity when the way is clear).
     approachCrossing(v) {
         if (v.seg.kind !== 'line') return Infinity;
-        const remaining = v.seg.length - v.s;
+        // Measured from the FRONT bumper, so long vehicles (buses) stop
+        // behind the line instead of poking into the crossing.
+        const remaining = v.seg.length - v.s - v.spec.l / 2 + 1.2;
         const brake = v.speed * v.speed / (2 * 14) + 4;
         if (remaining > Math.max(brake, 6)) return Infinity;
         const [ix, iz] = v.seg.to;
         if (v.nextTurn == null) v.nextTurn = this.chooseTurn(ix, iz, v.seg.d, v.police?.chasing ? v.police.target : null);
         const move = { node: ix + ',' + iz, d: v.seg.d, d2: v.nextTurn };
         if (v.crossing?.node === move.node) return Infinity;
+        // Traffic light: stop on red, and on yellow if we can stop in time.
+        // (Chasing police run the lights, GTA-style.)
+        const light = v.police?.chasing ? null : this.signalFor(move.node, move.d);
+        v.atRed = false;
+        if (light === 'R' || (light === 'Y' && remaining > v.speed * v.speed / (2 * 14) + 1.5)) { v.atRed = true; return Math.max(0, remaining - 0.5); }
         // Chasing cruisers have right of way but still won't plough through.
-        if (this.canReserve(v, move)) { this.reserve(v, move); return Infinity; }
+        // Don't block the box: only enter if our exit lane has room.
+        const exit = this.laneLine(ix, iz, move.d2);
+        const exitFull = this.vehicles.some(o => o.active && o !== v && o.speed < 2 && o.pos.distanceTo(exit.p0) < 9);
+        if (!exitFull && this.canReserve(v, move)) { this.reserve(v, move); return Infinity; }
         return Math.max(0, remaining - 0.5);
+    }
+
+    // Oriented-box overlap (2D, separating axes), boxes inflated by `pad`.
+    boxesOverlap(ax, az, afx, afz, aw, al, b, pad = 0) {
+        const dx = b.pos.x - ax, dz = b.pos.z - az;
+        if (Math.abs(dx) > 14 || Math.abs(dz) > 14) return false;
+        const axes = [[afx, afz], [-afz, afx], [b.fwd.x, b.fwd.z], [-b.fwd.z, b.fwd.x]];
+        const ahw = aw / 2 + pad, ahl = al / 2 + pad, bhw = b.spec.w / 2 + pad, bhl = b.spec.l / 2 + pad;
+        for (const [x, z] of axes) {
+            const ra = Math.abs(afx * x + afz * z) * ahl + Math.abs(-afz * x + afx * z) * ahw;
+            const rb = Math.abs(b.fwd.x * x + b.fwd.z * z) * bhl + Math.abs(-b.fwd.z * x + b.fwd.x * z) * bhw;
+            if (Math.abs(dx * x + dz * z) > ra + rb) return false;
+        }
+        return true;
+    }
+
+    // Vehicles are solid: before moving, would we end up inside another
+    // vehicle that is in front of us? Then we don't move (it has the road).
+    blockedByVehicle(v, step) {
+        const px = v.pos.x + v.fwd.x * step, pz = v.pos.z + v.fwd.z * step;
+        for (const o of this.vehicles) {
+            if (!o.active || o === v) continue;
+            if (!this.boxesOverlap(px, pz, v.fwd.x, v.fwd.z, v.spec.w, v.spec.l, o, .15)) continue;
+            // Never move INTO another vehicle. If we already touch one (e.g.
+            // it pulled in beside us), we may only move apart from it.
+            const touching = this.boxesOverlap(v.pos.x, v.pos.z, v.fwd.x, v.fwd.z, v.spec.w, v.spec.l, o, .15);
+            if (!touching) return o;
+            const dNow = Math.hypot(o.pos.x - v.pos.x, o.pos.z - v.pos.z), dNext = Math.hypot(o.pos.x - px, o.pos.z - pz);
+            if (dNext <= dNow) return o;
+        }
+        return null;
+    }
+
+    // Is the curb beside this vehicle free of parked cars (to pull over)?
+    curbFree(v) {
+        const x = v.pos.x - v.fwd.z * 2.6, z = v.pos.z + v.fwd.x * 2.6;
+        return !(this.world.city?.parkedCars || []).some(p => Math.abs(p.x - x) < 5.5 && Math.abs(p.z - z) < 5.5);
+    }
+
+    // ---- re-routing ------------------------------------------------------------
+    // Pick a different exit at the coming crossing (one we may enter now).
+    rerouteAtCrossing(v) {
+        if (v.seg.kind !== 'line') return false;
+        const [ix, iz] = v.seg.to, d = v.seg.d;
+        const held = v.crossing?.node === ix + ',' + iz ? v.crossing : null;
+        if (held) this.leaveCrossing(v); // reconsider our claim on this crossing
+        for (const turn of [1, 3, 0].sort(() => Math.random() - .5)) {
+            const d2 = (d + turn) % 4, [dx, dz] = DIRS[d2];
+            if (d2 === v.nextTurn || !this.validNode(ix + dx, iz + dz)) continue;
+            if (!this.canReserve(v, { node: ix + ',' + iz, d, d2 })) continue;
+            // Is the exit lane's start clear?
+            const exit = this.laneLine(ix, iz, d2);
+            if (this.vehicles.some(o => o.active && o !== v && o.pos.distanceTo(exit.p0) < 7)) continue;
+            v.nextTurn = d2;
+            this.reserve(v, { node: ix + ',' + iz, d, d2 });
+            return true;
+        }
+        if (held && this.canReserve(v, held)) this.reserve(v, held); // keep the old plan
+        return false;
+    }
+
+    // Turn around into the opposite lane (blocked road ahead).
+    uTurn(v) {
+        if (v.seg.kind !== 'line' || v.seg.length - v.s < 6) return false;
+        const d = v.seg.d, back = (d + 2) % 4, [tx, tz] = v.seg.to;
+        const [dx, dz] = DIRS[d];
+        const fromIx = tx - dx, fromIz = tz - dz;
+        if (!this.validNode(fromIx, fromIz)) return false;
+        const left = new THREE.Vector3(v.fwd.z, 0, -v.fwd.x);
+        const p0 = v.pos.clone(), p2 = p0.clone().addScaledVector(left, LANE * 2).addScaledVector(v.fwd, -1.5);
+        const c = p0.clone().addScaledVector(v.fwd, 6).addScaledVector(left, LANE);
+        // Opposite lane must be clear around the turn.
+        if (this.vehicles.some(o => o.active && o !== v && (o.pos.distanceTo(p2) < 12 || o.pos.distanceTo(c) < 5))) return false;
+        const opp = this.laneLine(tx, tz, back); // runs from the crossing ahead back toward where we came from
+        const line = { kind: 'line', p0: p2.clone(), p1: opp.p1.clone(), length: p2.distanceTo(opp.p1), to: opp.to, d: back };
+        let length = 0, prev = p0.clone();
+        for (let k = 1; k <= 8; k++) { const q = this.bezier(p0, c, p2, k / 8, new THREE.Vector3()); length += q.distanceTo(prev); prev = q; }
+        this.leaveCrossing(v);
+        v.nextTurn = null;
+        v.seg = { kind: 'curve', p0, c, p2, length, next: line, turning: true };
+        v.s = 0;
+        return true;
     }
 
     // Distance to the nearest thing ahead in our lane (other vehicles, frogs).
     gapAhead(v) {
         let gap = Infinity;
+        v.leader = null;
         const fx = v.fwd.x, fz = v.fwd.z, front = v.spec.l / 2;
         const check = (x, z, halfLen, width) => {
             const rx = x - v.pos.x, rz = z - v.pos.z;
@@ -330,7 +501,9 @@ export class TrafficSystem {
             if (!o.active || o === v) continue;
             if (o.fwd.x * fx + o.fwd.z * fz < 0.25) continue; // crossing / oncoming
             if (o.police?.deployed && o.parkOffset > 1.5) continue; // parked at the curb
+            const before = gap;
             check(o.pos.x, o.pos.z, o.spec.l / 2, 2.6);
+            if (gap < before) v.leader = o;
         }
         const frog = this.world.localFrog;
         if (!v.police?.chasing && frog?.body && !frog.isDead && frog.body.position.y < 4) check(frog.body.position.x, frog.body.position.z, .5, 2.4);
@@ -350,28 +523,53 @@ export class TrafficSystem {
             if (recycle && !v.police && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.spawn(v, center); continue; }
             if (recycle && v.police && !v.police.chasing && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.releasePolice(v); continue; }
             // Speed control: cruise, slow for turns, brake for anything ahead.
-            const gap = performance.now() < (v.ghostUntil || 0) ? Infinity : this.gapAhead(v);
+            const gap = this.gapAhead(v);
             let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(v.cruise, v.police?.chasing ? 11 : 7) : v.cruise;
             if (gap < 22) target = Math.min(target, Math.max(0, (gap - 2.5) * 1.1));
             const stopLine = this.approachCrossing(v);
             if (stopLine < 30) target = Math.min(target, Math.max(0, stopLine * 1.2));
-            // Unjam: a car stuck for a long time (not parked police) is
-            // quietly replaced if out of sight, or allowed to creep on.
-            if (v.speed < .5 && !v.police?.deployed && v.stunned <= 0) v.stuckFor = (v.stuckFor || 0) + dt; else v.stuckFor = 0;
-            if (v.stuckFor > 10) {
-                v.stuckFor = 0;
-                if (!v.police && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > 70) { this.spawn(v, center); continue; }
-                v.ghostUntil = performance.now() + 2500;
+            // A claim on a crossing we're not moving into is released after a
+            // moment so it can't lock everyone else out (re-claimed later).
+            if (v.crossing && v.seg.kind === 'line' && v.speed < .3) {
+                v.holdFor = (v.holdFor || 0) + dt;
+                if (v.holdFor > 2.5) { this.leaveCrossing(v); v.holdFor = 0; }
+            } else v.holdFor = 0;
+            // Solid vehicles: never drive into the one in front.
+            const blocker = target > 0 ? this.blockedByVehicle(v, Math.max(v.speed, 1) * dt + .05) : null;
+            if (blocker) { target = 0; v.speed = 0; v.leader ||= blocker; }
+            // Blocked (not by a red light): find another way. Queuing behind
+            // cars that are themselves just waiting (red light, normal queue)
+            // is not "blocked"; a dead stop ahead is (stuck car, parked police,
+            // a stunned/kicked car, a knocked-out frog).
+            v.inRedQueue = v.atRed || (!!v.leader && gap < 12 && !!v.leader.inRedQueue);
+            const L = v.leader;
+            const leaderStuck = !L || (!L.inRedQueue && ((L.stuckTotal || 0) > 4 || !!L.police?.deployed || L.stunned > 2));
+            const waiting = v.speed < .5 && !v.police?.deployed && v.stunned <= 0 && !v.inRedQueue && leaderStuck;
+            v.stuckFor = waiting ? (v.stuckFor || 0) + dt : 0;
+            if (v.stuckFor > 2.5 && !v.triedReroute) {
+                v.triedReroute = true;
+                const nearCrossing = v.seg.kind === 'line' && v.seg.length - v.s < 14;
+                if (!(nearCrossing && this.rerouteAtCrossing(v))) this.uTurn(v);
             }
+            if (v.stuckFor > 6) { v.triedReroute = false; v.stuckFor = 2.4; } // try again soon
+            if (!waiting) v.triedReroute = false;
+            // Long-stuck and out of sight: quietly replace it.
+            v.stuckTotal = waiting ? (v.stuckTotal || 0) + dt : 0;
+            if (v.stuckTotal > 15 && !v.police && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > 70) { this.spawn(v, center); continue; }
             if (v.stunned > 0) { v.stunned -= dt; target = 0; }
             const rate = target < v.speed ? 22 : 7; // brakes harder than it accelerates
             v.speed += THREE.MathUtils.clamp(target - v.speed, -rate * dt, rate * dt);
-            const park = v.police?.deployed ? 2.6 : 0;
+            if (v.police?.deployed && v.parkTarget === undefined) v.parkTarget = this.curbFree(v) ? 2.6 : 0;
+            if (!v.police?.deployed) v.parkTarget = undefined;
+            const park = v.parkTarget || 0;
             v.parkOffset = THREE.MathUtils.lerp(v.parkOffset || 0, park, Math.min(1, dt * 2));
+            // Solid vehicles: never drive into the one in front.
+            if (v.speed > 0 && this.blockedByVehicle(v, v.speed * dt + .05)) v.speed = 0;
             this.advance(v, v.speed * dt);
             v.vel.copy(v.fwd).multiplyScalar(v.speed);
         }
         this.started = true;
+        this.updateSignals();
         this.collideFrog();
         this.collideBall();
         this.collideNpcs();

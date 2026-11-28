@@ -62,7 +62,9 @@ export class PoliceSystem {
             if (!pol.chasing) continue;
             pol.target.set(pp.x, 0, pp.z);
             const dist = Math.hypot(v.pos.x - pp.x, v.pos.z - pp.z);
-            if (!pol.deployed && dist < 16) this.deploy(v, level);
+            // Pull over only on a straight stretch, clear of crossings.
+            const clearSpot = v.seg.kind === 'line' && v.s > 4 && v.seg.length - v.s > 12;
+            if (!pol.deployed && dist < 16 && clearSpot) this.deploy(v, level);
             else if (pol.deployed && dist > 60) this.remount(v);
         }
 
@@ -106,6 +108,7 @@ export class PoliceSystem {
     deploy(v, level) {
         v.police.deployed = true;
         v.stunned = 1e9; v.speed = 0;
+        this.world.traffic.leaveCrossing(v); // don't hold a crossing while parked
         const side = new THREE.Vector3(-v.fwd.z, 0, v.fwd.x);
         const count = level >= 2 ? 2 : 1;
         for (let k = 0; k < count; k++) {
