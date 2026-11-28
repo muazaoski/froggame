@@ -32,6 +32,11 @@ const REPORT = ['📞 Hello, police?!', '📞 A crazy frog is kicking people!', 
 const AMBULANCE = ['📞 Ambulance, please!', 'Call 999!', 'Is he okay?!', 'Oh no!!'];
 const FIGHT = ['Pick on someone your size!', 'Oh, you want some?!', 'You\'re done, frog!', 'Come here!', 'That\'s my friend!'];
 const SHOVE = ['Take that!', 'Hah!', 'How you like it?!', 'Hiyaa!'];
+const RAIN_LINES = ['Ugh, I forgot my umbrella!', 'Frogs LOVE rain, actually.', 'Puddle party!', 'My socks are soaked...', 'Perfect weather. Ribbit.'];
+const STORM_LINES = ['Did you hear that thunder?!', "Get inside, it's nasty out!", 'Is it safe to hop in this?', 'The sky is SO angry today.'];
+const FOG_LINES = ["I can't see a thing!", 'Spooky fog today...', 'Where did the city go?', 'Is that you, Kevin?'];
+const NIGHT_LINES = ['Late-night snack run?', 'The city looks pretty at night.', 'Who orders food at this hour?', "Can't sleep. Too many mosquitoes.", 'Night shift again...'];
+const THUNDER_LINES = ['WAH!', 'Eek! Thunder!', 'That was close!', 'Mama!!', '*hides*'];
 const DRIVER_SHOUT = ['Come back here!', 'Pay for the dent!', 'You owe me a paint job!', 'I\'m gonna flatten you!', 'Do you know what that car cost?!', 'Vandal!!'];
 const DRIVER_DONE = ['And stay away from my car!', 'Hmph. Lesson learned.', 'Next time it\'s the bumper, frog.'];
 const DRIVER_GIVEUP = ['Ugh. Not worth it.', 'Whatever, weirdo.', 'I\'m late anyway...', 'Insurance better cover this.'];
@@ -621,7 +626,9 @@ class Npc {
             if (this.mode === 'return') { this.mode = 'loop'; this.target.copy(this.corner(this.block, this.cornerIndex)); }
             else this.pickNextTarget();
         } else {
-            vx = toX / dist * this.speed; vz = toZ / dist * this.speed;
+            const hurry = 1 + (this.system.world.environment?.state?.rain || 0) * .6; // dash through the rain
+            vx = toX / dist * this.speed * hurry; vz = toZ / dist * this.speed * hurry;
+            this.speedNow = this.speed * hurry;
         }
         if (this.dynamic) {
             const k = Math.min(1, dt * 10);
@@ -716,7 +723,7 @@ class Npc {
         this.chatIn -= dt;
         if (this.chatIn <= 0) {
             this.chatIn = 10 + Math.random() * 22;
-            if (dist2 < 60 * 60) this.say(LINES[Math.floor(Math.random() * LINES.length)]);
+            if (dist2 < 60 * 60) this.say(this.system.chatterLine());
         }
     }
 }
@@ -834,6 +841,31 @@ export class NpcSystem {
             npc.victimOf = ev;
         }
         return hits.length > 0;
+    }
+
+    // Small talk that fits the weather and the time of day.
+    chatterLine() {
+        const s = this.world.environment?.state, r = Math.random();
+        if (s) {
+            if (s.storm > .5 && r < .6) return pick(STORM_LINES);
+            if (s.rain > .3 && r < .55) return pick(RAIN_LINES);
+            if (s.fog > .5 && r < .5) return pick(FOG_LINES);
+            if (s.daylight < .3 && r < .4) return pick(NIGHT_LINES);
+        }
+        return pick(LINES);
+    }
+
+    // A thunderclap: frogs nearby jump out of their skin.
+    onThunder(distance) {
+        if (distance > .55) return;
+        const player = this.playerPosition();
+        for (const npc of this.npcs) {
+            if (!npc.active || npc.knocked || npc.down || npc.reaction || !npc.mesh.visible) continue;
+            const d2 = (npc.body.position.x - player.x) ** 2 + (npc.body.position.z - player.z) ** 2;
+            if (d2 > 40 * 40 || Math.random() > .45) continue;
+            npc.say(pick(THUNDER_LINES), false);
+            npc.hopAttack = .25; // little startled hop
+        }
     }
 
     playerPosition() {

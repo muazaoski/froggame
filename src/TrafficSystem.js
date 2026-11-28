@@ -125,6 +125,38 @@ export class TrafficSystem {
         this.recycleTimer = 0;
         this.crossings = new Map(); // node key -> Set of vehicles in it
         this.buildSignals();
+        this.buildHeadlights(n);
+    }
+
+    // Headlight beams: a soft additive cone on the road in front of each car,
+    // shown at night and in fog (EnvironmentCycle calls setHeadlights).
+    buildHeadlights(n) {
+        this.headlightLevel = 0;
+        let map = null;
+        if (typeof document !== 'undefined') {
+            const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+            const g = c.getContext('2d');
+            const grad = g.createLinearGradient(0, 128, 0, 0);
+            grad.addColorStop(0, 'rgba(255,255,255,.95)'); grad.addColorStop(.6, 'rgba(255,255,255,.35)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+            g.fillStyle = grad;
+            g.beginPath(); g.moveTo(22, 128); g.lineTo(42, 128); g.lineTo(64, 0); g.lineTo(0, 0); g.closePath(); g.fill();
+            map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+        }
+        this.beamMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xfff1c4, map, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+        this.beamMaterial.visible = false;
+        this.beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.beamMaterial, n);
+        this.beams.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        this.beams.frustumCulled = false; this.beams.renderOrder = 2; this.beams.raycast = () => {};
+        this.beams.name = 'Headlights';
+        for (let i = 0; i < n; i++) this.beams.setMatrixAt(i, _zero);
+        this.world.scene.add(this.beams);
+    }
+
+    setHeadlights(level) {
+        this.headlightLevel = level;
+        if (!this.beamMaterial) return;
+        this.beamMaterial.opacity = level * .55;
+        this.beamMaterial.visible = level > .03;
     }
 
     // ---- traffic lights ------------------------------------------------------
@@ -330,6 +362,7 @@ export class TrafficSystem {
     hide(v) {
         for (let k = 0; k < MAX_PARTS; k++) this.parts.setMatrixAt(v.slot * MAX_PARTS + k, _zero);
         for (let k = 0; k < MAX_WHEELS; k++) this.wheels.setMatrixAt(v.slot * MAX_WHEELS + k, _zero);
+        this.beams?.setMatrixAt(v.slot, _zero);
     }
 
     // Position + heading from the current segment and distance s.
@@ -557,7 +590,9 @@ export class TrafficSystem {
             const now = performance.now();
             const panic = now < (v.panicUntil || 0);
             const S = STYLES[panic ? 'rush' : v.style] || STYLES.normal;
-            const cruise = panic ? Math.min(26, v.cruise * 1.6) : now < (v.angryUntil || 0) ? Math.min(24, v.cruise * 1.35) : v.cruise;
+            const env = this.world.environment?.state;
+            const weatherSlow = env ? 1 - .15 * env.rain - .3 * env.fog : 1; // careful in rain and fog
+            const cruise = (panic ? Math.min(26, v.cruise * 1.6) : now < (v.angryUntil || 0) ? Math.min(24, v.cruise * 1.35) : v.cruise) * (v.police?.chasing ? 1 : weatherSlow);
             let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(cruise, v.police?.chasing ? 12 : S.turn) : cruise;
             if (gap < 28) target = Math.min(target, Math.max(0, (gap - S.gap) * S.k));
             const stopLine = this.approachCrossing(v);
@@ -964,6 +999,13 @@ export class TrafficSystem {
                 if (v.rock.t > 1.2) v.rock = null;
             }
             _m.compose(v.pos, _q, _s.set(1, 1, 1));
+            if (this.beamMaterial?.visible) {
+                // Beam: flat on the road, starting at the front bumper. (Parked
+                // / abandoned cars and stopped drivers-out cars keep lights off.)
+                const off = v.abandoned || v.driverOut;
+                _part.compose(_t.set(0, .07 - v.pos.y, v.spec.l / 2 + 5.2), _rockQ.identity(), _s.set(off ? 0 : 4.6, 1, off ? 0 : 10));
+                this.beams.setMatrixAt(v.slot, _part.premultiply(_m));
+            }
             const parts = v.parts;
             for (let k = 0; k < MAX_PARTS; k++) {
                 const p = parts[k];
@@ -981,5 +1023,6 @@ export class TrafficSystem {
         }
         this.parts.instanceMatrix.needsUpdate = true;
         this.wheels.instanceMatrix.needsUpdate = true;
+        if (this.beams) this.beams.instanceMatrix.needsUpdate = true;
     }
 }

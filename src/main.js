@@ -593,6 +593,27 @@ function setupViewDistance(world) {
 }
 
 // Blood on/off (Settings). Remembered per browser.
+// Settings: pin the time of day / weather, or follow the shared live sky.
+function setupSkyOptions(world) {
+    const env = world.environment;
+    if (!env) return;
+    env.onThunder = (distance) => world.npcs?.onThunder(distance);
+    const wire = (id, attr, get, set) => {
+        const group = document.getElementById(id);
+        if (!group) return;
+        const sync = () => group.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', String(b.dataset[attr] === get())));
+        group.addEventListener('click', (e) => {
+            const button = e.target.closest(`button[data-${attr}]`);
+            if (!button) return;
+            set(button.dataset[attr]);
+            sync();
+        });
+        sync();
+    };
+    wire('time-options', 'time', () => env.timeOverride, (v) => env.setTimeOverride(v));
+    wire('weather-options', 'weather', () => env.weatherOverride, (v) => env.setWeatherOverride(v));
+}
+
 function setupBloodToggle(world) {
     try {
         const saved = localStorage.getItem('unfrog-blood');
@@ -2188,6 +2209,7 @@ function setupPoseEditor(frog) {
         world.minimap = new Minimap(world);
         world.healthHud = new HealthHud(world.minimap.slot);
         setupBloodToggle(world);
+        setupSkyOptions(world);
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);

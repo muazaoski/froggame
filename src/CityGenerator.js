@@ -76,6 +76,24 @@ const _c = new THREE.Color();
 // Instances are bucketed into square chunks so frustum and shadow-camera
 // culling skip most of the city each frame.
 export const CHUNK = 96;
+// Cheap position hash in [0, 1) (keeps the seeded RNG sequence untouched).
+function cityHash(x, y, z) {
+    const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+    return h - Math.floor(h);
+}
+
+// Soft round falloff for lamp light pools.
+function poolTexture() {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(.5, 'rgba(255,255,255,.45)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+}
+
 class Batch {
     constructor(name, geometry, { castShadow = true, solid = false } = {}) {
         this.name = name; this.geometry = geometry; this.castShadow = castShadow; this.solid = solid;
@@ -133,6 +151,8 @@ export class CityGenerator {
             cyl: new Batch('cyl', new THREE.CylinderGeometry(.5, .5, 1, 8)),
             ball: new Batch('ball', new THREE.IcosahedronGeometry(.5, 0)),
             cone: new Batch('cone', new THREE.ConeGeometry(.5, 1, 7)),
+            // Lit windows at night (unlit material, faded in by EnvironmentCycle).
+            glow: new Batch('glow', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
             // Distant skyline/hills: always drawn, never fogged, no collision.
             farBox: new Batch('farBox', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
             farBall: new Batch('farBall', new THREE.IcosahedronGeometry(.5, 1), { castShadow: false }),
@@ -152,6 +172,12 @@ export class CityGenerator {
         this.restaurants = [];
         this.shops = [];
         this.scooterSpawns = [];
+        this.lampSpots = [];          // [x, z] of every street lamp
+        this.cloudSprites = [];
+        this.cloudMaterials = [];
+        this.glowMaterial = null;     // lit windows
+        this.lampPoolMaterial = null; // light pools under lamps
+        this.lampBulbMaterial = null;
         this.solidMeshes = [];
         this.groundMeshes = [];
         this.restaurantIndex = 0;
@@ -216,6 +242,15 @@ export class CityGenerator {
                 const [x, z] = to(lx, lz); self.batches.roof.add(x, ly, z, sx, sy, sz, color, ry);
                 self.body(prismShape(sx, sy, sz), x, ly, z, ry);
             },
+            // A lit pane in front of a window; only some windows are lit
+            // (chosen by position, so the city's random layout is untouched).
+            glow(lx, ly, lz, sx, sy, sz, lry = 0, chance = .55) {
+                const [x, z] = to(lx, lz);
+                const h = cityHash(x, ly, z);
+                if (h > chance) return;
+                const k = cityHash(z, x, ly);
+                self.batches.glow.add(x, ly, z, sx, sy, sz, chance >= 1 ? 0xffe2a0 : k < .6 ? 0xffd27a : k < .85 ? 0xfff0c8 : 0x8fd0ff, ry + lry);
+            },
             plane(rect, lx, ly, lz, w, h, lry = 0, decal = false) {
                 const [x, z] = to(lx, lz);
                 self.quad(rect, x, ly, z, w, h, ry + lry, decal);
@@ -275,11 +310,15 @@ export class CityGenerator {
         const material = toonMaterial();
         const farMaterial = toonMaterial(); farMaterial.fog = false;
         this.stats = {};
+        this.glowMaterial = new THREE.MeshBasicNodeMaterial({ transparent: true, opacity: 0, depthWrite: false });
+        this.glowMaterial.visible = false;
+        this.buildLampLights();
         for (const [name, batch] of Object.entries(this.batches)) {
             this.stats[name] = batch.count;
             const far = name.startsWith('far');
-            for (const mesh of batch.build(far ? farMaterial : material)) {
+            for (const mesh of batch.build(name === 'glow' ? this.glowMaterial : far ? farMaterial : material)) {
                 this.group.add(mesh);
+                if (name === 'glow') mesh.raycast = () => {}; // never a camera/tongue target
                 if (batch.solid) this.solidMeshes.push(mesh);
                 if (name === 'ball') this.canopyMeshes.push(mesh); // tree tops: swing anchors
                 if (!far) this.chunkMeshes.push(mesh);
@@ -287,6 +326,28 @@ export class CityGenerator {
         }
         this.world.scene.add(this.group);
         return this;
+    }
+
+    // Night lighting for street lamps: a warm pool on the ground and a lit
+    // bulb, both faded in by EnvironmentCycle.
+    buildLampLights() {
+        const n = this.lampSpots.length;
+        if (!n) return;
+        const poolGeo = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
+        this.lampPoolMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xffc46b, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, map: poolTexture() });
+        this.lampPoolMaterial.visible = false;
+        const pools = new THREE.InstancedMesh(poolGeo, this.lampPoolMaterial, n);
+        this.lampBulbMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xfff6d0 });
+        this.lampBulbMaterial.visible = false;
+        const bulbs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.5, 1), this.lampBulbMaterial, n);
+        this.lampSpots.forEach(([x, z], i) => {
+            _o.position.set(x, .18, z); _o.rotation.set(0, 0, 0); _o.scale.set(5.5, 1, 5.5); _o.updateMatrix();
+            pools.setMatrixAt(i, _o.matrix);
+            _o.position.set(x, 5.05, z); _o.scale.set(.76, .6, .76); _o.updateMatrix();
+            bulbs.setMatrixAt(i, _o.matrix);
+        });
+        for (const m of [pools, bulbs]) { m.instanceMatrix.needsUpdate = true; m.castShadow = false; m.receiveShadow = false; m.raycast = () => {}; m.computeBoundingSphere(); this.group.add(m); }
+        pools.renderOrder = 2; pools.name = 'Lamp pools'; bulbs.name = 'Lamp bulbs';
     }
 
     buildGround() {
@@ -477,6 +538,7 @@ export class CityGenerator {
         const out = (d) => face === 'front' ? [lx, lz + d] : face === 'back' ? [lx, lz - d] : face === 'left' ? [lx - d, lz] : [lx + d, lz];
         let [ax, az] = out(.04); f.put('trim', ax, y, az, 1.7, 1.9, .1, trim, rot);
         [ax, az] = out(.08); f.put('trim', ax, y + .05, az, 1.25, 1.45, .08, P.glass, rot);
+        [ax, az] = out(.1225); f.glow(ax, y + .05, az, 1.21, 1.41, .008, rot, .5); // behind the mullion's face
         [ax, az] = out(.1); f.put('trim', ax, y + .05, az, .1, 1.45, .06, trim, rot);
         [ax, az] = out(.16); f.put('trim', ax, y - 1.02, az, 2, .16, .35, trim, rot);
         if (shutters && face === 'front') {
@@ -560,6 +622,7 @@ export class CityGenerator {
         const isFood = this.chance(downtown ? .7 : .5);
         const [name, signColor] = isFood ? RESTAURANTS[this.restaurantIndex++ % RESTAURANTS.length] : SHOPS[this.shopIndex++ % SHOPS.length];
         f.put('trim', 0, 1.6, front + .05, W - 1.5, 2.8, .12, P.glassLight);
+        f.glow(0, 1.6, front + .115, W - 1.6, 2.7, .008, 0, 1); // shops keep the lights on
         for (let x = -W / 2 + 1.5; x < W / 2 - 1; x += 2.6) f.put('trim', x, 1.6, front + .12, .2, 2.8, .1, P.white);
         f.put('trim', W * .3, 1.35, front + .14, 1.4, 2.5, .1, this.pick(DOOR_COLORS));
         // Striped awning.
@@ -623,6 +686,7 @@ export class CityGenerator {
                 const nx = Math.round(Math.sin(rot)), nz = Math.round(Math.cos(rot));
                 f.put('trim', lx + nx * .05, y, lz + nz * .05, 1.7, 1.9, .1, trim, rot);
                 f.put('trim', lx + nx * .1, y, lz + nz * .1, 1.3, 1.5, .08, (k + floor) % 5 === 0 ? P.glassLight : glass, rot);
+                f.glow(lx + nx * .155, y, lz + nz * .155, 1.26, 1.46, .02, rot, .5);
             }
         }
     }
@@ -646,6 +710,7 @@ export class CityGenerator {
             const y = 1.8 + k * fh;
             for (const x of [-W / 3, W / 3]) {
                 f.put('trim', x, y, front + .05, 1.4, 1.7, .1, P.glass);
+                f.glow(x, y, front + .105, 1.36, 1.66, .008, 0, .5);
                 for (const s of [-1, 1]) f.put('trim', x + s * 1, y, front + .09, .55, 1.8, .08, accent);
             }
         }
@@ -721,6 +786,7 @@ export class CityGenerator {
         this.batches.cyl.add(x, 2.6, z, .22, 5.2, .22, P.navy);
         this.batches.detail.add(x, 5.3, z, .9, .28, .9, P.navy);
         this.batches.ball.add(x, 5.05, z, .7, .55, .7, 0xfff3b0);
+        this.lampSpots.push([x, z]);
     }
 
     buildPark(ctx) {
@@ -961,7 +1027,7 @@ export class CityGenerator {
     }
 
     buildSky() {
-        const cloudMaterials = [1, 2, 3, 4].map(seed => new THREE.SpriteNodeMaterial({ map: cloudTexture(seed), transparent: true, alphaTest: .5, fog: false, depthWrite: false }));
+        const cloudMaterials = this.cloudMaterials = [1, 2, 3, 4].map(seed => new THREE.SpriteNodeMaterial({ map: cloudTexture(seed), transparent: true, alphaTest: .5, fog: false, depthWrite: false }));
         for (let k = 0; k < 22; k++) {
             const a = this.r(0, Math.PI * 2), r = this.r(650, 950);
             const material = cloudMaterials[k % cloudMaterials.length];
@@ -971,6 +1037,7 @@ export class CityGenerator {
             sprite.position.set(Math.cos(a) * r, this.r(110, 260), Math.sin(a) * r);
             sprite.renderOrder = -1;
             this.group.add(sprite);
+            this.cloudSprites.push(sprite);
             this.animated.push({ cloud: sprite, angle: a, radius: r, speed: this.r(.002, .006) });
         }
     }
