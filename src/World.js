@@ -44,7 +44,7 @@ import { Config } from './Config.js';
 import { ParticleSystem } from './ParticleSystem.js';
 import {EnvironmentCycle} from './EnvironmentCycle.js';
 import { AudioManager } from './AudioManager.js';
-import { CityGenerator, CITY } from './CityGenerator.js';
+import { CityGenerator, CITY, CHUNK } from './CityGenerator.js';
 
 export class World {
     constructor() {
@@ -1406,7 +1406,13 @@ transform - origin: right center;
         }
 
         // Update direction light to follow player
-        if (this.localFrog && this.localFrog.mesh) {
+        // The shadow map is re-rendered every other frame (it redraws every
+        // caster); the light only follows the frog on those frames so the
+        // shadows never swim against a stale map.
+        this._shadowFrame = (this._shadowFrame || 0) + 1;
+        const shadowFrame = this._shadowFrame % 2 === 0;
+        if (this.dirLight?.shadow) { this.dirLight.shadow.autoUpdate = false; if (shadowFrame) this.dirLight.shadow.needsUpdate = true; }
+        if (this.localFrog && this.localFrog.mesh && shadowFrame) {
             if (this.dirLight) {
                 const targetPos = this.localFrog.mesh.position;
                 const offset = this.environment?.sunOffset || new THREE.Vector3(20, 30, 10);
@@ -1556,6 +1562,9 @@ transform - origin: right center;
         if (a.time < 1.5) return;
         const fps = a.frames / a.time;
         a.time = 0; a.frames = 0;
+        // A hidden / unfocused window is throttled by the browser (a few fps):
+        // that says nothing about the GPU, so don't lower the quality for it.
+        if ((typeof document !== 'undefined' && document.hidden) || fps < 12) return;
         const current = this.renderer.getPixelRatio();
         const setRatio = (ratio) => {
             this.renderer.setPixelRatio(ratio);
@@ -1588,7 +1597,7 @@ transform - origin: right center;
         this._chunkFrame = (this._chunkFrame || 0) + 1;
         if (!force && this._chunkFrame % 8 !== 0) return;
         const cx = this.camera.position.x, cz = this.camera.position.z;
-        const reach = Config.viewDistance + 68; // + half a chunk diagonal
+        const reach = Config.viewDistance + CHUNK * .71; // + half a chunk diagonal
         const reach2 = reach * reach;
         for (const mesh of meshes) {
             const c = mesh.userData.chunk;

@@ -76,7 +76,9 @@ const _c = new THREE.Color();
 
 // Instances are bucketed into square chunks so frustum and shadow-camera
 // culling skip most of the city each frame.
-export const CHUNK = 96;
+// Bigger chunks = fewer draw calls (WebGPU's per-draw CPU cost is the
+// bottleneck here, not triangles).
+export const CHUNK = 192;
 // Cheap position hash in [0, 1) (keeps the seeded RNG sequence untouched).
 function cityHash(x, y, z) {
     const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
@@ -147,8 +149,8 @@ export class CityGenerator {
             // One opaque mesh = one draw call (no blending, no sorting).
             glow: new Batch('glow', new THREE.BoxGeometry(1, 1, 1), { castShadow: false, single: true }),
             // Distant skyline/hills: always drawn, never fogged, no collision.
-            farBox: new Batch('farBox', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
-            farBall: new Batch('farBall', new THREE.IcosahedronGeometry(.5, 1), { castShadow: false }),
+            farBox: new Batch('farBox', new THREE.BoxGeometry(1, 1, 1), { castShadow: false, single: true }),
+            farBall: new Batch('farBall', new THREE.IcosahedronGeometry(.5, 1), { castShadow: false, single: true }),
         };
         this.chunkMeshes = [];
         this.canopyMeshes = [];

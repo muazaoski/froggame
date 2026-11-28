@@ -7,7 +7,8 @@ import * as THREE from 'three/webgpu';
 import * as CANNON from 'cannon-es';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Frog } from './Frog.js';
-import { toonFromStandard } from './ToonStyle.js';
+import { toonFromStandard, toonMaterial } from './ToonStyle.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CITY } from './CityGenerator.js';
 import { Config } from './Config.js';
 
@@ -56,16 +57,6 @@ const LOOP_HALF = 19.6;     // sidewalk ring half-size around a block centre
 const WALK_Y = 0.5;         // body centre height on the ground
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]]; // clockwise around a block
 
-const materialCache = new Map();
-function npcMaterial(source, key, color) {
-    const k = key + '|' + color;
-    if (!materialCache.has(k)) {
-        const m = toonFromStandard(source);
-        if (color) m.color.set(color);
-        materialCache.set(k, m);
-    }
-    return materialCache.get(k);
-}
 
 class Npc {
     constructor(system, index, role = 'civilian') {
@@ -100,24 +91,55 @@ class Npc {
         this.active = false;
     }
 
+    // The frog model is ~10 meshes (body, eyes, pupils, mouth, legs...): 10
+    // draw calls per NPC, twice with shadows. Everything that doesn't move
+    // on its own is merged into ONE vertex-coloured mesh; only the two
+    // walking legs stay separate. 10 draws -> 3.
     buildModel() {
         if (this.modelReady || !Frog.modelGeometry) return;
         const model = Frog.modelGeometry.clone();
         const dark = new THREE.Color(this.color).multiplyScalar(0.55).getHexString();
-        model.traverse((child) => {
-            if (!child.isMesh) return;
+        model.updateMatrixWorld(true);
+        const toModel = new THREE.Matrix4().copy(model.matrixWorld).invert();
+        const parts = [], merged = [];
+        model.traverse((child) => { if (child.isMesh) parts.push(child); });
+        for (const child of parts) {
             const name = child.name.toLowerCase();
             let color = this.color;
             if (name.includes('pupil')) color = '#000000';
             else if (name.includes('eye') || name.includes('white')) color = '#ffffff';
             else if (name.includes('mouth')) color = '#' + dark;
-            child.material = npcMaterial(child.material, name, color);
-            child.castShadow = true;
-            child.receiveShadow = true;
             if (name.includes('leftleg') || name.includes('rightleg')) {
+                // Legs move, so they stay separate meshes, but share the one
+                // vertex-coloured material (no new shader per frog colour).
+                const lg = child.geometry.clone();
+                for (const key of Object.keys(lg.attributes)) if (key !== 'position' && key !== 'normal') lg.deleteAttribute(key);
+                const lc = new THREE.Color(color), ln = lg.attributes.position.count, lcol = new Float32Array(ln * 3);
+                for (let i = 0; i < ln; i++) { lcol[i * 3] = lc.r; lcol[i * 3 + 1] = lc.g; lcol[i * 3 + 2] = lc.b; }
+                lg.setAttribute('color', new THREE.BufferAttribute(lcol, 3));
+                child.geometry = lg;
+                child.material = Npc.bodyMaterial ||= toonMaterial({ vertexColors: true });
+                child.castShadow = true; child.receiveShadow = true;
                 this.legs.push({ mesh: child, base: child.rotation.x, side: name.includes('left') ? 1 : -1 });
+                continue;
             }
-        });
+            const g = child.geometry.index ? child.geometry.toNonIndexed() : child.geometry.clone();
+            for (const key of Object.keys(g.attributes)) if (key !== 'position' && key !== 'normal') g.deleteAttribute(key);
+            g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toModel, child.matrixWorld));
+            const c = new THREE.Color(color), n = g.attributes.position.count, colors = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) { colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b; }
+            g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            merged.push(g);
+            child.parent.remove(child);
+        }
+        if (merged.length) {
+            const body = new THREE.Mesh(mergeGeometries(merged), Npc.bodyMaterial ||= toonMaterial({ vertexColors: true }));
+            body.name = 'NPC body';
+            body.castShadow = true; body.receiveShadow = true;
+            model.add(body);
+            for (const g of merged) g.dispose();
+        }
+        this.shadowParts = [...model.children.filter(o => o.isMesh), ...this.legs.map(l => l.mesh)];
         this.bodyGroup.add(model);
         if (this.role === 'cop') this.bodyGroup.add(Npc.copCap());
         this.modelReady = true;
@@ -344,6 +366,12 @@ class Npc {
             this.maxShoves = Math.min(6, this.maxShoves + 1);
             this.say(pick(DRIVER_RAGE), false);
         }
+    }
+
+    setShadows(on) {
+        if (this.castsShadow === on || !this.shadowParts) return;
+        this.castsShadow = on;
+        for (const m of this.shadowParts) m.castShadow = on;
     }
 
     despawn() {
@@ -704,12 +732,14 @@ class Npc {
         if (this.role !== 'civilian') {
             const draw = Math.min(Config.viewDistance, Config.npcDrawDistance);
             this.mesh.visible = dist2 < draw * draw;
+            this.setShadows(dist2 < 30 * 30);
             this.chat.visible = this.mesh.visible && dist2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
             return;
         }
 
         const draw = Math.min(Config.viewDistance, Config.npcDrawDistance);
         this.mesh.visible = dist2 < draw * draw; // tiny at range; saves draw calls
+        this.setShadows(dist2 < 30 * 30);
         // CSS2D labels ignore their parent's visibility, so the bubble needs
         // its own distance check (otherwise it shows from across the city).
         this.chat.visible = this.mesh.visible && dist2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
