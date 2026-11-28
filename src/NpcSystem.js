@@ -191,6 +191,7 @@ class Npc {
         this.health = Config.copHealth; this.down = null; this.lastHurt = 0;
         this.knocked = null; this.reaction = null; this.pendingReaction = null;
         this.arrest = 0; this.shoutIn = .2; this.leaving = 0; this.saidArrest = false;
+        this.car = null; this.saidLeave = false; this.leaveDir = null;
         this.phase = Math.random() * 10; this.yaw = undefined;
         this.stuckTimer = 0; this.stuckFrom = this.body.position.clone ? new THREE.Vector3(pos.x, WALK_Y, pos.z) : new THREE.Vector3();
         if (!this.active) {
@@ -209,12 +210,32 @@ class Npc {
         let vx = 0, vz = 0;
         if (this.pause > 0) this.pause -= dt;
         else if (!wanted?.level || !frog?.body || frog.isDead) {
-            // Off duty: wander off, then clock out.
+            // Off duty: walk back to our cruiser's door and get in.
             this.leaving += dt;
-            if (this.leaving > 6) { this.system.removeCop(this); return; }
-            const away = this.leaveDir ||= new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).normalize();
-            vx = away.x * 2; vz = away.z * 2;
+            const car = this.car?.active && this.car.police ? this.car : null;
+            if (car) {
+                if (!this.saidLeave) { this.saidLeave = true; this.say(pick(['Lost him...', 'Back to the station.', 'Next time, frog.', 'Ugh. Paperwork.']), false); }
+                const side = new THREE.Vector3(-car.fwd.z, 0, car.fwd.x);
+                const sign = (p.x - car.pos.x) * side.x + (p.z - car.pos.z) * side.z >= 0 ? 1 : -1;
+                const door = car.pos.clone().addScaledVector(side, sign * (car.spec.w / 2 + .7));
+                const dx = door.x - p.x, dz = door.z - p.z, dist = Math.hypot(dx, dz);
+                // Reaching the door, or bumping into our car from any side, counts.
+                const touchingCar = world.traffic?.contact(car, p, 1.1);
+                if (dist < .9 || touchingCar || this.leaving > 20) {
+                    world.police?.copBoarded(this);
+                    this.system.removeCop(this);
+                    return;
+                }
+                vx = dx / dist * 4.5; vz = dz / dist * 4.5;
+                this.faceTowards(Math.atan2(dx, dz), dt);
+            } else {
+                // No car to go back to: wander off, then clock out.
+                if (this.leaving > 6) { this.system.removeCop(this); return; }
+                const away = this.leaveDir ||= new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).normalize();
+                vx = away.x * 2; vz = away.z * 2;
+            }
         } else {
+            this.saidLeave = false;
             const t = frog.body.position;
             const dx = t.x - p.x, dz = t.z - p.z, dist = Math.hypot(dx, dz);
             if (dist > 1.1) { vx = dx / dist * this.speed; vz = dz / dist * this.speed; }
@@ -233,7 +254,7 @@ class Npc {
         b.velocity.z += (vz - b.velocity.z) * k;
         this.moving = vx !== 0 || vz !== 0;
         this.speedNow = Math.hypot(vx, vz);
-        if (this.moving && !wanted?.level) this.faceTowards(Math.atan2(vx, vz), dt);
+        if (this.moving && !wanted?.level && !this.car) this.faceTowards(Math.atan2(vx, vz), dt);
     }
 
     despawn() {

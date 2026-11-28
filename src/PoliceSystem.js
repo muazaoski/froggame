@@ -59,6 +59,7 @@ export class PoliceSystem {
 
         for (const v of cars) {
             const pol = v.police;
+            if (pol.returning && !pol.cops.some(c => c.active)) this.driveOff(v);
             if (!pol.chasing) continue;
             pol.target.set(pp.x, 0, pp.z);
             const dist = Math.hypot(v.pos.x - pp.x, v.pos.z - pp.z);
@@ -114,7 +115,7 @@ export class PoliceSystem {
         for (let k = 0; k < count; k++) {
             const pos = v.pos.clone().addScaledVector(side, (k ? -1 : 1) * (v.spec.w / 2 + .9)).addScaledVector(v.fwd, k ? -.6 : .6);
             const cop = this.world.npcs?.spawnCop(pos);
-            if (cop) v.police.cops.push(cop);
+            if (cop) { cop.car = v; v.police.cops.push(cop); }
         }
     }
 
@@ -131,12 +132,31 @@ export class PoliceSystem {
         v.stunned = 0;
     }
 
+    // Stars gone: units on the move just drive off; parked units wait for
+    // their cops to walk back and get in (see returnToCar), then leave.
     standDown() {
         for (const v of this.cruisers()) {
-            v.police.chasing = false; v.police.deployed = false; v.stunned = 0;
-            v.police.cops = [];
+            v.police.chasing = false;
+            if (v.police.deployed && v.police.cops.some(c => c.active)) v.police.returning = true;
+            else { v.police.deployed = false; v.stunned = 0; v.police.cops = []; }
         }
-        // Foot cops clock out on their own (copWalk) once the wanted level is 0.
+    }
+
+    // A cop got back in: once the whole crew is aboard the cruiser leaves.
+    copBoarded(cop) {
+        const v = cop.car;
+        cop.car = null;
+        if (!v?.police) return;
+        v.police.cops = v.police.cops.filter(c => c !== cop && c.active);
+        if (v.police.returning && !v.police.cops.length) this.driveOff(v);
+    }
+
+    driveOff(v) {
+        v.police.returning = false;
+        v.police.deployed = false;
+        v.police.chasing = false;
+        v.stunned = 0;
+        v.speed = 0;
     }
 
     // BUSTED: arrested by a cop. Brief cuffed pause, then released at the plaza.
