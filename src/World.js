@@ -37,8 +37,6 @@ import { floor, screenSize } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
-import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { dotScreen } from 'three/addons/tsl/display/DotScreenNode.js';
 import { rgbShift } from 'three/addons/tsl/display/RGBShiftNode.js';
 import { sobel } from 'three/addons/tsl/display/SobelOperatorNode.js';
@@ -46,6 +44,7 @@ import { Config } from './Config.js';
 import { ParticleSystem } from './ParticleSystem.js';
 import {EnvironmentCycle} from './EnvironmentCycle.js';
 import { AudioManager } from './AudioManager.js';
+import { CityGenerator, CITY } from './CityGenerator.js';
 
 export class World {
     constructor() {
@@ -53,12 +52,12 @@ export class World {
 
         // SCENE
         this.scene = new THREE.Scene();
-        this.scene.background = new THREE.Color(0xe8efeb);
-        this.scene.backgroundNode = mix(color(0xe8efeb), color(0xb5d4dd), screenUV.y);
-        this.scene.fog = new THREE.Fog(0xe8efeb, 35, 105);
+        this.scene.background = new THREE.Color(0xbfe6ff);
+        this.scene.backgroundNode = mix(color(0xbfe6ff), color(0x2f8de8), screenUV.y);
+        this.scene.fog = new THREE.Fog(0xbfe6ff, Config.fogNear, Config.fogFar);
 
         // CAMERA
-        this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
+        this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1600);
         this.camera.position.set(0, 15, 15);
         this.camera.lookAt(0, 0, 0);
 
@@ -144,8 +143,6 @@ export class World {
         this.wallMeshes = [];    // For camera occlusion
         this.waterMeshes = [];   // For water detection
 
-        // LOAD LEVEL
-        this.loadLevel();
 
         // ENTITIES
         this.frogs = {}; // Map socketId -> Frog
@@ -201,7 +198,8 @@ export class World {
         // Initialize Particle System for VFX
         this.particles = new ParticleSystem(this.scene);
 
-        this.waterLevel = null;
+        // LOAD LEVEL (needs water uniforms, scooter lists and particles above)
+        this.loadLevel();
 
         // Initialize Soccer Ball - spawn from sky in a random area
         const spawnX = (Math.random() - 0.5) * Config.ballSpawnRangeX * 2;
@@ -230,12 +228,12 @@ export class World {
 
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMapping = THREE.NeutralToneMapping; // keeps toon colours saturated
         this.renderer.toneMappingExposure = Config.renderExposure;
 
         // Enable Shadow Maps for WebGPU
         this.renderer.shadowMap.enabled = Config.shadowEnabled;
-        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.shadowMap.type = THREE.PCFShadowMap; // crisp cel-shadow edges
 
         this.container.appendChild(this.renderer.domElement);
 
@@ -400,19 +398,7 @@ this.ppUniforms = {
             const fxaaPass = fxaa(postFX);
             const finalOutput = mix(postFX, fxaaPass, u.fxaaEnabled);
 
-            // Café contact depth: installed r181 API, reconstructed normals keep
-            // the existing scene pass/material outputs intact (no MRT override).
-            this.cafeAO = ao(depth, null, this.camera);
-            this.cafeAO.resolutionScale = .5;
-            this.cafeAO.radius.value = Config.gtaoRadius;
-            this.cafeAO.samples.value = Config.gtaoSamples;
-            this.cafeAO.thickness.value = Config.gtaoThickness;
-            const cleanAO = denoise(this.cafeAO.getTextureNode(), depth, null, this.camera);
-            const cafeColor = vec4(postFX.rgb.mul(mix(float(1), cleanAO.r, u.gtaoIntensity)), postFX.a);
-            this.cafeOutput = mix(cafeColor, fxaa(cafeColor), u.fxaaEnabled);
             this.baseOutput = finalOutput;
-            // Separate graphs mean AO/denoise do not run in the arena or when
-            // disabled. Recompile only on entering/leaving the café map.
             this.postProcessing.outputNode = finalOutput;
             console.log('📺 Post-Processing initialized!');
         }
@@ -429,9 +415,7 @@ this.ppUniforms = {
             if (loadingBar) loadingBar.style.width = progress + '%';
 
             // Helpful status messages based on what's loading
-            if (url.includes('world.glb')) {
-                if (loadingStatus) loadingStatus.textContent = 'Analyzing Terrain & Lilypads...';
-            } else if (url.includes('scooter.glb')) {
+            if (url.includes('scooter.glb')) {
                 if (loadingStatus) loadingStatus.textContent = 'Polishing Scooters...';
             } else if (url.includes('frog_ready')) {
                 if (loadingStatus) loadingStatus.textContent = 'Waking up Frogs...';
@@ -442,7 +426,7 @@ this.ppUniforms = {
 
         this.loadingManager.onLoad = () => {
             console.log('Loading complete!');
-            if (loadingStatus) loadingStatus.textContent = 'Optimizing Grass & Shadows...';
+            if (loadingStatus) loadingStatus.textContent = 'Painting the city...';
 
             // Give a tiny moment for instancing to happen if needed
             setTimeout(() => {
@@ -502,13 +486,6 @@ this.ppUniforms = {
     }
 
     loadLevel() {
-        const loader = new GLTFLoader(this.loadingManager);
-        loader.setMeshoptDecoder(MeshoptDecoder); // Enable meshopt compressed models
-        this.wallMeshes = []; // Track walls for camera occlusion
-        const grassInstances = [];
-        let grassTemplate = null;
-        const bushInstances = [];
-        let bushTemplate = null;
 
         // PRELOAD ALL ENTITY MODELS during loading screen
         // These will be cached by their respective classes for instant cloning later
@@ -538,6 +515,7 @@ this.ppUniforms = {
             if (!gltf || !gltf.scene) return;
             Scooter.modelCache = gltf.scene.clone();
             console.log('🛴 Scooter model preloaded');
+            for (const position of this.city?.scooterSpawns || []) this.spawnScooterAtZone({ position });
         });
         Ball.loader.setMeshoptDecoder(MeshoptDecoder);
         Ball.loader.load('/models/ball.glb', (gltf) => {
@@ -546,114 +524,25 @@ this.ppUniforms = {
             console.log('⚽ Ball model preloaded');
         });
 
-        loader.load('/models/world.glb', (gltf) => {
-            if (!gltf || !gltf.scene) {
-                console.error('World model loaded but gltf.scene is missing');
-                return;
-            }
-            const level = gltf.scene;
-            this.scene.add(level);
+        this.buildCity();
+    }
 
-            level.traverse((child) => {
-                if(child.isLight){
-                    // glTF sun/fill lights are global even far from the arena.
-                    (this.arenaLights??=[]).push({light:child,visible:child.visible});
-                    child.visible=this.mapId!=='neighborhood'&&child.visible;
-                }
-                if (child.isMesh) {
-                    const nameLower = child.name.toLowerCase();
-                    const isWater = nameLower.includes('water');
-                    const isSpawn = nameLower.includes('scooterspawn');
+    buildCity() {
+        const started = performance.now();
+        this.city = new CityGenerator(this).build();
+        this.terrainMeshes.push(...this.city.groundMeshes, ...this.city.solidMeshes);
+        this.wallMeshes = [];
+        this.cameraBlockers = this.city.solidMeshes;
+        this.setupWaterMaterial(this.city.water);
+        this.waterMeshes.push(this.city.water);
+        this.city.updateStreaming([new THREE.Vector3(0, 0, 0)]);
+        this._raycastTargets = null;
+        console.log(`City built in ${Math.round(performance.now() - started)} ms: ${this.city.houses.length} homes, ${this.city.restaurants.length} restaurants, ${this.city.shops.length} shops`);
+    }
 
-                    child.castShadow = true;
-                    child.receiveShadow = true;
-
-                    // Make material support transparency for camera occlusion
-                    if (child.material) {
-                        child.material.transparent = true;
-                        child.material.opacity = 1;
-                        child.userData.originalOpacity = 1;
-                        child.userData.targetOpacity = 1;
-
-                        // TOON LOOK / CYCLES COLORS
-                        if (nameLower.includes('terrain') || nameLower.includes('island')) {
-                            child.material.color.setHex(0x639f72); // Meadow green, not fluorescent lime
-                            child.material.emissive.setHex(0x000000);
-                            child.material.emissiveIntensity = 0.0;
-                            child.material.roughness = 0.8;
-                        }
-                        if (isWater) {
-                            this.setupWaterMaterial(child);
-                            this.waterMeshes.push(child);
-                        } else if (!isSpawn && child.material.isMeshStandardMaterial) {
-                            // Low-poly surfaces get coherent warm tops and cool side facets.
-                            // Keep each asset's colour, texture and transparency settings.
-                            const source = child.material;
-                            const surface = new THREE.MeshStandardNodeMaterial();
-                            for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap', 'alphaTest', 'opacity', 'transparent', 'side', 'depthWrite', 'vertexColors', 'metalness']) {
-                                surface[key] = source[key];
-                            }
-                            surface.color.copy(source.color);
-                            surface.emissive.copy(source.emissive);
-                            surface.emissiveIntensity = source.emissiveIntensity;
-                            surface.roughness = Math.max(source.roughness, 0.65);
-                            const facing = normalWorld.dot(vec3(0.45, 0.8, 0.35));
-                            const facetTint = mix(color(0xb4cbd5), color(0xfff2dc), smoothstep(float(-0.25), float(0.85), facing));
-                            const heightLift = mix(float(0.88), float(1.0), smoothstep(float(-1.0), float(8.0), positionWorld.y));
-                            surface.colorNode = materialColor.mul(facetTint).mul(heightLift);
-                            child.material = surface;
-                        }
-                    }
-
-                    // Track terrain for physics/alignment
-                    if (!isWater && !isSpawn) {
-                        this.terrainMeshes.push(child);
-                    }
-
-                    // Track as wall for camera occlusion
-                    if (!nameLower.includes('ground') && !nameLower.includes('floor')) {
-                        this.wallMeshes.push(child);
-                    }
-
-                    // Detect scooter spawn zones
-                    if (isSpawn) {
-                        child.visible = false;
-                        child.userData.isSpawnPlate = true;
-                        const worldPos = new THREE.Vector3();
-                        child.getWorldPosition(worldPos);
-                        const zone = { position: worldPos, mesh: child };
-                        this.scooterSpawnZones.push(zone);
-                        setTimeout(() => this.spawnScooterAtZone(zone), 100);
-                    }
-
-                    // Physics Generation
-                    if (child.name.startsWith('Ghost_') || isWater || nameLower.includes('bush')) {
-                        // Pass (No physics for markers, water, or bushes)
-                    } else if (!isSpawn) {
-                        this.createPhysicsForMesh(child);
-                    }
-                }
-            });
-        }, undefined, (err) => {
-            console.error('Error loading world:', err);
-            // Fallback ground if load fails
-            const groundGeo = new THREE.PlaneGeometry(100, 100);
-            const groundMat = new THREE.MeshStandardMaterial({ color: 0x0077be });
-            const ground = new THREE.Mesh(groundGeo, groundMat);
-            ground.rotation.x = -Math.PI / 2;
-            ground.receiveShadow = true;
-            this.scene.add(ground);
-
-            // Fallback Physics
-            const groundShape = new CANNON.Plane();
-            const groundBody = new CANNON.Body({ mass: 0 });
-            groundBody.addShape(groundShape);
-            groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
-            this.physics.world.addBody(groundBody);
-
-            // Spawn grapple hooks after level loads
-            this.spawnGrappleHooks();
-        });
+    getSpawnPoint() {
+        const a = Math.random() * Math.PI * 2, r = 8 + Math.random() * 6;
+        return { x: Math.cos(a) * r, y: 4, z: Math.sin(a) * r };
     }
 
     spawnGrappleHooks() {
@@ -1096,7 +985,7 @@ this.ppUniforms = {
         this.scene.add(frog.mesh);
         this.localFrog = frog;
         this.frogs[id] = frog;
-        frog.mapId = startData?.mapId || 'arena';
+        frog.mapId = startData?.mapId || 'city';
         this.mapId = frog.mapId;
 
         // Give frog access to particle system and audio for VFX
@@ -1127,7 +1016,7 @@ this.ppUniforms = {
         }
 
         const frog = new Frog(id, data.color, this.physics, false);
-        frog.mapId = data.mapId || 'arena';
+        frog.mapId = data.mapId || 'city';
         if (data.name) frog.setName(data.name);
         frog.level = data.level || 1;
         frog.bio = data.bio || '';
@@ -1153,92 +1042,6 @@ this.ppUniforms = {
         frog.audio = this.audio;
 
         return frog;
-    }
-
-    createNeighborhood() {
-        if (this.neighborhood) return;
-        const group = new THREE.Group();
-        group.name = 'Frogstead';
-        this.scene.add(group);
-        this.neighborhood = group;
-        this.housePlots = [];
-        // Flat-colour neighborhood surfaces keep plot boundaries readable under the arena's lighting.
-        const grass = new THREE.MeshBasicNodeMaterial({color:0x538258,transparent:true});
-        const road = new THREE.MeshBasicNodeMaterial({color:0x857963,transparent:true});
-        const border = new THREE.MeshBasicNodeMaterial({color:0xd8ceb0,transparent:true});
-        const plot = new THREE.MeshBasicNodeMaterial({color:0x739660,transparent:true});
-        const hedge = new THREE.MeshBasicNodeMaterial({color:0x34563d,transparent:true});
-        if(this.environment)for(const material of [grass,road,border,plot,hedge])material.colorNode=materialColor.mul(this.environment.groundTint);
-        const box = (name, x, y, z, width, height, depth, material, solid=false) => {
-            const mesh = new THREE.Mesh(new THREE.BoxGeometry(width,height,depth),material);
-            mesh.name = name;
-            mesh.position.set(1000+x,y,z);
-            mesh.receiveShadow = true;
-            mesh.castShadow = height > 0.5;
-            group.add(mesh);
-            if (solid) {
-                const body = new CANNON.Body({mass:0,material:this.physics.groundMaterial,collisionFilterGroup:this.physics.FILTER_TERRAIN});
-                body.addShape(new CANNON.Box(new CANNON.Vec3(width/2,height/2,depth/2)));
-                body.position.set(1000+x,y,z);
-                this.physics.world.addBody(body);
-                this.terrainMeshes.push(mesh);
-                if (name !== 'Frogstead ground') { this.wallMeshes.push(mesh);mesh.userData.originalOpacity=1; }
-            }
-            return mesh;
-        };
-        box('Frogstead ground',0,29,0,132,2,100,grass,true);
-        box('Main lane',0,30.03,0,124,.05,10,road);
-        box('North walk',0,30.035,-7,124,.05,3,border);
-        box('South walk',0,30.035,7,124,.05,3,border);
-        box('Spawn plaza',0,30.045,0,13,.06,13,border);
-        const label = (text,x,z,plotId=null) => {
-            const canvas = document.createElement('canvas');canvas.width=512;canvas.height=128;
-            const ctx=canvas.getContext('2d');
-            ctx.fillStyle='#193b31';ctx.fillRect(0,0,512,128);
-            ctx.fillStyle='#f4ebce';ctx.font='bold 46px Arial';ctx.textAlign='center';ctx.fillText(text,256,82);
-            const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
-            const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthWrite:false}));
-            sprite.position.set(1000+x,31,z);sprite.scale.set(3,.75,1);sprite.userData.plotId=plotId;group.add(sprite);
-        };
-        let number=1;
-        for (const z of [-25,25]) for (const x of [-50,-30,-10,10,30,50]) {
-            const id=number++;
-            this.housePlots.push({id,x:1000+x,z,width:16,depth:24});
-            box('House plot '+id,x,30.025,z,16,.04,24,plot);
-            for (const side of [-1,1]) {
-                box('Plot boundary',x+side*8,30.08,z,.16,.12,24,border);
-                box('Plot boundary',x,30.08,z+side*12,16,.12,.16,border);
-            }
-            box('Plot path',x,30.04,Math.sign(z)*10,2,.04,5,border);
-            label('PLOT '+String(id).padStart(2,'0'),x,z,id);
-        }
-        box('West hedge',-65,31.2,0,2,2.4,100,hedge,true);
-        box('East hedge',65,31.2,0,2,2.4,100,hedge,true);
-        box('North hedge',0,31.2,-49,132,2.4,2,hedge,true);
-        box('South hedge',0,31.2,49,132,2.4,2,hedge,true);
-        label('FROGSTEAD',0,-10);
-        group.updateMatrixWorld(true);
-        this._raycastTargets = null;
-    }
-
-    teleportToMap(data) {
-        const frog=this.localFrog;
-        if (!frog) return;
-        const sameCafeMap=this.mapId==='neighborhood'&&data.mapId==='neighborhood';
-        if (data.mapId === 'neighborhood') this.createNeighborhood();
-        frog.finishTongue();
-        if (frog.currentScooter) frog.currentScooter.dismount();
-        this.mapId=frog.mapId=data.mapId;
-        frog.body.position.set(data.x,data.y,data.z);
-        frog.body.velocity.set(0,0,0);frog.body.angularVelocity.set(0,0,0);
-        frog.mesh.position.copy(frog.body.position);
-        frog.lastGroundTime=frog.jumpBufferedUntil=-Infinity;
-        if(!sameCafeMap){
-            this.camera.position.set(data.x,data.y+8,data.z+14);this.camera.lookAt(frog.mesh.position);
-            if(this.cafeOutsideFov!==undefined){this.camera.fov=this.cafeOutsideFov;this.camera.updateProjectionMatrix();}
-            this.cafeCameraKey=null;this.cafeCameraTransition=null;this.cafeCameraPlotId=null;this._cameraLookAt=frog.mesh.position.clone();this.cameraControlAngle=this.cameraOrbitAngle;
-        }
-        this.showToast(data.mapId==='neighborhood' ? 'Welcome to Frogstead · 12 house plots' : 'Back in the arena');
     }
 
     checkPunchCollision(attackerId, position, direction, radius) {
@@ -1419,12 +1222,8 @@ transform - origin: right center;
 
         // Get target position (frog)
         const targetPos = this.localFrog.mesh.position.clone();
-        const cafe=this.cafeSystem?.cameraCafe();
-        const locked=!!cafe||this.cafeCameraKey!=null||!!this.cafeCameraTransition;
-
         // Process input for camera control
-        if(input&&locked){input.consumeMouseDelta();const scroll=input.consumeScroll();if(cafe&&scroll)this.adjustCafeZoom(scroll);}
-        if (input&&!locked) {
+        if (input) {
             // Handle mouse drag rotation (middle mouse button)
             if (input.middleMouseDown) {
                 const delta = input.consumeMouseDelta();
@@ -1476,52 +1275,26 @@ transform - origin: right center;
         if (this.shakeOffset) {
             targetCameraPos.add(this.shakeOffset);
         }
-        if(!this.applyCafeCamera(cafe,targetCameraPos,targetPos,dt)){
-            this.camera.position.lerp(targetCameraPos, cameraLerpSpeed);
-            this.camera.lookAt(targetPos);this._cameraLookAt=targetPos.clone();this.cameraControlAngle=this.cameraOrbitAngle;
-        }
-
-        // Camera occlusion - fade walls between camera and player
-        this.updateWallOcclusion(targetPos);
+        this.collideCamera(targetPos, targetCameraPos);
+        this.camera.position.lerp(targetCameraPos, cameraLerpSpeed);
+        this.camera.lookAt(targetPos);this._cameraLookAt=targetPos.clone();this.cameraControlAngle=this.cameraOrbitAngle;
     }
 
-    adjustCafeZoom(delta) {
-        if(this.mapId!=='neighborhood'||!(this.cafeCameraKey||this.cafeSystem?.cameraPlotId))return;
-        this.cafeZoom=THREE.MathUtils.clamp((this.cafeZoom??1)*Math.exp(delta*.0015),.65,1.6);
-    }
-
-    applyCafeCamera(cafe,normalPosition,normalTarget,dt) {
-        const key=cafe?.plotId||null;
-        if(this.cafeCameraKey===undefined)this.cafeCameraKey=null;
-        if(key!==this.cafeCameraKey){
-            if(key&&!this.cafeCameraKey)this.cafeOutsideFov=this.camera.fov;
-            this.cafeCameraTransition={elapsed:0,position:this.camera.position.clone(),target:(this._cameraLookAt||normalTarget).clone(),fov:this.camera.fov,fromPlot:this.cafeCameraKey};
-            this.cafeCameraKey=key;
-        }
-        if(!cafe&&!this.cafeCameraTransition)return false;
-        let position=normalPosition,target=normalTarget,fov=this.cafeOutsideFov??60;
-        if(cafe){
-            const i=cafe.plotId-1,x=950+(i%6)*20,z=i<6?-25:25,orientation=z<0?1:-1;
-            target=new THREE.Vector3(x,31.2,z);
-            // 45-degree corner view, 35-degree elevation; narrow FOV flattens perspective.
-            // Fit the entire room on portrait screens without cropping its side walls.
-            const zoom=this.cafeZoom??1;
-            this.cafeZoomCurrent=THREE.MathUtils.lerp(this.cafeZoomCurrent??zoom,zoom,1-Math.exp(-12*dt));
-            const distance=30*Math.max(1,1.25/this.camera.aspect)*this.cafeZoomCurrent,offset=distance/Math.sqrt(3);
-            position=target.clone().add(new THREE.Vector3(offset*orientation,offset,offset*orientation));fov=32;
-        }
-        const transition=this.cafeCameraTransition;
-        let look=target;
-        if(transition){
-            transition.elapsed=Math.min(.5,transition.elapsed+Math.max(0,dt));const t=transition.elapsed/.5,ease=t*t*(3-2*t);
-            this.camera.position.lerpVectors(transition.position,position,ease);look=transition.target.clone().lerp(target,ease);fov=transition.fov+(fov-transition.fov)*ease;
-            this.cafeCameraPlotId=key||transition.fromPlot;
-            if(t===1){this.cafeCameraTransition=null;this.cafeCameraPlotId=key;}
-        }else{this.camera.position.copy(position);this.cafeCameraPlotId=key;}
-        this.camera.lookAt(look);this._cameraLookAt=look.clone();
-        this.cameraControlAngle=Math.atan2(this.camera.position.x-look.x,this.camera.position.z-look.z);
-        if(Math.abs(this.camera.fov-fov)>.0001){this.camera.fov=fov;this.camera.updateProjectionMatrix();}
-        return true;
+    // Pull the camera in front of buildings instead of fading them.
+    collideCamera(targetPos, desired) {
+        if (!this.cameraBlockers?.length) return;
+        const origin = this._camOrigin ||= new THREE.Vector3();
+        const dir = this._camDir ||= new THREE.Vector3();
+        origin.copy(targetPos); origin.y += 1;
+        dir.subVectors(desired, origin);
+        const length = dir.length();
+        if (length < 0.001) return;
+        dir.divideScalar(length);
+        this.raycaster.set(origin, dir);
+        this.raycaster.near = 0; this.raycaster.far = length;
+        const hit = this.raycaster.intersectObjects(this.cameraBlockers, false)[0];
+        if (hit) desired.copy(origin).addScaledVector(dir, Math.max(1.2, hit.distance - 0.6));
+        this.raycaster.far = Infinity;
     }
 
     updateWallOcclusion(playerPos) {
@@ -1551,7 +1324,6 @@ transform - origin: right center;
 
         // Update wall opacity - only affect walls, never frogs
         for (const wall of this.wallMeshes) {
-            if (wall.userData.buildMoving) continue; // Build selection controls its own 50% fade.
             // Skip if this isn't actually from world.glb
             if (!wall.userData.originalOpacity) continue;
 
@@ -1574,9 +1346,9 @@ transform - origin: right center;
     }
 
     step(dt, input) {
-        Frog.cafeLightBlend.value = this.mapId === 'neighborhood' ? 1 : 0;
         this.environment?.update();
-        this.cafeSystem?.update(dt);
+        this.city?.update(dt);
+        this.updateColliderStreaming();
         // Step Physics
         this.physics.step(dt);
 
@@ -1588,15 +1360,6 @@ transform - origin: right center;
         // Update direction light to follow player
         if (this.localFrog && this.localFrog.mesh) {
             if (this.dirLight) {
-                const cafeShadows = this.mapId === 'neighborhood';
-                if (this.cafeShadowMode !== cafeShadows) {
-                    this.cafeShadowMode = cafeShadows;
-                    const shadow = this.dirLight.shadow, size = cafeShadows ? Config.cafeShadowCameraSize : Config.shadowCameraSize;
-                    shadow.bias = cafeShadows ? Config.cafeShadowBias : Config.shadowBias;
-                    shadow.normalBias = cafeShadows ? Config.cafeShadowNormalBias : Config.shadowNormalBias;
-                    Object.assign(shadow.camera,{left:-size,right:size,top:size,bottom:-size});
-                    shadow.camera.updateProjectionMatrix();
-                }
                 const targetPos = this.localFrog.mesh.position;
                 const offset = this.environment?.sunOffset || new THREE.Vector3(20, 30, 10);
                 this.dirLight.position.copy(targetPos).add(offset);
@@ -1614,6 +1377,15 @@ transform - origin: right center;
             if (this.localFrog.isUnderwater !== isUnderwater) {
                 this.localFrog.isUnderwater = isUnderwater;
             }
+        }
+
+        // Fell out of the world: put the frog back on the plaza.
+        const lf = this.localFrog;
+        if (lf?.body && !lf.isDead && lf.body.position.y < -30) {
+            const spawn = this.getSpawnPoint();
+            lf.finishTongue?.();
+            lf.body.position.set(spawn.x, spawn.y, spawn.z);
+            lf.body.velocity.set(0, 0, 0);
         }
 
         // Update Ball
@@ -1716,17 +1488,24 @@ transform - origin: right center;
 
         // WebGPU: Render with Post-Processing
         if (this.postProcessing) {
-            const output = this.mapId === 'neighborhood' && Config.gtaoEnabled ? this.cafeOutput : this.baseOutput;
-            if (output && this.postProcessing.outputNode !== output) {
-                this.postProcessing.outputNode = output;
-                this.postProcessing.needsUpdate = true;
-            }
             this.postProcessing.render();
         } else if (this.renderer) {
             this.renderer.render(this.scene, this.camera);
         }
 
         this.labelRenderer.render(this.scene, this.camera);
+    }
+
+    updateColliderStreaming() {
+        if (!this.city) return;
+        this._streamFrame = (this._streamFrame || 0) + 1;
+        if (this._streamFrame % 15 !== 1) return;
+        const points = [];
+        if (this.localFrog?.body) points.push(this.localFrog.body.position);
+        if (this.ball?.body) points.push(this.ball.body.position);
+        for (const scooter of this.scooters) if (scooter.body) points.push(scooter.body.position);
+        if (!points.length) points.push({ x: 0, z: 0 });
+        this.city.updateStreaming(points);
     }
 
     triggerScreenShake(intensity, duration) {
@@ -1818,11 +1597,6 @@ transform - origin: right center;
             scooter.body.position.set(spawnX, spawnY, spawnZ);
         }
 
-        // Give scooter access to particles
-        scooter.particles = this.particles;
-
-        // Add to tracking
-        this.scooters.push(scooter);
 
 
     }

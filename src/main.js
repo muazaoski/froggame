@@ -8,9 +8,8 @@ import { Network } from './Network.js';
 import { Input } from './Input.js';
 import { DrawingSystem } from './Drawing.js';
 import { NoteSystem } from './NoteSystem.js';
-import { CafeSystem } from './CafeSystem.js';
 import { createFrogIcon } from './FrogIcon.js';
-import { updateMusicButton } from './CafeUI.js';
+import { updateMusicButton, installHudIcons } from './HudIcons.js';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -29,26 +28,6 @@ try { loadOutlineSettings(Config, window.localStorage); } catch { /* Storage den
 // Game systems - initialized async for WebGPU
 let world, input, network, drawingSystem, noteSystem, gui;
 let gameReady = false;
-window.addEventListener('switch-map', () => {
-    const frog=world?.localFrog;
-    const button=document.getElementById('controls-map');
-    if (!frog || frog.isDead || !network?.socket.connected || input.blocked || button.disabled) return;
-    const mapId=(world.mapId || 'arena')==='arena' ? 'neighborhood' : 'arena';
-    input.releaseControls();
-    button.disabled=true;
-    button.textContent='Teleporting…';
-    network.socket.timeout(5000).emit('switchMap',mapId,(error,data) => {
-        button.disabled=false;
-        if (!error && data?.ok) {
-            if (drawingSystem?.isPlacingArt) drawingSystem.cancelPlacement();
-            if (noteSystem?.isPlacing) noteSystem.cancelPlacement();
-            world.teleportToMap(data);
-        } else world.showToast('Teleport unavailable · try again shortly');
-        const destination=world.mapId==='neighborhood' ? 'Arena' : 'Frogstead';
-        button.textContent='Teleport ↗ '+destination;
-        button.setAttribute('aria-label','Teleport to '+destination);
-    });
-});
 
 
 // PWA Installation Logic
@@ -478,9 +457,6 @@ function animate(time) {
     if (drawingSystem) {
         drawingSystem.update(input);
     }
-    const inCafeMap=world.mapId==='neighborhood';
-    if(drawingBtn) drawingBtn.style.display=inCafeMap?'none':'';
-    if(inCafeMap&&(drawingSystem?.modal?.classList.contains('visible')||drawingSystem?.isPlacingArt))drawingSystem.close();
 
     // Update note system
     if (noteSystem) {
@@ -501,7 +477,7 @@ function animate(time) {
         const lookTarget = world.getMouseIntersection(input);
 
         // Try placing art/notes (do this BEFORE frog update so it can consume the punch input)
-        const isPlacing = drawingSystem.isPlacingArt || noteSystem.isPlacing || !!world.cafeSystem?.buildMode;
+        const isPlacing = drawingSystem.isPlacingArt || noteSystem.isPlacing;
 
         if (input.leftClick) {
 
@@ -520,9 +496,7 @@ function animate(time) {
         world.localFrog.update(dt, input, lookTarget, world.cameraControlAngle??world.cameraOrbitAngle, isPlacing);
 
         // Handle tongue input (only if not in placement mode)
-        const inCafe=!!world.cafeSystem?.cameraCafe();
-        if(inCafe){input.consumeTongue();input.tongueHeld=false;if(world.localFrog.tongue.state!=='idle')world.localFrog.finishTongue();}
-        if (!inCafe && !drawingSystem.isPlacingArt && !noteSystem.isPlacing && !world.cafeSystem?.buildMode && input.consumeTongue()) {
+        if (!drawingSystem.isPlacingArt && !noteSystem.isPlacing && input.consumeTongue()) {
             world.localFrog.shootTongue(input, world);
         }
 
@@ -1862,7 +1836,7 @@ window.addEventListener('keydown', (e) => {
 
     // P key to open drawing
     if (e.key === 'p' || e.key === 'P') {
-        if (drawingSystem && world.localFrog && world.mapId!=='neighborhood') {
+        if (drawingSystem && world.localFrog) {
             drawingSystem.open();
         }
     }
@@ -1881,7 +1855,7 @@ const placementHint = document.getElementById('placement-hint');
 
 if (drawingBtn) {
     drawingBtn.addEventListener('click', () => {
-        if (drawingSystem && world.localFrog && world.mapId!=='neighborhood') {
+        if (drawingSystem && world.localFrog) {
             drawingSystem.open();
         }
     });
@@ -2126,7 +2100,7 @@ function setupPoseEditor(frog) {
         // Initialize network after renderer is ready
         network = new Network(world);
         world.network = network;
-        world.cafeSystem = new CafeSystem(world, network, input);
+        installHudIcons();
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);
@@ -2160,8 +2134,7 @@ function setupPoseEditor(frog) {
             popup('note-viewer-modal','.note-viewer-container',()=>noteSystem.closeViewer(),'visible'),
             popup('drawing-confirm-modal','.confirm-panel',()=>document.getElementById('btn-cancel-place').click()),
             {root:()=>gui?.domElement,close:()=>setDevGUIVisible(false)},
-            popup('controls-panel',null,()=>document.getElementById('controls-close').click()),
-            popup('cafe-popup',null,()=>world.cafeSystem.closePopup())
+            popup('controls-panel',null,()=>document.getElementById('controls-close').click())
         ], input);
 
         // Expose for debugging

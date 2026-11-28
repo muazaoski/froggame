@@ -59,7 +59,7 @@ class ServerPhysics {
             lastPosition: { x: 0, y: 5, z: 0 },
 
             // Player info
-            mapId: 'arena',
+            mapId: 'city',
             name: playerData.name,
             color: playerData.color
         };
@@ -134,7 +134,7 @@ class ServerPhysics {
             if (targetId === attackerId) continue;
 
             const target = this.players[targetId];
-            if (target.isDead || (target.mapId || 'arena') !== (attacker.mapId || 'arena')) continue;
+            if (target.isDead || (target.mapId || 'city') !== (attacker.mapId || 'city')) continue;
 
             // Distance check
             const dx = target.x - attacker.x;
@@ -226,11 +226,10 @@ class ServerPhysics {
         player.health = Config.maxHealth;
 
         // Random respawn position
-        const spawnX = (player.mapId === 'neighborhood' ? 1000 : 0) + (Math.random() - 0.5) * (player.mapId === 'neighborhood' ? 8 : 20);
-        const spawnZ = (Math.random() - 0.5) * 20;
-        player.x = spawnX;
-        player.y = player.mapId === 'neighborhood' ? 33 : 10;
-        player.z = spawnZ;
+        const angle = Math.random() * Math.PI * 2, radius = 8 + Math.random() * 6;
+        player.x = Math.cos(angle) * radius;
+        player.y = 6;
+        player.z = Math.sin(angle) * radius;
         player.vx = 0;
         player.vy = 0;
         player.vz = 0;

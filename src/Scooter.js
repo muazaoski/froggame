@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { toonFromStandard } from './ToonStyle.js';
 import * as CANNON from 'cannon-es';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three-stdlib';
@@ -109,11 +110,11 @@ export class Scooter {
                 child.castShadow = true;
                 child.receiveShadow = true;
                 this.allMeshes.push(child);
+                if (child.material && !child.material.isMeshToonMaterial) child.material = toonFromStandard(child.material);
 
                 // Apply custom color to board
                 const name = child.name.toLowerCase();
                 if (name.includes('board') || name.includes('deck')) {
-                    child.material = child.material.clone();
                     child.material.color.set(this.color);
                     this.board = child;
                 }

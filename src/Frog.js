@@ -5,8 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three-stdlib';
 import { Config } from './Config.js';
 import { Scooter } from './Scooter.js';
-import {animateCafePreparation,clearCafePreparation} from './CafePreparation.js';
-import {uniform,materialColor,materialRoughness,mix,float,output,vec4} from 'three/tsl';
+import { toonFromStandard } from './ToonStyle.js';
 
 // Shared objects for efficient target acquisition
 const _raycaster = new THREE.Raycaster();
@@ -30,9 +29,6 @@ function worldToScreenPx(worldPos, camera, w, h) {
 }
 
 export class Frog {
-    // All player/NPC clones share the map blend, without replacing their colors
-    // or touching geometry. Arena shading remains the original material response.
-    static cafeLightBlend = uniform(0);
     static modelGeometry = null;
     static drawingModelGeometry = null;
     static loader = (() => {
@@ -258,14 +254,13 @@ export class Frog {
     }
 
     update(dt, input, lookTarget, cameraOrbitAngle = 0, isPlacing = false) {
-        if(!this.cafePreparation||this.isDead||this.isPoserMode||this.isDrawingPose)clearCafePreparation(this);
         // POSER MODE or DRAWING MODE: Skip all physics/animation updates if enabled
         if (this.isPoserMode || this.isDrawingPose) return;
 
         // ...
 
         // Update Punch/Kick Animation
-        this.updatePunch(dt, input, isPlacing||!!this.cafePreparation);
+        this.updatePunch(dt, input, isPlacing);
 
         // Handle scooter riding state FIRST for remote players...
         if (this.isRidingScooter && this.currentScooter) {
@@ -290,11 +285,6 @@ export class Frog {
             return; // Don't process input while dead
         }
 
-        if(this.isLocal&&this.cafePreparation){
-            this.updateHealthBar();this.updateHealthBarVisibility(dt);
-            if(this.laserLine)this.laserLine.visible=false;if(this.laserDot)this.laserDot.visible=false;
-            animateCafePreparation(this,dt);return;
-        }
         // Update Laser Sight (Local only)
         if (this.isLocal && Config.tongueLaserSight) {
             this.updateLaserSight(input, dt);
@@ -441,7 +431,6 @@ export class Frog {
                 this.remotePunchPlayed = false;
             }
 
-            if(this.cafePreparation)animateCafePreparation(this,dt);
             // Update Remote Scooter
             if (this.remoteScooter) {
                 const terrain = this.world ? this.world.terrainMeshes : null;
@@ -1210,12 +1199,7 @@ export class Frog {
                 const name = child.name.toLowerCase();
 
                 // Clone material
-                const material = new THREE.MeshStandardNodeMaterial();
-                THREE.MeshStandardMaterial.prototype.copy.call(material,child.material);
-                child.material = material;
-                child.material.colorNode = materialColor.mul(mix(float(1),float(.8),Frog.cafeLightBlend));
-                child.material.roughnessNode = mix(materialRoughness,float(.82),Frog.cafeLightBlend);
-                child.material.outputNode = vec4(mix(output.rgb,output.rgb.div(output.rgb.add(1)),Frog.cafeLightBlend),output.a);
+                child.material = toonFromStandard(child.material);
                 child.castShadow = true;
                 child.receiveShadow = true;
 
@@ -1954,7 +1938,6 @@ export class Frog {
      * PHASE 1 happens here - target is selected and LOCKED
      */
     shootTongue(input, world) {
-        if(world?.cafeSystem?.cameraCafe())return;
         if (this.isDead || input?.blocked) return;
         if (this.tongue.state !== 'idle') return;
         if (this.tongue.cooldownTimer > 0) return;
@@ -2028,7 +2011,6 @@ export class Frog {
      * Handles PHASE 2 (animation) and PHASE 3 (resolution)
      */
     updateTongue(dt, input = null) {
-        if(this.isLocal&&this.world?.cafeSystem?.cameraCafe()&&this.tongue.state!=='idle'){this.finishTongue();return;}
         if (this.isLocal && input?.blocked && this.tongue.state !== 'idle') {
             this.finishTongue();
             return;
@@ -2900,11 +2882,10 @@ export class Frog {
         this.lastAttackerId = null;
 
         if (this.body) {
-            const spawnX = this.mapId === 'neighborhood' ? 1000 : 0;
-            const spawnY = this.mapId === 'neighborhood' ? 33 : 10;
-            this.body.position.set(spawnX, spawnY, 0);
+            const spawn = this.world?.getSpawnPoint?.() || { x: 0, y: 10, z: 0 };
+            this.body.position.set(spawn.x, spawn.y, spawn.z);
             this.body.velocity.set(0, 0, 0);
-            this.mesh.position.set(spawnX, spawnY, 0);
+            this.mesh.position.set(spawn.x, spawn.y, spawn.z);
         }
 
         this.setHidden(false);

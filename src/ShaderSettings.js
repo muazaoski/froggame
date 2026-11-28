@@ -16,17 +16,10 @@ export const SHADER_GROUPS = [
         ...['R','G','B'].map((channel,i)=>n('shaderTint'+channel,['Red multiplier','Green multiplier','Blue multiplier'][i],0,2,.01,'1 keeps this color channel unchanged.'))
     ]],
     ['Bloom / glow', [
-        b('bloomEnabled','Enabled','Adds glow around bright HDR areas. Does not control café lamps.'),
+        b('bloomEnabled','Enabled','Adds glow around bright HDR areas.'),
         n('bloomIntensity','Glow strength',0,2,.01,'0 removes bloom. Strong glow can wash out pale frogs.'),
         n('bloomThreshold','HDR threshold',0,4,.01,'Values above 1 select bright highlights; lower includes more scenery.'),
         n('bloomRadius','Glow spread',0,1,.01,'Blends wider bloom blur levels; does not resize actual lights.')
-    ]],
-    ['Café contact shadows / GTAO', [
-        b('gtaoEnabled','Enabled · café only','Real depth occlusion on the Frogstead map; intentionally absent in the arena.'),
-        n('gtaoIntensity','Contact shadow mix',0,1,.01,'0 removes AO darkening, 1 applies full occlusion.'),
-        n('gtaoRadius','World-space radius',.05,3,.05,'How far nearby surfaces occlude each other. Too wide makes dark halos.'),
-        n('gtaoThickness','Depth thickness',.05,3,.05,'Rejects occluders separated too far in depth. Lower reduces leaking.'),
-        n('gtaoSamples','Samples · GPU cost',4,32,1,'More samples reduce noise but cost GPU time. Denoise stays enabled.')
     ]],
     ['Vignette', [
         b('vignetteEnabled','Enabled','Darkens screen edges, not in-world materials.'),
@@ -79,14 +72,11 @@ export const SHADER_GROUPS = [
     ]],
     ['Sun shadows', [
         b('shadowEnabled','Cast sun shadows','Changes the sun castShadow flag. Shadow renderer stays initialized for safe toggling.'),
-        n('shadowBias','Arena depth bias',-.02,.02,.0001,'Offsets shadow depth. Too negative causes acne; too positive detaches shadows.'),
-        n('shadowNormalBias','Arena normal bias',0,.2,.001,'Normal offset to reduce acne. Large values detach shadow edges.'),
-        n('shadowCameraSize','Arena coverage',10,100,1,'Half-width of the shadow camera. Wider coverage reduces effective detail.'),
-        n('cafeShadowBias','Café depth bias',-.01,.01,.0001,'Separate tight café shadow bias; survives map transitions.'),
-        n('cafeShadowNormalBias','Café normal bias',0,.2,.001,'Separate café surface offset.'),
-        n('cafeShadowCameraSize','Café coverage',10,50,.5,'Half-width of café shadow camera. Start near 18 for crisp room shadows.')
+        n('shadowBias','Depth bias',-.02,.02,.0001,'Offsets shadow depth. Too negative causes acne; too positive detaches shadows.'),
+        n('shadowNormalBias','Normal bias',0,.2,.001,'Normal offset to reduce acne. Large values detach shadow edges.'),
+        n('shadowCameraSize','Shadow coverage',10,100,1,'Half-width of the shadow camera. Wider coverage reduces effective detail.')
     ]],
-    ['Water · arena only', [
+    ['Sea water', [
         c('waterColor','Deep water color','Base color; depth-dependent shallow shading remains.'),
         n('waterOpacity','Opacity',0,1,.01,'Water transparency. Zero hides the surface, not swimming/collision.'),
         n('waterRoughness','Surface roughness',.05,1,.01,'Lower sharpens lighting highlights; higher makes water matte.'),
@@ -110,11 +100,11 @@ export function applyShaderSettings(config,world){
     const u=world.ppUniforms||{};
     for(const key of SHADER_KEYS){const target=u[aliases[key]||key];if(target)target.value=typeof config[key]==='boolean'?(config[key]?1:0):config[key];}
     if(world.renderer)world.renderer.toneMappingExposure=config.renderExposure;
-    for(const [pass,values] of [[world.bloomPass,{strength:config.bloomIntensity,threshold:config.bloomThreshold,radius:config.bloomRadius}],[world.rgbPass,{amount:config.rgbShiftAmount,angle:config.rgbShiftAngle}],[world.dotPass,{scale:config.dotScreenScale,angle:config.dotScreenAngle}],[world.cafeAO,{radius:config.gtaoRadius,thickness:config.gtaoThickness,samples:config.gtaoSamples}]]){
+    for(const [pass,values] of [[world.bloomPass,{strength:config.bloomIntensity,threshold:config.bloomThreshold,radius:config.bloomRadius}],[world.rgbPass,{amount:config.rgbShiftAmount,angle:config.rgbShiftAngle}],[world.dotPass,{scale:config.dotScreenScale,angle:config.dotScreenAngle}]]){
         if(pass)for(const [key,value] of Object.entries(values))if(pass[key])pass[key].value=value;
     }
     for(const key of SHADER_KEYS.filter(key=>key.startsWith('water'))){const name=key.slice(5);const uniform=world.waterUniforms?.[name[0].toLowerCase()+name.slice(1)];if(uniform){if(name==='Color')uniform.value.set(config[key]);else uniform.value=config[key];}}
-    if(world.dirLight){world.dirLight.castShadow=config.shadowEnabled;world.cafeShadowMode=undefined;}
+    if(world.dirLight){world.dirLight.castShadow=config.shadowEnabled;}
     world.environment?.update();
 }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { toonFromStandard } from './ToonStyle.js';
 import * as CANNON from 'cannon-es';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three-stdlib';
@@ -80,10 +81,7 @@ export class Ball {
             if (child.isMesh) {
                 child.castShadow = true;
                 child.receiveShadow = true;
-                if (child.material) {
-                    child.material.roughness = 0.4;
-                    child.material.metalness = 0.1;
-                }
+                if (child.material) child.material = toonFromStandard(child.material);
             }
         });
 

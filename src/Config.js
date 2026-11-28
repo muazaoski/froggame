@@ -25,31 +25,28 @@ export const Config = {
     walkLegHeight: 0.754,
 
     // Environment
-    sunIntensity: 4.8,
-    ambientIntensity: 0.45,
-    sunColor: '#ffe8c4',
+    sunIntensity: 3.1,
+    ambientIntensity: 0.35,
+    sunColor: '#fff4dc',
     ambientColor: '#ffffff',
     skyTint: '#ffffff',
     fogEnabled: true,
-    fogNear: 35,
-    fogFar: 105,
-    renderExposure: 0.73,
+    fogNear: 220,
+    fogFar: 1100,
+    renderExposure: 1.0,
 
     // Shadows
     shadowEnabled: true,
-    shadowMapSize: 2048,
+    shadowMapSize: 4096,
     shadowType: 'Basic',
     shadowRadius: 4.0,
     shadowBlurSamples: 32,
-    shadowBias: -0.0019,
-    shadowNormalBias: 0.05,
+    shadowBias: -0.0008,
+    shadowNormalBias: 0.04,
     shadowIntensity: 0.8, // Increased for visibility
-    cafeShadowBias: -0.0003,
-    cafeShadowNormalBias: 0.035,
-    cafeShadowCameraSize: 18,
     shadowCameraNear: 1.6444,
-    shadowCameraFar: 119.27,
-    shadowCameraSize: 37,
+    shadowCameraFar: 220,
+    shadowCameraSize: 60,
     shadowCameraLeft: -50,
     shadowCameraRight: 50,
     shadowCameraTop: 50,
@@ -61,18 +58,18 @@ export const Config = {
     toonEnabled: false,
     outlineEnabled: true,
     outlineIntensity: 1.0,
-    outlineWidth: 3.15,
-    outlineColor: '#000000',
-    outlineDepthGap: 0.33,
-    outlineDistanceScale: 0.0087,
+    outlineWidth: 2.6,
+    outlineColor: '#15131c',
+    outlineDepthGap: 0.12,
+    outlineDistanceScale: 0.0045,
     outlineSoftness: 3.34,
     outlineSlopeRejection: 1.0,
     saonEnabled: false,
 
     // Hemisphere Light
-    hemiSkyColor: 0xc9e3ed,
-    hemiGroundColor: 3707983,
-    hemiIntensity: 1.43,
+    hemiSkyColor: 0xb3b8ff,
+    hemiGroundColor: 0xf2d6b8,
+    hemiIntensity: 1.25,
 
     // Rim Light
     rimColor: 16763402,
@@ -90,15 +87,15 @@ export const Config = {
     useShader: true,
 
     // Color Grading
-    shaderSaturation: 0.98,
-    shaderBrightness: 0.015,
-    shaderContrast: 1.06,
-    shaderGamma: 0.91,
-    shaderSplitTone: 1.0,
+    shaderSaturation: 1.12,
+    shaderBrightness: 0.0,
+    shaderContrast: 1.04,
+    shaderGamma: 1.0,
+    shaderSplitTone: 0.6,
     shaderTintR: 1.0,
     shaderTintG: 1.0,
     shaderTintB: 1.0,
-    shaderTemperature: 0.08,
+    shaderTemperature: 0.0,
 
     // Vignette Effect
     vignetteEnabled: false,
@@ -125,8 +122,8 @@ export const Config = {
 
     // Bloom (glow effect)
     bloomEnabled: true,
-    bloomIntensity: 0.16,
-    bloomThreshold: 0.62,
+    bloomIntensity: 0.08,
+    bloomThreshold: 0.92,
     bloomRadius: 0.81,
 
     // FXAA Anti-Aliasing
@@ -139,7 +136,7 @@ export const Config = {
     dofMaxBlur: 12.514,   // Bokeh scale: 12.514
 
     // GTAO - Ambient Occlusion
-    gtaoEnabled: true, // Café map only; arena keeps the existing pipeline.
+    gtaoEnabled: false,
     gtaoRadius: 0.65,
     gtaoIntensity: 0.5,
     gtaoThickness: 1.0,
@@ -169,7 +166,7 @@ export const Config = {
 
     // Camera Controls
     cameraMinDistance: 4.591,
-    cameraMaxDistance: 20,
+    cameraMaxDistance: 30,
     cameraZoomSpeed: 1.7555,
     cameraRotateSpeed: 0.006662,
     cameraMinPitch: 0.1,
@@ -264,8 +261,8 @@ export const Config = {
     ballKickForce: 21.4,
     ballKickUpward: 6.885,
     ballSpawnHeight: 30,
-    ballSpawnRangeX: 25, // Specified range -25 to 25
-    ballSpawnRangeZ: 25,
+    ballSpawnRangeX: 12, // Plaza
+    ballSpawnRangeZ: 12,
     ballResetHeight: -20,
 
     // Scooter Settings
@@ -293,7 +290,7 @@ export const Config = {
     scooterBanking: 0.18,
 
     // Water Settings
-    waterColor: 944492,
+    waterColor: 0x1fb8d6,
     waterOpacity: 1,
     waterScale: 0.75,
     waterFrequency1: 7.6,

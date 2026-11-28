@@ -33,7 +33,7 @@ high.entry.close=()=>{callbackClicked=!send('click').stopped;high.root.hidden=tr
 send('pointerdown',{button:0,target:{}});assert.ok(callbackClicked,'existing close button click must execute');
 assert.ok(send('click').stopped,'the user click still cannot pass through');
 const source=fs.readFileSync('src/main.js','utf8');
-for(const id of ['settings-overlay','profile-modal','profile-editor-overlay','friend-list-overlay','dm-chat-panel','emote-wheel','drawing-modal','note-creator-modal','note-viewer-modal','drawing-confirm-modal','controls-panel','cafe-popup'])assert.ok(source.includes("popup('"+id+"'"),id+' registered');
+for(const id of ['settings-overlay','profile-modal','profile-editor-overlay','friend-list-overlay','dm-chat-panel','emote-wheel','drawing-modal','note-creator-modal','note-viewer-modal','drawing-confirm-modal','controls-panel'])assert.ok(source.includes("popup('"+id+"'"),id+' registered');
 assert.ok(source.includes('()=>drawingSystem.close()'));assert.ok(source.includes('()=>world.closeProfile()'));
 assert.ok(source.includes("gui?.domElement"));
 assert.ok(source.includes('close:()=>input.cancelChat()'));
@@ -41,6 +41,5 @@ const inputSource=fs.readFileSync('src/Input.js','utf8');
 const cancelChat=inputSource.slice(inputSource.indexOf('    cancelChat()'),inputSource.indexOf('    toggleChat()'));
 assert.ok(!cancelChat.includes('chat-send')&&!cancelChat.includes('value ='),'back preserves chat draft without sending');
 assert.ok(!source.includes("popup('login-modal'"),'mandatory login screen cannot be bypassed');
-assert.ok(!source.includes("popup('cafe-build'"),'build placement needs outside clicks');
 dispose();assert.equal(handlers.size,0);
 console.log('PASS: topmost Escape/back, mouse/touch outside gesture isolation, panel interaction, cleanup and popup registry');

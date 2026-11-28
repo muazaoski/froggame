@@ -107,7 +107,7 @@ export class Input {
 
     setupControlsUI() {
         const ui = document.createElement('div');
-        ui.innerHTML = `<div id="controls-hud" hidden><button id="controls-mode">Play mode · V</button><button id="controls-help" aria-label="Controls and camera settings">Controls ?</button><button id="controls-map" aria-label="Teleport to Frogstead house plots">Teleport ↗ Frogstead</button><button id="controls-interact" hidden>Mount · E</button></div>
+        ui.innerHTML = `<div id="controls-hud" hidden><button id="controls-mode">Play mode · V</button><button id="controls-help" aria-label="Controls and camera settings">Controls ?</button><button id="controls-interact" hidden>Mount · E</button></div>
         <div id="aim-reticle" hidden aria-hidden="true"></div>
         <section id="controls-panel" role="dialog" aria-modal="true" aria-label="Unfrog controls" hidden>
         <h2>Your frog. Your controls.</h2><p>WASD / arrows · Move<br>Space · Jump / swim up<br>F · Kick<br>Hold left click · Tongue / grapple<br>Right drag · Rotate camera<br>Shift · Dive<br>E · Mount / dismount<br>Alt + left click · Frog profile<br>V · Mouse-look / cursor<br>Esc · Free cursor / close panel<br>Middle drag · Camera fallback<br>Wheel · Zoom</p>
@@ -125,9 +125,6 @@ export class Input {
         this.reticle = ui.querySelector('#aim-reticle');
         this.interactButton = ui.querySelector('#controls-interact');
         this.modeButton.onclick = () => this.togglePlayMode();
-        ui.querySelector('#controls-map').onclick = () => {
-            if (!this.blocked) window.dispatchEvent(new CustomEvent('switch-map'));
-        };
         ui.querySelector('#controls-help').onclick = () => { this.releaseControls(); this.controlsPanel.hidden = false; this.syncUIState(); ui.querySelector('#controls-close').focus(); };
         ui.querySelector('#controls-close').onclick = () => { this.controlsPanel.hidden = true; this.syncUIState(); this.modeButton.focus(); };
         this.interactButton.onclick = () => { if (!this.blocked) this.dismountPressed = true; };
@@ -580,7 +577,7 @@ export class Input {
     }
 
     onMouseDown(e) {
-        if (!this.playing || this.blocked || e.target.closest('button, input, textarea, select, [contenteditable], .panel, .panel-overlay, #controls-hud, #controls-panel, #cafe-hud, #cafe-build, .lil-gui')) return;
+        if (!this.playing || this.blocked || e.target.closest('button, input, textarea, select, [contenteditable], .panel, .panel-overlay, #controls-hud, #controls-panel, .lil-gui')) return;
         // Middle mouse button (button 1)
         if (e.button === 1 || e.button === 2) {
             this.middleMouseDown = true;
@@ -616,7 +613,7 @@ export class Input {
     }
 
     onWheel(e) {
-        if (!this.playing || this.blocked || e.target.closest('input, textarea, select, .panel, .panel-overlay, #controls-panel, #cafe-build, .lil-gui')) return;
+        if (!this.playing || this.blocked || e.target.closest('input, textarea, select, .panel, .panel-overlay, #controls-panel, .lil-gui')) return;
         // Don't zoom if chat is open
         if (this.chatOpen) return;
 

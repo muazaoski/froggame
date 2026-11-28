@@ -156,7 +156,7 @@ export class Network {
 
             const frog = this.world.frogs[playerInfo.id];
             if (frog) {
-                frog.mapId = playerInfo.mapId || 'arena';
+                frog.mapId = playerInfo.mapId || 'city';
                 // Apply the full sync state (pos, rot, vel, look, etc.)
                 frog.applySyncState(playerInfo);
             }
