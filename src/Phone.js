@@ -10,7 +10,6 @@ const APPS = [
     { id: 'hopeats', name: APP_NAME, icon: '🛵', color: '#23b5a5' },
     { id: 'home', name: 'Home', icon: '🏠', color: '#ff7a6b' },
     { id: 'scooter', name: 'Scooter', icon: '🛴', color: '#3d9bf5' },
-    { id: 'shop', name: 'Shop', icon: '🛍️', color: '#ffb02e' },
     { id: 'ranks', name: 'Leaders', icon: '🏆', color: '#ff8a3d' },
     { id: 'bank', name: 'Bank', icon: '💵', color: '#45c460' },
     { id: 'weather', name: 'Weather', icon: '⛅', color: '#7c5cd6' },
@@ -26,7 +25,7 @@ export class Phone {
         this.open = false; this.screen = 'home'; this.focus = 0;
         this.cooldowns = { home: 0, scooter: 0 };
         this.build();
-        deliveries.onChange(() => { if (this.open && ['hopeats', 'shop', 'bank'].includes(this.screen)) this.render(true); });
+        deliveries.onChange(() => { if (this.open && ['hopeats', 'bank'].includes(this.screen)) this.render(true); });
         this.boardTab = 'weekly';
         window.addEventListener('keydown', (e) => this.onKey(e), true);
         setInterval(() => { if (this.open) this.tick(); }, 1000);
@@ -202,8 +201,8 @@ export class Phone {
         const here = this.nearestHouse();
         return this.page('🏠 Home', '#ff7a6b', `
             <div class="ph-card"><div class="ph-tag">YOUR PAD</div><div class="ph-order">${esc(h?.address || 'No home yet')}</div>
-            <p class="ph-note">${wanted ? '🚨 Lose the cops first.' : cd ? `Ready in ${cd}s` : 'Hop straight home.'}</p>
-            <button type="button" class="ph-btn" data-act="tp-home" ${wanted || cd || !h ? 'disabled' : ''}>🏠 Teleport home</button></div>
+            <p class="ph-note">${wanted ? '🚨 Lose the cops first.' : cd ? `Ready in ${cd}s` : 'Hop straight into your garage: customise your scooter and buy upgrades.'}</p>
+            <button type="button" class="ph-btn" data-act="tp-home" ${wanted || cd || !h ? 'disabled' : ''}>🏠 Go to my garage</button></div>
             <div class="ph-card"><div class="ph-tag">MOVE HOUSE</div>
             <p class="ph-note">${here ? `You're at <b>${esc(here.address)}</b>.` : 'Stand at a house door to make it your home.'}</p>
             <button type="button" class="ph-btn ghost" data-act="set-home" ${here && here.id !== h?.id ? '' : 'disabled'}>Make this my home</button></div>`);
@@ -215,21 +214,6 @@ export class Phone {
             <div class="ph-card"><div class="ph-order">Need wheels?</div>
             <p class="ph-note">${riding ? 'You\'re already riding one.' : cd ? `Next scooter in ${cd}s` : 'The nearest free scooter rolls up next to you. Press <b>E</b> to hop on.'}</p>
             <button type="button" class="ph-btn" data-act="call-scooter" ${riding || cd ? 'disabled' : ''}>🛴 Call a scooter</button></div>`);
-    }
-
-    view_shop() {
-        const shop = this.deliveries.shop || {}, up = this.deliveries.upgrades || {}, cash = this.wallet.money;
-        const items = Object.entries(shop).filter(([, it]) => !it.part); // garage parts are fitted in the garage
-        const body = items.length ? items.map(([id, it]) => {
-            const lvl = up[id] || 0, max = it.prices.length, done = !it.consumable && lvl >= max;
-            const price = it.prices[it.consumable ? 0 : Math.min(lvl, max - 1)];
-            const dots = it.consumable ? '' : `<span class="ph-dots">${Array.from({ length: max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('')}</span>`;
-            return `<div class="ph-card shop">
-                <div class="ph-row top"><b>${it.icon} ${esc(it.name)}</b>${dots}</div>
-                <p class="ph-note">${esc(it.desc)}</p>
-                <button type="button" class="ph-btn" data-act="buy" data-arg="${id}" ${done || cash < price ? 'disabled' : ''}>${done ? 'MAXED' : `Buy · ${money(price)}`}</button></div>`;
-        }).join('') : '<p class="ph-empty">Shop is loading…</p>';
-        return this.page('🛍️ Shop', '#ffb02e', `<div class="ph-balance small"><small>You have</small>${esc(money(cash))}</div>${body}`);
     }
 
     view_ranks() {
@@ -285,14 +269,6 @@ export class Phone {
             return this.go(arg === 'home' ? 'home_screen' : arg);
         }
         if (action === 'board-tab') { this.boardTab = arg === 'all' ? 'all' : 'weekly'; return this.render(); }
-        if (action === 'buy') {
-            this.deliveries.buy(arg).then(r => {
-                const it = this.deliveries.shop?.[arg];
-                this.world.showToast?.(r.ok ? `${it?.icon || '🛍️'} ${it?.name || 'Item'}${r.level ? ` Lv.${r.level}` : ''} — bought!` : `Shop: ${r.error}`);
-                this.render(true);
-            });
-            return;
-        }
         if (action === 'accept') { const o = this.deliveries.getOffers()[+arg]; if (o) this.deliveries.accept(o); this.render(); return; }
         if (action === 'cancel') { this.deliveries.cancel(); this.render(); return; }
         if (action === 'refresh') { this.deliveries.offersAt = 0; this.render(); return; }

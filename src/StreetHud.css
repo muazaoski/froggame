@@ -1087,3 +1087,7 @@ body.in-garage #interact-btn, body.in-garage .interact-button { display: none !i
     #store-ui .sx-tag-btns button, #store-ui .sx-leave { padding: 5px 9px; font-size: 12px; }
     #store-ui .sx-views button { padding: 3px 0; }
 }
+#garage-ui .gx-tabs { grid-template-columns: repeat(5, 1fr); }
+#garage-ui .gx-dots { display: flex; gap: 3px; }
+#garage-ui .gx-dots i { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--ink); background: #fff; }
+#garage-ui .gx-dots i.on { background: var(--teal); }

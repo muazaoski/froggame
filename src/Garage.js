@@ -21,15 +21,17 @@ export const STORE_ROOM = { x: 0, y: 0, z: -1750, w: 24, d: 18, h: 7.5 };
 export const inGarageZone = (p) => !!p && Math.abs(p.x) < 40 && ((Math.abs(p.z - GARAGE.z) < 30) || Math.abs(p.z - STORE_ROOM.z) < 30);
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const TABS = [['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];
-const VIEW_FOR_TAB = { paint: 'side', lights: 'front', box: 'box', addons: 'three' };
+const TABS = [['upgrades', '⚙️', 'Upgrades'], ['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];
+// Upgrades (moved here from the phone), grouped by what they improve.
+const UPGRADE_GROUPS = [['🛴 Scooter', ['scooter', 'suspension']], ['🥡 Food Bag', ['bigbag', 'wrap', 'cupholder', 'pockets', 'divider']], ['🐸 You', ['vest', 'legs', 'charm', 'snack']]];
+const VIEW_FOR_TAB = { upgrades: 'three', paint: 'side', lights: 'front', box: 'box', addons: 'three' };
 
 export class Garage {
     constructor(world, deliveries) {
         this.world = world;
         this.deliveries = deliveries;
         this.inside = false;
-        this.tab = 'paint';
+        this.tab = 'upgrades';
         this.trying = new Set();      // parts previewed but not owned
         this.sticker = 'star';        // sticker in hand
         this.stickerSize = 1;
@@ -327,6 +329,13 @@ export class Garage {
         this.changed();
     }
 
+    async buyUpgrade(id) {
+        const it = this.deliveries.shop?.[id];
+        const r = await this.deliveries.buy(id);
+        this.toast(r?.ok ? `${it?.icon || '⚙️'} ${it?.name || 'Upgrade'}${r.level && !it?.consumable ? ` Lv.${r.level}` : ''}: done!` : r?.error || "Couldn't buy that");
+        this.render();
+    }
+
     act(a, arg) {
         const L = this.look;
         this.touchedAt = performance.now();
@@ -343,6 +352,7 @@ export class Garage {
                 return this.changed();
             }
             case 'buy': return this.buy(arg);
+            case 'upgrade': return this.buyUpgrade(arg);
             case 'sticker': this.sticker = arg; return this.render();
             case 'size': this.stickerSize = Math.max(.6, Math.min(1.7, this.stickerSize + (arg === '+' ? .15 : -.15))); return this.render();
             case 'undo': L.stickers.pop(); return this.changed();
@@ -383,7 +393,22 @@ export class Garage {
         if (!this.ui || !this.inside) return;
         const L = this.look, cash = this.deliveries.wallet?.money ?? 0;
         let body = '';
-        if (this.tab === 'paint') {
+        if (this.tab === 'upgrades') {
+            const shop = this.deliveries.shop || {}, up = this.deliveries.upgrades || {};
+            const listed = new Set(UPGRADE_GROUPS.flatMap(([, ids]) => ids));
+            const extra = Object.keys(shop).filter(id => !shop[id].part && !listed.has(id));
+            const groups = extra.length ? [...UPGRADE_GROUPS, ['More', extra]] : UPGRADE_GROUPS;
+            body = groups.map(([title, ids]) => {
+                const rows = ids.filter(id => shop[id]).map(id => {
+                    const it = shop[id], lvl = up[id] || 0, max = it.prices.length, done = !it.consumable && lvl >= max;
+                    const price = it.prices[it.consumable ? 0 : Math.min(lvl, max - 1)];
+                    const dots = it.consumable ? '' : `<span class="gx-dots">${Array.from({ length: max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('')}</span>`;
+                    return `<div class="gx-part ${done ? 'owned' : ''}"><div class="gx-part-top"><b>${it.icon} ${esc(it.name)}</b>${dots}</div><p>${esc(it.desc)}</p>
+                        <button type="button" class="gx-buy" data-g="upgrade" data-arg="${id}" ${done || cash < price ? 'disabled' : ''}>${done ? 'MAXED' : `${it.consumable ? 'Buy' : lvl ? 'Upgrade' : 'Buy'} · ${money(price)}`}</button></div>`;
+                }).join('');
+                return rows ? `<h3>${esc(title)}</h3>${rows}` : '';
+            }).join('') || '<p class="gx-hint">Loading the upgrades…</p>';
+        } else if (this.tab === 'paint') {
             body = `<h3>Body</h3>${this.swatches('paint', L.paint)}<h3>Handlebar</h3>${this.swatches('trim', L.trim)}<h3>Wheels</h3>${this.swatches('wheels', L.wheels)}`;
         } else if (this.tab === 'lights') {
             const lightBtns = Object.entries(LIGHTS).map(([k, c]) => `<button type="button" data-g="light" data-arg="${k}" class="${L.light === k ? 'on' : ''}" style="--c:${c || '#3b3548'}">${k === 'off' ? 'Off' : ''}</button>`).join('');
