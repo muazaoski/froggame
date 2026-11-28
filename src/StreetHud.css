@@ -328,3 +328,29 @@ body:has(#mobile-controls.visible) #hotbar { bottom: auto; top: 64px; }
 #wanted-stars.flash .star.on { animation: wanted-flash .9s steps(2) 3; }
 @keyframes wanted-flash { 50% { color: var(--coral); transform: scale(1.15); } }
 body.spectator-mode #wanted-stars { display: none; }
+#wanted-stars { flex-wrap: wrap; justify-content: flex-end; width: 160px; }
+#wanted-stars.searching .star.on { animation: wanted-search 1s steps(2) infinite; }
+@keyframes wanted-search { 50% { color: rgba(255, 255, 255, .5); } }
+#wanted-stars .arrest {
+    width: 140px; height: 12px; margin-top: 4px; border: 3px solid var(--ink); border-radius: 99px;
+    background: var(--paper); overflow: hidden; opacity: 0; transition: opacity .2s; box-shadow: 2px 2px 0 var(--ink);
+}
+#wanted-stars .arrest.show { opacity: 1; }
+#wanted-stars .arrest span { display: block; height: 100%; width: 0; background: repeating-linear-gradient(-45deg, #3b6bff 0 8px, #ff3b3b 8px 16px); }
+
+/* ---------- BUSTED / LOST THEM banner ---------- */
+#police-banner {
+    position: fixed; left: 50%; top: 38%; transform: translate(-50%, -50%) rotate(-4deg) scale(.6);
+    z-index: 4000; pointer-events: none; opacity: 0;
+    font: 900 clamp(56px, 12vw, 120px) var(--hud-font); letter-spacing: 3px; color: #fff;
+    -webkit-text-stroke: 7px var(--ink); paint-order: stroke fill; text-shadow: 8px 9px 0 var(--ink);
+}
+#police-banner.show { animation: police-banner 2.6s ease forwards; }
+#police-banner.busted { color: #ff5a5a; }
+#police-banner.evaded { color: var(--sun); font-size: clamp(40px, 8vw, 84px); }
+@keyframes police-banner {
+    0% { opacity: 0; transform: translate(-50%, -50%) rotate(-4deg) scale(1.8); }
+    12% { opacity: 1; transform: translate(-50%, -50%) rotate(-4deg) scale(1); }
+    80% { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%, -50%) rotate(-4deg) scale(.95); }
+}

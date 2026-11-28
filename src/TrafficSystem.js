@@ -51,8 +51,18 @@ const TYPES = {
             [0, 3.05, 5.27, 1.8, .4, .06, INK]],
         wheels: [[1.2, 3.6], [-1.2, 3.6], [1.2, -2.6], [-1.2, -2.6], [1.2, -3.8], [-1.2, -3.8]],
     },
+    police: {
+        w: 2.2, l: 4.6, h: 2.45, cruise: [19, 21], weight: 0, color: P.white,
+        // parts 8 and 9 are the light bar (flash red/blue while chasing)
+        parts: () => [[0, .85, 0, 2.2, 1, 4.6, P.white], [0, 1.65, -.2, 1.9, .8, 2.3, P.navy], [0, 1.65, .97, 1.7, .62, .06, GLASS], [0, 1.65, -1.37, 1.7, .62, .06, GLASS],
+            [.96, 1.65, -.2, .06, .6, 2, GLASS], [-.96, 1.65, -.2, .06, .6, 2, GLASS], [.7, .9, 2.31, .4, .25, .06, LIGHT], [-.7, .9, 2.31, .4, .25, .06, LIGHT],
+            [-.45, 2.18, -.2, .8, .24, .45, 0xff3b3b], [.45, 2.18, -.2, .8, .24, .45, 0x3b6bff],
+            [1.11, .95, 0, .06, .42, 3.8, P.navy], [-1.11, .95, 0, .06, .42, 3.8, P.navy], [0, .5, 2.32, 2.24, .22, .1, INK], [0, .5, -2.32, 2.24, .22, .1, INK]],
+        wheels: [[1.05, 1.4], [-1.05, 1.4], [1.05, -1.4], [-1.05, -1.4]],
+    },
 };
 const TYPE_BAG = Object.entries(TYPES).flatMap(([name, t]) => Array(t.weight).fill(name));
+const LIGHT_RED = new THREE.Color(0xff3b3b), LIGHT_BLUE = new THREE.Color(0x3b6bff), LIGHT_OFF = new THREE.Color(0x3a3a48);
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // N E S W (x, z)
 
 const _m = new THREE.Matrix4(), _part = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _t = new THREE.Vector3();
@@ -77,8 +87,10 @@ export class TrafficSystem {
         for (let i = CITY.minI; i <= CITY.maxI + 1; i++) xs.push((i - .5) * CITY.pitch);
         for (let j = CITY.minJ; j <= CITY.maxJ + 1; j++) zs.push((j - .5) * CITY.pitch);
         this.xs = xs; this.zs = zs;
-        const n = Config.trafficCount;
+        const n = Config.trafficCount + Config.policeMaxCars;
         this.vehicles = Array.from({ length: n }, (_, k) => new Vehicle(k));
+        // The last slots are reserved for police cruisers (dispatched by PoliceSystem).
+        for (let k = Config.trafficCount; k < n; k++) this.vehicles[k].policeSlot = true;
 
         const material = toonMaterial();
         this.parts = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, n * MAX_PARTS);
@@ -126,7 +138,19 @@ export class TrafficSystem {
         return out.set(u * u * p0.x + 2 * u * t * c.x + t * t * p2.x, 0, u * u * p0.z + 2 * u * t * c.z + t * t * p2.z);
     }
 
-    chooseTurn(ix, iz, d) {
+    chooseTurn(ix, iz, d, target = null) {
+        if (target) {
+            // Pursuit: take the exit that brings us closest to the target.
+            let best = null, bestDist = Infinity;
+            for (const turn of [0, 1, 3, 2]) {
+                const d2 = (d + turn) % 4, [dx, dz] = DIRS[d2];
+                if (!this.validNode(ix + dx, iz + dz)) continue;
+                const n = this.node(ix + dx, iz + dz);
+                const dist = Math.hypot(n.x - target.x, n.z - target.z) + (turn === 2 ? 25 : 0);
+                if (dist < bestDist) { bestDist = dist; best = d2; }
+            }
+            if (best !== null && Math.random() < .85) return best;
+        }
         const options = [];
         for (const [turn, weight] of [[0, 5], [1, 2], [3, 2]]) { // straight, right, left
             const d2 = (d + turn) % 4, [dx, dz] = DIRS[d2];
@@ -136,21 +160,41 @@ export class TrafficSystem {
         return options[Math.floor(Math.random() * options.length)];
     }
 
-    spawn(v, center) {
+    // Send a police cruiser toward `target` from a road 60-110 units away.
+    dispatchPolice(target) {
+        const v = this.vehicles.find(o => o.policeSlot && !o.active);
+        if (!v) return null;
+        if (!this.spawn(v, target, { type: 'police', min: 60, max: 115 })) return null;
+        v.police = { chasing: true, deployed: false, target: new THREE.Vector3(target.x, 0, target.z), cops: [] };
+        v.cruise = 19 + Math.random() * 3;
+        v.speed = v.cruise * .7;
+        return v;
+    }
+
+    releasePolice(v) {
+        v.active = false; v.police = null;
+        this.hide(v);
+    }
+
+    spawn(v, center, opts = null) {
+        if (v.policeSlot && !opts) return false;
         // Random lane segment whose middle is a comfortable distance away.
-        for (let tries = 0; tries < 30; tries++) {
+        for (let tries = 0; tries < (opts ? 120 : 40); tries++) {
             const ix = Math.floor(Math.random() * this.xs.length), iz = Math.floor(Math.random() * this.zs.length);
             const d = Math.floor(Math.random() * 4), [dx, dz] = DIRS[d];
             if (!this.validNode(ix + dx, iz + dz)) continue;
             const seg = this.laneLine(ix, iz, d);
             const mid = seg.p0.clone().lerp(seg.p1, .5);
             const dist = Math.hypot(mid.x - center.x, mid.z - center.z);
-            const minDist = this.started ? 70 : 25;
-            if (dist < minDist || dist > Config.trafficRadius * .9) continue;
+            // Police spawn on a lane already heading toward the target.
+            if (opts?.type === 'police' && (seg.p1.x - seg.p0.x) * (center.x - mid.x) + (seg.p1.z - seg.p0.z) * (center.z - mid.z) <= 0) continue;
+            const minDist = opts?.min ?? (this.started ? 70 : 25);
+            if (dist < minDist || dist > (opts?.max ?? Config.trafficRadius * .9)) continue;
             const s = Math.random() * seg.length;
             const pos = seg.p0.clone().lerp(seg.p1, s / seg.length);
             if (this.vehicles.some(o => o.active && o !== v && o.pos.distanceTo(pos) < 14)) continue;
-            v.type = TYPE_BAG[Math.floor(Math.random() * TYPE_BAG.length)];
+            v.type = opts?.type ?? TYPE_BAG[Math.floor(Math.random() * TYPE_BAG.length)];
+            v.police = null;
             const spec = TYPES[v.type];
             v.spec = spec;
             v.seg = seg; v.s = s;
@@ -201,7 +245,7 @@ export class TrafficSystem {
             v.s -= v.seg.length;
             if (v.seg.kind === 'line') {
                 const [ix, iz] = v.seg.to;
-                v.seg = this.turnCurve(v.seg, v.seg.d, this.chooseTurn(ix, iz, v.seg.d), ix, iz);
+                v.seg = this.turnCurve(v.seg, v.seg.d, this.chooseTurn(ix, iz, v.seg.d, v.police?.chasing ? v.police.target : null), ix, iz);
             } else v.seg = v.seg.next;
         }
         this.place(v);
@@ -218,8 +262,8 @@ export class TrafficSystem {
         };
         for (const o of this.vehicles) if (o.active && o !== v) check(o.pos.x, o.pos.z, o.spec.l / 2, 2.6);
         const frog = this.world.localFrog;
-        if (frog?.body && !frog.isDead && frog.body.position.y < 4) check(frog.body.position.x, frog.body.position.z, .5, 2.4);
-        for (const npc of this.world.npcs?.npcs || []) if (npc.active) check(npc.mesh.position.x, npc.mesh.position.z, .5, 2.2);
+        if (!v.police?.chasing && frog?.body && !frog.isDead && frog.body.position.y < 4) check(frog.body.position.x, frog.body.position.z, .5, 2.4);
+        for (const npc of this.world.npcs?.all || []) if (npc.active) check(npc.mesh.position.x, npc.mesh.position.z, .5, 2.2);
         return gap;
     }
 
@@ -231,11 +275,12 @@ export class TrafficSystem {
         const recycle = this.recycleTimer <= 0;
         if (recycle) this.recycleTimer = 0.5;
         for (const v of this.vehicles) {
-            if (!v.active) { if (recycle) this.spawn(v, center); continue; }
-            if (recycle && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.spawn(v, center); continue; }
+            if (!v.active) { if (recycle && !v.policeSlot) this.spawn(v, center); continue; }
+            if (recycle && !v.police && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.spawn(v, center); continue; }
+            if (recycle && v.police && !v.police.chasing && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.releasePolice(v); continue; }
             // Speed control: cruise, slow for turns, brake for anything ahead.
             const gap = this.gapAhead(v);
-            let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(v.cruise, 7) : v.cruise;
+            let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(v.cruise, v.police?.chasing ? 11 : 7) : v.cruise;
             if (gap < 22) target = Math.min(target, Math.max(0, (gap - 2.5) * 1.1));
             if (v.stunned > 0) { v.stunned -= dt; target = 0; }
             const rate = target < v.speed ? 22 : 7; // brakes harder than it accelerates
@@ -381,7 +426,7 @@ export class TrafficSystem {
     }
 
     collideNpcs() {
-        for (const npc of this.world.npcs?.npcs || []) {
+        for (const npc of this.world.npcs?.all || []) {
             if (!npc.active) continue;
             const p = npc.body.position;
             if (!Number.isFinite(p.x + p.z)) continue;
@@ -421,6 +466,18 @@ export class TrafficSystem {
     }
 
     writeInstances() {
+        // Police light bars alternate red / blue while chasing.
+        const flash = Math.floor(performance.now() / 180) % 2 === 0;
+        let flashed = false;
+        for (const v of this.vehicles) {
+            if (!v.active || v.type !== 'police') continue;
+            const on = !!v.police?.chasing || !!v.police?.deployed;
+            const base = v.slot * MAX_PARTS;
+            this.parts.setColorAt(base + 8, on ? (flash ? LIGHT_RED : LIGHT_OFF) : LIGHT_OFF);
+            this.parts.setColorAt(base + 9, on ? (flash ? LIGHT_OFF : LIGHT_BLUE) : LIGHT_OFF);
+            flashed = true;
+        }
+        if (flashed) this.parts.instanceColor.needsUpdate = true;
         for (const v of this.vehicles) {
             if (!v.active) continue;
             const yaw = Math.atan2(v.fwd.x, v.fwd.z);

@@ -15,6 +15,7 @@ import { Hotbar } from './Hotbar.js';
 import { NpcSystem } from './NpcSystem.js';
 import { TrafficSystem } from './TrafficSystem.js';
 import { WantedSystem } from './WantedSystem.js';
+import { PoliceSystem } from './PoliceSystem.js';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -2160,6 +2161,7 @@ function setupPoseEditor(frog) {
         world.npcs = new NpcSystem(world);
         world.traffic = new TrafficSystem(world);
         world.wanted = new WantedSystem();
+        world.police = new PoliceSystem(world);
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);

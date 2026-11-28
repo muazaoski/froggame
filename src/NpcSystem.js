@@ -33,6 +33,9 @@ const AMBULANCE = ['📞 Ambulance, please!', 'Call 999!', 'Is he okay?!', 'Oh n
 const FIGHT = ['Pick on someone your size!', 'Oh, you want some?!', 'You\'re done, frog!', 'Come here!', 'That\'s my friend!'];
 const SHOVE = ['Take that!', 'Hah!', 'How you like it?!', 'Hiyaa!'];
 const CALM = ['...okay, he\'s gone.', 'Phew.', 'Crazy day.', 'Nobody saw nothing.'];
+const COP_SHOUT = ['STOP! POLICE!', 'Freeze, frog!', 'Hands where I can see them!', 'You can\'t hop forever!', 'Pull over! ...oh wait', 'Stop right there!'];
+const COP_ARREST = ['You\'re under arrest!', 'Gotcha!', 'Don\'t make this hard!'];
+const COP_HIT = ['Officer down!', 'Assaulting an officer?!', 'That\'s another charge!', 'Backup! I need backup!'];
 const DAZED = ['...ow.', 'Where am I?', 'Seeing stars...', 'Ugh, my head', 'Okay. Okay. I\'m fine.'];
 const _yAxis = new THREE.Vector3(0, 1, 0), _tq = new THREE.Quaternion();
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -54,7 +57,8 @@ function npcMaterial(source, key, color) {
 }
 
 class Npc {
-    constructor(system, index) {
+    constructor(system, index, role = 'civilian') {
+        this.role = role;
         this.system = system;
         this.index = index;
         const physics = system.world.physics;
@@ -67,7 +71,7 @@ class Npc {
         this.chat = new CSS2DObject(this.chatDiv);
         this.chat.position.set(0, 1.5, 0);
         this.mesh.add(this.chat);
-        this.color = COLORS[index % COLORS.length];
+        this.color = role === 'cop' ? '#3557b7' : COLORS[index % COLORS.length];
         this.legs = [];
         this.modelReady = false;
         this.body = new CANNON.Body({
@@ -104,7 +108,25 @@ class Npc {
             }
         });
         this.bodyGroup.add(model);
+        if (this.role === 'cop') this.bodyGroup.add(Npc.copCap());
         this.modelReady = true;
+    }
+
+    // Police cap: crown, peak and a gold badge, sitting between the eyes.
+    static copCap() {
+        const cap = new THREE.Group();
+        Npc.capMaterials ||= {
+            navy: toonFromStandard(new THREE.MeshStandardMaterial({ color: 0x1d2a5c })),
+            ink: toonFromStandard(new THREE.MeshStandardMaterial({ color: 0x15131c })),
+            gold: toonFromStandard(new THREE.MeshStandardMaterial({ color: 0xffd23f })),
+        };
+        const m = Npc.capMaterials;
+        const crown = new THREE.Mesh(new THREE.CylinderGeometry(.34, .3, .22, 12), m.navy); crown.position.set(0, .5, -.02);
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(.4, .34, .08, 12), m.navy); top.position.set(0, .63, -.02);
+        const peak = new THREE.Mesh(new THREE.BoxGeometry(.46, .05, .26), m.ink); peak.position.set(0, .42, .26); peak.rotation.x = .25;
+        const badge = new THREE.Mesh(new THREE.BoxGeometry(.13, .13, .04), m.gold); badge.position.set(0, .52, .3);
+        for (const mesh of [crown, top, peak, badge]) { mesh.castShadow = true; cap.add(mesh); }
+        return cap;
     }
 
     // Near the player NPCs are dynamic bodies (walls, kicks, bumps work);
@@ -153,6 +175,60 @@ class Npc {
         }
         this.active = true;
         this.syncMesh(0, false);
+    }
+
+    // Cops appear next to their cruiser.
+    spawnAt(pos, block) {
+        this.block = block;
+        this.body.position.set(pos.x, WALK_Y, pos.z);
+        this.body.velocity.set(0, 0, 0);
+        this.target.set(pos.x, WALK_Y, pos.z);
+        this.mode = 'cop'; this.speed = 6.2; this.pause = .3;
+        this.knocked = null; this.reaction = null; this.pendingReaction = null;
+        this.arrest = 0; this.shoutIn = .2; this.leaving = 0; this.saidArrest = false;
+        this.phase = Math.random() * 10; this.yaw = undefined;
+        this.stuckTimer = 0; this.stuckFrom = this.body.position.clone ? new THREE.Vector3(pos.x, WALK_Y, pos.z) : new THREE.Vector3();
+        if (!this.active) {
+            this.system.world.scene.add(this.mesh);
+            this.system.world.physics.world.addBody(this.body);
+        }
+        this.active = true;
+        this.setDynamic(true);
+        this.syncMesh(0, false);
+    }
+
+    // Pursue the player on foot; stay close long enough and it's an arrest.
+    copWalk(dt) {
+        const world = this.system.world, frog = world.localFrog, wanted = world.wanted;
+        const b = this.body, p = b.position;
+        let vx = 0, vz = 0;
+        if (this.pause > 0) this.pause -= dt;
+        else if (!wanted?.level || !frog?.body || frog.isDead) {
+            // Off duty: wander off, then clock out.
+            this.leaving += dt;
+            if (this.leaving > 6) { this.system.removeCop(this); return; }
+            const away = this.leaveDir ||= new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).normalize();
+            vx = away.x * 2; vz = away.z * 2;
+        } else {
+            const t = frog.body.position;
+            const dx = t.x - p.x, dz = t.z - p.z, dist = Math.hypot(dx, dz);
+            if (dist > 1.1) { vx = dx / dist * this.speed; vz = dz / dist * this.speed; }
+            this.faceTowards(Math.atan2(dx, dz), dt);
+            const playerSpeed = Math.hypot(frog.body.velocity.x, frog.body.velocity.z);
+            const reachable = dist < 1.8 && Math.abs(t.y - p.y) < 1.6 && playerSpeed < 9 && !frog.isSwinging;
+            this.arrest = reachable ? this.arrest + dt : Math.max(0, this.arrest - dt * .6);
+            if (this.arrest > .3 && !this.saidArrest) { this.saidArrest = true; this.say(pick(COP_ARREST), false); }
+            if (!reachable) this.saidArrest = false;
+            if (this.arrest >= Config.arrestTime) world.police?.bust(this);
+            this.shoutIn -= dt;
+            if (this.shoutIn <= 0) { this.shoutIn = 3 + Math.random() * 3; if (dist < 45) this.say(pick(COP_SHOUT), false); }
+        }
+        const k = Math.min(1, dt * 10);
+        b.velocity.x += (vx - b.velocity.x) * k;
+        b.velocity.z += (vz - b.velocity.z) * k;
+        this.moving = vx !== 0 || vz !== 0;
+        this.speedNow = Math.hypot(vx, vz);
+        if (this.moving && !wanted?.level) this.faceTowards(Math.atan2(vx, vz), dt);
     }
 
     despawn() {
@@ -262,6 +338,7 @@ class Npc {
             // Get up right here, a bit dazed, then walk on from this spot.
             this.knocked = null;
             this.pause = 1 + Math.random() * 1.5;
+            if (this.role === 'cop') { this.pause = .6; this.arrest = 0; this.stuckTimer = 0; this.stuckFrom.copy(this.body.position); return; }
             this.headBackToSidewalk();
             // Victims respond once back on their feet: brave (or already
             // grudging) frogs fight back, the rest run away.
@@ -289,7 +366,7 @@ class Npc {
     // ---- witness reactions (GTA "shocking events") ----------------------------
     // Decide how this frog responds to an event it perceived.
     perceive(ev) {
-        if (this.knocked || this === ev.victim) return;
+        if (this.role === 'cop' || this.knocked || this === ev.victim) return;
         if (this.reaction && this.reaction.priority >= ev.priority) return;
         const p = this.body.position;
         const d = Math.hypot(p.x - ev.position.x, p.z - ev.position.z);
@@ -465,10 +542,18 @@ class Npc {
         const p = this.body.position;
         const dx = player.x - p.x, dz = player.z - p.z;
         const dist2 = dx * dx + dz * dz;
-        this.setDynamic(!!this.knocked || dist2 < Config.npcPhysicsRadius * Config.npcPhysicsRadius);
+        this.setDynamic(this.role === 'cop' || !!this.knocked || dist2 < Config.npcPhysicsRadius * Config.npcPhysicsRadius);
         if (this.knocked) { this.moving = false; this.updateKnocked(dt); }
+        else if (this.role === 'cop') this.copWalk(dt);
         else this.walk(dt);
+        if (!this.active) return; // a cop may have clocked out
         this.syncMesh(dt, !!this.knocked);
+        if (this.role === 'cop') {
+            const draw = Math.min(Config.viewDistance, Config.npcDrawDistance);
+            this.mesh.visible = dist2 < draw * draw;
+            this.chat.visible = this.mesh.visible && dist2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
+            return;
+        }
 
         const draw = Math.min(Config.viewDistance, Config.npcDrawDistance);
         this.mesh.visible = dist2 < draw * draw; // tiny at range; saves draw calls
@@ -502,7 +587,28 @@ export class NpcSystem {
             this.blockIndex.set(i + ',' + j, block);
         }
         for (let k = 0; k < Config.npcCount; k++) this.npcs.push(new Npc(this, k));
+        this.cops = [];
+        this.all = [...this.npcs];
         this.checkTimer = 0;
+    }
+
+    spawnCop(position) {
+        let cop = this.cops.find(c => !c.active);
+        if (!cop) {
+            if (this.cops.length >= Config.policeMaxCops) return null;
+            cop = new Npc(this, 1000 + this.cops.length, 'cop');
+            this.cops.push(cop);
+        }
+        cop.buildModel();
+        cop.spawnAt(position, this.nearestBlock(position) || this.blocks[0]);
+        this.all = [...this.npcs, ...this.cops.filter(c => c.active)];
+        return cop;
+    }
+
+    removeCop(cop) {
+        cop.despawn();
+        cop.leaveDir = null;
+        this.all = [...this.npcs, ...this.cops.filter(c => c.active)];
     }
 
     blockAt(i, j) { return this.blockIndex.get(i + ',' + j) || null; }
@@ -523,7 +629,7 @@ export class NpcSystem {
     // Called from the player's kick. Returns true if any NPC was hit.
     kick(position, direction, radius) {
         const hits = [];
-        for (const npc of this.npcs) {
+        for (const npc of this.all) {
             if (!npc.active || !npc.mesh.visible) continue;
             const d = npc.mesh.position.distanceTo(position);
             if (d < radius + .6) {
@@ -534,6 +640,12 @@ export class NpcSystem {
         }
         // Witnesses: a fight broke out here.
         for (const npc of hits) {
+            if (npc.role === 'cop') {
+                // Assaulting an officer: no witness needed, instant extra star.
+                npc.say(pick(COP_HIT), false);
+                this.world.wanted?.report('cop-' + (++eventCounter), 1);
+                continue;
+            }
             const ev = this.emitEvent({ type: 'melee', position: npc.body.position.clone(), victim: npc, attacker: 'player', severity: 1 });
             npc.victimOf = ev;
         }
@@ -587,6 +699,7 @@ export class NpcSystem {
         this.checkTimer -= dt;
         const recycle = this.checkTimer <= 0;
         if (recycle) this.checkTimer = 0.5;
+        for (const cop of this.cops) if (cop.active) cop.update(dt, player);
         for (const npc of this.npcs) {
             npc.buildModel();
             if (!npc.active) { npc.spawn(this.pickBlock(player, 0, keep * 0.8)); continue; }

@@ -2467,7 +2467,7 @@ export class Frog {
     }
 
     isStunned() {
-        return !!this.tumble && this.tumble.time < this.tumble.stun;
+        return (!!this.tumble && this.tumble.time < this.tumble.stun) || performance.now() < (this.arrestedUntil || 0);
     }
 
     /**

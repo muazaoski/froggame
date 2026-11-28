@@ -51,6 +51,12 @@ export const Config = {
     trafficCount: 26,         // vehicles driving around the player
     trafficRadius: 190,
 
+    // Police (GTA-style wanted system)
+    policeMaxCars: 5,         // one cruiser per wanted star
+    policeMaxCops: 10,
+    policeSightRange: 50,     // cops/cruisers see you within this range (line of sight)
+    arrestTime: 1.2,          // seconds a cop must stay on you to arrest
+
     // Render distance (units) for city chunks; fog ends just inside it.
     viewDistance: 260,
 

@@ -1387,6 +1387,7 @@ transform - origin: right center;
         this.environment?.update();
         this.city?.update(dt);
         this.npcs?.update(dt);
+        this.police?.update(dt);
         this.wanted?.update();
         this.traffic?.update(dt);
         this.updateColliderStreaming();
