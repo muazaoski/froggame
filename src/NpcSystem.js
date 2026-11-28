@@ -1,7 +1,8 @@
-// Townsfolk: a pool of NPC frogs that walk the sidewalk loops around city
-// blocks near the player, stop now and then, and chat in speech bubbles.
-// Far-away NPCs are recycled to blocks near the player, so the city always
-// feels busy without simulating every frog everywhere.
+// Townsfolk: a pool of NPC frogs that live around the player. They walk the
+// sidewalks block to block, wander, cross streets, stop to chat in speech
+// bubbles, and are real physics bodies near the player: they bump into you,
+// fly when kicked or hit by traffic, bounce off walls, and simply get up and
+// carry on from wherever they land. Far-away NPCs are recycled nearby.
 import * as THREE from 'three/webgpu';
 import * as CANNON from 'cannon-es';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -23,12 +24,12 @@ const GREETINGS = ['Hey, delivery frog!', 'Got my food?', 'Nice tongue!', 'Hi th
 const BUMPS = ['Oi! Watch it!', 'Hey!', 'Ouch, my toes', 'Excuse YOU', 'Rude!'];
 const OUCH = ['OWW!', 'Hey!! What was that for?!', 'Aduh!', 'My spine!', 'I\'m telling my mum!', 'Not cool, frog!', 'WAAAH', 'Ribbit... ow'];
 const HIT_BY_CAR = ['WATCH THE ROAD!', 'Ouchhh!', 'Who taught you to drive?!', 'AAAAH'];
+const DAZED = ['...ow.', 'Where am I?', 'Seeing stars...', 'Ugh, my head', 'Okay. Okay. I\'m fine.'];
 const _yAxis = new THREE.Vector3(0, 1, 0), _tq = new THREE.Quaternion();
 
-const LOOP_HALF = 19.6;          // sidewalk loop half-size around a block centre
-const SIDE = LOOP_HALF * 2;
-const PERIMETER = SIDE * 4;
-const GROUND_Y = 0.62;           // sidewalk top + frog body radius
+const LOOP_HALF = 19.6;     // sidewalk ring half-size around a block centre
+const WALK_Y = 0.5;         // body centre height on the ground
+const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]]; // clockwise around a block
 
 const materialCache = new Map();
 function npcMaterial(source, key, color) {
@@ -45,6 +46,7 @@ class Npc {
     constructor(system, index) {
         this.system = system;
         this.index = index;
+        const physics = system.world.physics;
         this.mesh = new THREE.Group();
         this.mesh.name = 'NPC frog';
         this.bodyGroup = new THREE.Group();
@@ -58,10 +60,13 @@ class Npc {
         this.legs = [];
         this.modelReady = false;
         this.body = new CANNON.Body({
-            type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(0.5),
-            collisionFilterGroup: system.world.physics.FILTER_FROG,
-            collisionFilterMask: system.world.physics.FILTER_FROG,
+            mass: 0, type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(0.5), fixedRotation: true,
+            material: physics.frogMaterial, linearDamping: 0.01,
+            collisionFilterGroup: physics.FILTER_FROG,
+            collisionFilterMask: physics.FILTER_TERRAIN | physics.FILTER_FROG | physics.FILTER_INTERACTIVE,
         });
+        this.dynamic = false;
+        this.target = new THREE.Vector3();
         this.active = false;
     }
 
@@ -87,24 +92,48 @@ class Npc {
         this.modelReady = true;
     }
 
-    spawn(block, around) {
+    // Near the player NPCs are dynamic bodies (walls, kicks, bumps work);
+    // far away they glide kinematically where static colliders aren't loaded.
+    setDynamic(on) {
+        if (on === this.dynamic) return;
+        this.dynamic = on;
+        const b = this.body;
+        if (on) { b.type = CANNON.Body.DYNAMIC; b.mass = 1; }
+        else { b.type = CANNON.Body.KINEMATIC; b.mass = 0; b.velocity.set(0, 0, 0); b.position.y = Math.max(b.position.y, WALK_Y); }
+        b.updateMassProperties();
+        b.wakeUp?.();
+    }
+
+    corner(block, k) {
+        const [sx, sz] = CORNERS[(k + 4) % 4];
+        return new THREE.Vector3(block.x + sx * LOOP_HALF, WALK_Y, block.z + sz * LOOP_HALF);
+    }
+
+    spawn(block) {
         this.block = block;
-        this.u = Math.random() * PERIMETER;
         this.dir = Math.random() < 0.5 ? 1 : -1;
+        this.cornerIndex = Math.floor(Math.random() * 4);
+        // Start somewhere along the side leading to that corner.
+        const from = this.corner(block, this.cornerIndex - this.dir), to = this.corner(block, this.cornerIndex);
+        const start = from.lerp(to, Math.random());
+        this.body.position.set(start.x, WALK_Y, start.z);
+        this.body.velocity.set(0, 0, 0);
+        this.target.copy(to);
+        this.mode = 'loop';
         this.speed = 1.3 + Math.random() * 1.2;
         this.pause = Math.random() < 0.3 ? 1 + Math.random() * 3 : 0;
-        this.nextPauseIn = 6 + Math.random() * 14;
         this.chatIn = 3 + Math.random() * 18;
         this.greetedAt = -Infinity;
         this.knocked = null;
-        this.recover = null;
         this.phase = Math.random() * 10;
-        this.updatePose(0);
+        this.stuckTimer = 0; this.stuckFrom = start.clone();
+        this.yaw = undefined;
         if (!this.active) {
             this.system.world.scene.add(this.mesh);
             this.system.world.physics.world.addBody(this.body);
         }
         this.active = true;
+        this.syncMesh(0, false);
     }
 
     despawn() {
@@ -115,130 +144,195 @@ class Npc {
         this.active = false;
     }
 
-    // Point and heading on the sidewalk loop.
-    pathPoint(u, out) {
-        u = ((u % PERIMETER) + PERIMETER) % PERIMETER;
-        const side = Math.floor(u / SIDE), t = u - side * SIDE - LOOP_HALF;
-        const cx = this.block.x, cz = this.block.z;
-        if (side === 0) out.set(cx + t, cz - LOOP_HALF, 0);
-        else if (side === 1) out.set(cx + LOOP_HALF, cz + t, Math.PI / 2);
-        else if (side === 2) out.set(cx - t, cz + LOOP_HALF, Math.PI);
-        else out.set(cx - LOOP_HALF, cz - t, -Math.PI / 2);
-        return out; // x, y(unused z), z(heading index) packed: x, z, angle
-    }
-
-    updatePose(dt) {
-        const p = this.system._p;
-        this.pathPoint(this.u, p);
-        // p.x = x, p.y = z, p.z = heading along +u (0 = +x)
-        const heading = p.z + (this.dir < 0 ? Math.PI : 0);
-        const yaw = Math.atan2(Math.cos(heading), Math.sin(heading)); // same convention as Frog.facingAngle
-        const moving = this.pause <= 0;
-        if (moving) this.phase += dt * this.speed * 4.5;
-        const hop = moving ? Math.abs(Math.sin(this.phase)) * 0.18 : 0;
-        this.mesh.position.set(p.x, GROUND_Y, p.y);
-        if (this.recover) {
-            this.recover.t = Math.min(1, this.recover.t + dt / .6);
-            const e = this.recover.t * this.recover.t * (3 - 2 * this.recover.t);
-            this.mesh.position.lerpVectors(this.recover.from, this.mesh.position, e);
-            if (this.recover.t >= 1) this.recover = null;
+    // ---- decisions ---------------------------------------------------------
+    // Next thing to walk to: usually the next sidewalk corner; sometimes
+    // wander a little, or cross the street to a neighbouring block.
+    pickNextTarget() {
+        const r = Math.random();
+        const here = this.body.position;
+        if (r < 0.15) {
+            // Cross the street from this corner to the facing corner of the next block.
+            const [sx, sz] = CORNERS[this.cornerIndex];
+            const horizontal = Math.random() < 0.5;
+            const di = horizontal ? sx : 0, dj = horizontal ? 0 : sz;
+            const next = this.system.blockAt(this.block.i + di, this.block.j + dj);
+            if (next) {
+                const k = CORNERS.findIndex(([cx, cz]) => cx === (horizontal ? -sx : sx) && cz === (horizontal ? sz : -sz));
+                this.block = next; this.cornerIndex = k; this.mode = 'cross';
+                this.target.copy(this.corner(next, k));
+                return;
+            }
         }
-        this.bodyGroup.position.y = THREE.MathUtils.lerp(this.bodyGroup.position.y, hop, Math.min(1, dt * 12));
-        // Smooth turning at corners.
-        let d = yaw - (this.yaw ?? yaw);
-        while (d > Math.PI) d -= Math.PI * 2;
-        while (d < -Math.PI) d += Math.PI * 2;
-        this.yaw = (this.yaw ?? yaw) + d * Math.min(1, dt * 8);
-        this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw);
-        for (const leg of this.legs) leg.mesh.rotation.x = leg.base + (moving ? Math.sin(this.phase * 2) * 0.45 * leg.side : 0);
-        this.body.position.copy(this.mesh.position);
+        if (r < 0.27) {
+            // Wander: a nearby spot on this block's sidewalk band.
+            const a = this.corner(this.block, this.cornerIndex), b = this.corner(this.block, this.cornerIndex + this.dir);
+            this.target.copy(a.lerp(b, .2 + Math.random() * .6));
+            const inward = new THREE.Vector3(this.block.x - this.target.x, 0, this.block.z - this.target.z).normalize();
+            this.target.addScaledVector(inward, (Math.random() - .5) * 2);
+            this.mode = 'wander';
+            return;
+        }
+        if (Math.random() < 0.1) this.dir *= -1;
+        this.cornerIndex = (this.cornerIndex + this.dir + 4) % 4;
+        this.target.copy(this.corner(this.block, this.cornerIndex));
+        this.mode = 'loop';
+        void here;
     }
 
-    // Kicked or run over: fly off in a tumble, land, complain, then walk
-    // back onto the sidewalk loop.
+    // After landing somewhere odd: head for the closest point of our block's
+    // sidewalk ring (by walking there), then carry on as usual.
+    headBackToSidewalk() {
+        const p = this.body.position;
+        // Use whichever block we're nearest to now, not where we started.
+        this.block = this.system.nearestBlock(p) || this.block;
+        const lx = THREE.MathUtils.clamp(p.x - this.block.x, -LOOP_HALF, LOOP_HALF);
+        const lz = THREE.MathUtils.clamp(p.z - this.block.z, -LOOP_HALF, LOOP_HALF);
+        if (Math.abs(lx) >= Math.abs(lz)) this.target.set(this.block.x + Math.sign(lx || 1) * LOOP_HALF, WALK_Y, this.block.z + lz);
+        else this.target.set(this.block.x + lx, WALK_Y, this.block.z + Math.sign(lz || 1) * LOOP_HALF);
+        // Nearest corner becomes the next waypoint after that.
+        let best = 0, bestD = Infinity;
+        for (let k = 0; k < 4; k++) { const d = this.corner(this.block, k).distanceToSquared(this.target); if (d < bestD) { bestD = d; best = k; } }
+        this.cornerIndex = best;
+        this.mode = 'return';
+    }
+
+    // ---- reactions -------------------------------------------------------------
+    // Kicked or run over: becomes a free physics body and flies off.
     knock(dir, strength = 1, line = null) {
         if (this.knocked && this.knocked.time < .25) return false;
         const flat = new THREE.Vector3(dir.x, 0, dir.z);
         if (flat.lengthSq() < 1e-4) flat.set(Math.random() - .5, 0, Math.random() - .5);
         flat.normalize();
         const k = THREE.MathUtils.clamp(strength, .6, 3);
-        this.knocked = {
-            vel: new THREE.Vector3(flat.x * 8 * k, 5 + 3 * k, flat.z * 8 * k),
-            axis: new THREE.Vector3(flat.z, 0, -flat.x), angle: 0, spin: 10 + 6 * k, time: 0, landed: false,
-        };
+        this.setDynamic(true);
+        this.body.velocity.set(flat.x * 8 * k, 5 + 3 * k, flat.z * 8 * k);
+        this.knocked = { axis: new THREE.Vector3(flat.z, 0, -flat.x), angle: 0, spin: 10 + 6 * k, time: 0, landed: false, still: 0 };
         this.pause = 0;
         const lines = line || OUCH;
-        this.say(lines[Math.floor(Math.random() * lines.length)]);
+        this.say(lines[Math.floor(Math.random() * lines.length)], false);
         this.system.world.particles?.spawnPunchImpact?.(this.mesh.position, flat);
         return true;
     }
 
+    touchingGround() {
+        const b = this.body;
+        if (b.position.y < WALK_Y + 0.08) return true;
+        for (const c of this.system.world.physics.world.contacts) {
+            if (c.bi === b && -c.ni.y > .5) return true;
+            if (c.bj === b && c.ni.y > .5) return true;
+        }
+        return false;
+    }
+
     updateKnocked(dt) {
-        const k = this.knocked, p = this.mesh.position;
+        const k = this.knocked, v = this.body.velocity;
         k.time += dt;
-        p.addScaledVector(k.vel, dt);
-        k.vel.y -= 34 * dt;
-        const ground = 0.5 + (this.onSidewalk(p) ? .12 : 0);
-        if (p.y <= ground) {
-            p.y = ground;
-            if (k.vel.y < -6) k.vel.y *= -0.3; else k.vel.y = 0; // small bounce
-            if (!k.landed && k.time > .15) { k.landed = true; k.target = Math.ceil(k.angle / (Math.PI * 2)) * Math.PI * 2; }
-            k.vel.x *= Math.max(0, 1 - dt * 4); k.vel.z *= Math.max(0, 1 - dt * 4);
+        const grounded = this.touchingGround();
+        if (!k.landed && grounded && k.time > .2) {
+            k.landed = true;
+            k.target = Math.ceil(k.angle / (Math.PI * 2)) * Math.PI * 2;
+            this.system.world.particles?.spawnLandingDust?.(this.mesh.position.clone().setY(this.mesh.position.y - .4), 8, this.color);
         }
-        if (k.landed) k.angle += (k.target - k.angle) * Math.min(1, dt * 8);
-        else k.angle += k.spin * dt;
-        _tq.setFromAxisAngle(k.axis, k.angle);
-        this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw ?? 0).premultiply(_tq);
-        this.body.position.set(p.x, p.y, p.z);
-        if (k.landed && k.time > 1.3 && Math.abs(k.target - k.angle) < .05) {
-            // Back to the nearest point of our sidewalk loop (walk resumes there).
+        if (k.landed) {
+            k.angle += (k.target - k.angle) * Math.min(1, dt * 8);
+            if (grounded) { v.x *= Math.max(0, 1 - dt * 5); v.z *= Math.max(0, 1 - dt * 5); }
+            k.still += Math.hypot(v.x, v.z) < 1 ? dt : 0;
+        } else k.angle += k.spin * dt;
+        if (k.landed && k.still > .9 && Math.abs(k.target - k.angle) < .05) {
+            // Get up right here, a bit dazed, then walk on from this spot.
             this.knocked = null;
-            this.recover = { from: p.clone(), t: 0 };
-            this.u = this.nearestU(p);
-            this.pause = 1.2;
-            this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw ?? 0);
+            this.pause = 1 + Math.random() * 1.5;
+            if (Math.random() < .5) this.say(DAZED[Math.floor(Math.random() * DAZED.length)], false);
+            this.headBackToSidewalk();
+            this.stuckTimer = 0; this.stuckFrom.copy(this.body.position);
         }
     }
 
-    onSidewalk(p) {
-        const lx = Math.abs(p.x - this.block.x), lz = Math.abs(p.z - this.block.z);
-        return lx < CITY.block / 2 && lz < CITY.block / 2;
-    }
-
-    nearestU(p) {
-        const lx = THREE.MathUtils.clamp(p.x - this.block.x, -LOOP_HALF, LOOP_HALF);
-        const lz = THREE.MathUtils.clamp(p.z - this.block.z, -LOOP_HALF, LOOP_HALF);
-        if (Math.abs(lx) >= Math.abs(lz)) return lx > 0 ? SIDE + lz + LOOP_HALF : 3 * SIDE + (LOOP_HALF - lz);
-        return lz < 0 ? lx + LOOP_HALF : 2 * SIDE + (LOOP_HALF - lx);
-    }
-
-    say(text) {
+    say(text, stop = true) {
         const bubble = document.createElement('div');
         bubble.className = 'chat-bubble';
         bubble.textContent = text;
         this.chatDiv.prepend(bubble);
         while (this.chatDiv.children.length > 2) this.chatDiv.lastElementChild.remove();
         bubble.addEventListener('animationend', () => bubble.remove());
-        this.pause = Math.max(this.pause, 1.5 + text.length * 0.05); // stop to talk
+        if (stop) this.pause = Math.max(this.pause, 1.5 + text.length * 0.05); // stop to talk
+    }
+
+    // ---- per frame -------------------------------------------------------------
+    walk(dt) {
+        const b = this.body, p = b.position;
+        const toX = this.target.x - p.x, toZ = this.target.z - p.z;
+        const dist = Math.hypot(toX, toZ);
+        let vx = 0, vz = 0;
+        if (this.pause > 0) this.pause -= dt;
+        else if (dist < 0.7) {
+            if (this.mode !== 'return' && Math.random() < 0.18) this.pause = 1 + Math.random() * 3;
+            if (this.mode === 'return') { this.mode = 'loop'; this.target.copy(this.corner(this.block, this.cornerIndex)); }
+            else this.pickNextTarget();
+        } else {
+            vx = toX / dist * this.speed; vz = toZ / dist * this.speed;
+        }
+        if (this.dynamic) {
+            const k = Math.min(1, dt * 10);
+            b.velocity.x += (vx - b.velocity.x) * k;
+            b.velocity.z += (vz - b.velocity.z) * k;
+        } else {
+            p.x += vx * dt; p.z += vz * dt; p.y = WALK_Y;
+        }
+        this.moving = vx !== 0 || vz !== 0;
+        if (this.moving) this.faceTowards(Math.atan2(vx, vz), dt);
+        // Blocked (wall, parked car...)? Try the other way round the block.
+        this.stuckTimer += dt;
+        if (this.stuckTimer > 1.6) {
+            const moved = Math.hypot(p.x - this.stuckFrom.x, p.z - this.stuckFrom.z);
+            if (this.moving && moved < 0.5) {
+                this.dir *= -1;
+                this.cornerIndex = (this.cornerIndex + this.dir + 4) % 4;
+                this.target.copy(this.corner(this.block, this.cornerIndex));
+                this.mode = 'loop';
+                if (this.dynamic) { b.velocity.x += (Math.random() - .5) * 4; b.velocity.z += (Math.random() - .5) * 4; }
+            }
+            this.stuckTimer = 0; this.stuckFrom.copy(p);
+        }
+    }
+
+    faceTowards(yaw, dt) {
+        if (this.yaw === undefined) { this.yaw = yaw; return; }
+        let d = yaw - this.yaw;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        this.yaw += d * Math.min(1, dt * 8);
+    }
+
+    syncMesh(dt, tumbling) {
+        const p = this.body.position;
+        // Sidewalks are visual only (no collider); lift the model onto them.
+        const lx = Math.abs(p.x - this.block.x), lz = Math.abs(p.z - this.block.z);
+        const onBlock = lx < CITY.block / 2 && lz < CITY.block / 2 && p.y < WALK_Y + .3;
+        this.mesh.position.set(p.x, p.y + (onBlock ? .12 : 0), p.z);
+        if (this.moving && !tumbling) this.phase += dt * this.speed * 4.5;
+        const hop = this.moving && !tumbling ? Math.abs(Math.sin(this.phase)) * 0.18 : 0;
+        this.bodyGroup.position.y = THREE.MathUtils.lerp(this.bodyGroup.position.y, hop, Math.min(1, dt * 12));
+        this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw ?? 0);
+        if (tumbling) this.mesh.quaternion.premultiply(_tq.setFromAxisAngle(this.knocked.axis, this.knocked.angle));
+        for (const leg of this.legs) leg.mesh.rotation.x = leg.base + (this.moving && !tumbling ? Math.sin(this.phase * 2) * 0.45 * leg.side : 0);
     }
 
     update(dt, player) {
-        if (this.knocked) { this.updateKnocked(dt); return; }
-        if (this.pause > 0) this.pause -= dt;
-        else {
-            this.u += this.dir * this.speed * dt;
-            this.nextPauseIn -= dt;
-            if (this.nextPauseIn <= 0) { this.pause = 1 + Math.random() * 3; this.nextPauseIn = 8 + Math.random() * 16; if (Math.random() < 0.3) this.dir *= -1; }
-        }
-        this.updatePose(dt);
-        if (!player) return;
-        const dx = player.x - this.mesh.position.x, dz = player.z - this.mesh.position.z;
+        const p = this.body.position;
+        const dx = player.x - p.x, dz = player.z - p.z;
         const dist2 = dx * dx + dz * dz;
+        this.setDynamic(!!this.knocked || dist2 < Config.npcPhysicsRadius * Config.npcPhysicsRadius);
+        if (this.knocked) { this.moving = false; this.updateKnocked(dt); }
+        else this.walk(dt);
+        this.syncMesh(dt, !!this.knocked);
+
         const draw = Math.min(Config.viewDistance, Config.npcDrawDistance);
         this.mesh.visible = dist2 < draw * draw; // tiny at range; saves draw calls
         // CSS2D labels ignore their parent's visibility, so the bubble needs
         // its own distance check (otherwise it shows from across the city).
         this.chat.visible = this.mesh.visible && dist2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
+        if (this.knocked) return;
         // Greet the player when they hop close; complain when bumped.
         const now = performance.now();
         if (dist2 < 1.4 && now - this.greetedAt > 4000) { this.greetedAt = now; this.say(BUMPS[Math.floor(Math.random() * BUMPS.length)]); return; }
@@ -256,15 +350,22 @@ export { HIT_BY_CAR };
 export class NpcSystem {
     constructor(world) {
         this.world = world;
-        this._p = new THREE.Vector3();
-        this._v = new THREE.Vector3();
         this.npcs = [];
         this.blocks = [];
+        this.blockIndex = new Map();
         for (let i = CITY.minI; i <= CITY.maxI; i++) for (let j = CITY.minJ; j <= CITY.maxJ; j++) {
-            this.blocks.push({ i, j, x: i * CITY.pitch, z: j * CITY.pitch });
+            const block = { i, j, x: i * CITY.pitch, z: j * CITY.pitch };
+            this.blocks.push(block);
+            this.blockIndex.set(i + ',' + j, block);
         }
         for (let k = 0; k < Config.npcCount; k++) this.npcs.push(new Npc(this, k));
         this.checkTimer = 0;
+    }
+
+    blockAt(i, j) { return this.blockIndex.get(i + ',' + j) || null; }
+
+    nearestBlock(p) {
+        return this.blockAt(Math.round(p.x / CITY.pitch), Math.round(p.z / CITY.pitch));
     }
 
     pickBlock(center, minDist, maxDist) {
@@ -293,7 +394,7 @@ export class NpcSystem {
 
     update(dt) {
         const player = this.world.localFrog?.mesh?.position || this.world.camera.position;
-        if (!Frog.modelGeometry) return;
+        if (!Frog.modelGeometry || !dt) return;
         const keep = Config.npcRadius;
         // Recycle frogs that drifted too far (checked a few times a second).
         this.checkTimer -= dt;
@@ -302,9 +403,9 @@ export class NpcSystem {
         for (const npc of this.npcs) {
             npc.buildModel();
             if (!npc.active) { npc.spawn(this.pickBlock(player, 0, keep * 0.8)); continue; }
-            if (recycle) {
-                const d = Math.hypot(npc.mesh.position.x - player.x, npc.mesh.position.z - player.z);
-                if (d > keep) npc.spawn(this.pickBlock(player, 50, keep * 0.85));
+            if (recycle && !npc.knocked) {
+                const d = Math.hypot(npc.body.position.x - player.x, npc.body.position.z - player.z);
+                if (d > keep || npc.body.position.y < -20) npc.spawn(this.pickBlock(player, 50, keep * 0.85));
             }
             npc.update(dt, player);
         }

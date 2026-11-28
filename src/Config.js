@@ -45,6 +45,7 @@ export const Config = {
     npcCount: 22,             // townsfolk frogs simulated around the player
     npcRadius: 130,           // recycled to nearer blocks beyond this distance
     npcDrawDistance: 80,
+    npcPhysicsRadius: 55,     // NPCs closer than this are real physics bodies (walls, kicks, bumps)
     chatBubbleDistance: 40,   // speech bubbles only show for frogs this close
     nameTagDistance: 70,
     trafficCount: 26,         // vehicles driving around the player
