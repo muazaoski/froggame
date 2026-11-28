@@ -7,6 +7,22 @@ import { CITY } from './CityGenerator.js';
 import { PALETTE as P, toonMaterial } from './ToonStyle.js';
 import { Config } from './Config.js';
 import { HIT_BY_CAR } from './NpcSystem.js';
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+// Driver personalities. Calm drivers dawdle and leave space; rushing ones
+// speed, tailgate, accelerate hard, gun yellow lights and lean on the horn.
+const STYLES = {
+    calm:   { mult: [1.0, 1.12], k: 1.1, gap: 3.0, acc: 8,  turn: 8,  patience: 6 },
+    normal: { mult: [1.2, 1.38], k: 1.4, gap: 2.6, acc: 11, turn: 9.5, patience: 3 },
+    rush:   { mult: [1.45, 1.7], k: 1.75, gap: 2.1, acc: 15, turn: 11, patience: 1.2 },
+};
+const pickOne = list => list[Math.floor(Math.random() * list.length)];
+const DRIVER_EXIT = ['HEY! That\'s my car!', 'Oh you did NOT just kick my car!', 'Right. I\'m getting out.', 'You dented it!!', 'That\'s a brand new car!'];
+const DRIVER_SCARED = ['AAAH! Psycho frog!', 'Nope nope nope!', 'Not today!', 'Floor it!!'];
+const DRIVER_HONK = ['HEY! Watch it!', 'Do you mind?!', 'Kick your own car!', 'Unbelievable!', 'I\'m calling my lawyer!'];
+const COP_CAR = ['That\'s police property!', 'Kicking a cruiser, huh?', 'Big mistake, frog.'];
+const MOVE_FROG = ['MOVE IT, FROG!', 'Out of the road!', 'Hop along!', 'Get off the street!'];
+const HONK_LINES = ['Come ON!', 'Move it!', 'Any day now!', 'Ugh, traffic...', 'Drive or park!'];
 
 const LANE = 3.8;          // lane centre offset from road centre line
 const STOP_BACK = 9;       // lane segment ends this far before the crossing centre
@@ -245,7 +261,8 @@ export class TrafficSystem {
         if (!v) return null;
         if (!this.spawn(v, target, { type: 'police', min: 60, max: 115 })) return null;
         v.police = { chasing: true, deployed: false, target: new THREE.Vector3(target.x, 0, target.z), cops: [] };
-        v.cruise = 19 + Math.random() * 3;
+        v.cruise = 21 + Math.random() * 3;
+        v.style = 'rush'; v.temper = 'hothead';
         v.speed = v.cruise * .7;
         return v;
     }
@@ -278,9 +295,17 @@ export class TrafficSystem {
             const spec = TYPES[v.type];
             v.spec = spec;
             v.seg = seg; v.s = s;
-            v.cruise = spec.cruise[0] + Math.random() * (spec.cruise[1] - spec.cruise[0]);
+            const r = Math.random();
+            v.style = r < .28 ? 'calm' : r < .72 ? 'normal' : 'rush';
+            const t = Math.random();
+            v.temper = v.style === 'rush' ? (t < .6 ? 'hothead' : t < .8 ? 'honker' : 'coward') : (t < .4 ? 'hothead' : t < .7 ? 'honker' : 'coward');
+            const [m0, m1] = STYLES[v.style].mult;
+            v.cruise = Math.min(24, (spec.cruise[0] + Math.random() * (spec.cruise[1] - spec.cruise[0])) * (m0 + Math.random() * (m1 - m0)));
             v.speed = v.cruise * .8;
             v.stunned = 0;
+            v.kicks = 0; v.driverOut = null; v.exitIn = 0; v.panicUntil = 0; v.angryUntil = 0;
+            v.honkAt = 0; v.blockedFor = 0; v.frogAhead = false; v.abandoned = false;
+            v.hornPitch = (spec.l > 5 ? 300 : 410) * (.9 + Math.random() * .25);
             v.rock = null;
             this.leaveCrossing(v);
             v.nextTurn = null; v.stuckFor = 0; v.stuckTotal = 0; v.triedReroute = false; v.atRed = false; v.parkOffset = 0;
@@ -396,7 +421,10 @@ export class TrafficSystem {
         // (Chasing police run the lights, GTA-style.)
         const light = v.police?.chasing ? null : this.signalFor(move.node, move.d);
         v.atRed = false;
-        if (light === 'R' || (light === 'Y' && remaining > v.speed * v.speed / (2 * 14) + 1.5)) { v.atRed = true; return Math.max(0, remaining - 0.5); }
+        const stopsOnYellow = v.style === 'rush' || performance.now() < (v.panicUntil || 0)
+            ? remaining > v.speed * 1.6                      // floor it unless it's well ahead
+            : remaining > v.speed * v.speed / (2 * 14) + 1.5;
+        if (light === 'R' || (light === 'Y' && stopsOnYellow)) { v.atRed = true; return Math.max(0, remaining - 0.5); }
         // Chasing cruisers have right of way but still won't plough through.
         // Don't block the box: only enter if our exit lane has room.
         const exit = this.laneLine(ix, iz, move.d2);
@@ -495,7 +523,7 @@ export class TrafficSystem {
         const check = (x, z, halfLen, width) => {
             const rx = x - v.pos.x, rz = z - v.pos.z;
             const along = rx * fx + rz * fz, lateral = Math.abs(rx * fz - rz * fx);
-            if (along > 0 && along < 26 && lateral < width) gap = Math.min(gap, along - front - halfLen);
+            if (along > 0 && along < 32 && lateral < width) gap = Math.min(gap, along - front - halfLen);
         };
         for (const o of this.vehicles) {
             if (!o.active || o === v) continue;
@@ -506,7 +534,9 @@ export class TrafficSystem {
             if (gap < before) v.leader = o;
         }
         const frog = this.world.localFrog;
+        const beforeFrog = gap;
         if (!v.police?.chasing && frog?.body && !frog.isDead && frog.body.position.y < 4) check(frog.body.position.x, frog.body.position.z, .5, 2.4);
+        v.frogAhead = gap < beforeFrog && gap < 12;
         for (const npc of this.world.npcs?.all || []) if (npc.active) check(npc.mesh.position.x, npc.mesh.position.z, .5, 2.2);
         return gap;
     }
@@ -524,8 +554,12 @@ export class TrafficSystem {
             if (recycle && v.police && !v.police.chasing && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > Config.trafficRadius) { this.releasePolice(v); continue; }
             // Speed control: cruise, slow for turns, brake for anything ahead.
             const gap = this.gapAhead(v);
-            let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(v.cruise, v.police?.chasing ? 11 : 7) : v.cruise;
-            if (gap < 22) target = Math.min(target, Math.max(0, (gap - 2.5) * 1.1));
+            const now = performance.now();
+            const panic = now < (v.panicUntil || 0);
+            const S = STYLES[panic ? 'rush' : v.style] || STYLES.normal;
+            const cruise = panic ? Math.min(26, v.cruise * 1.6) : now < (v.angryUntil || 0) ? Math.min(24, v.cruise * 1.35) : v.cruise;
+            let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(cruise, v.police?.chasing ? 12 : S.turn) : cruise;
+            if (gap < 28) target = Math.min(target, Math.max(0, (gap - S.gap) * S.k));
             const stopLine = this.approachCrossing(v);
             if (stopLine < 30) target = Math.min(target, Math.max(0, stopLine * 1.2));
             // A claim on a crossing we're not moving into is released after a
@@ -557,7 +591,17 @@ export class TrafficSystem {
             v.stuckTotal = waiting ? (v.stuckTotal || 0) + dt : 0;
             if (v.stuckTotal > 15 && !v.police && Math.hypot(v.pos.x - center.x, v.pos.z - center.z) > 70) { this.spawn(v, center); continue; }
             if (v.stunned > 0) { v.stunned -= dt; target = 0; }
-            const rate = target < v.speed ? 22 : 7; // brakes harder than it accelerates
+            // A kicked hothead climbs out after a beat to have words.
+            if (v.exitIn > 0) { v.exitIn -= dt; if (v.exitIn <= 0) this.driverGetsOut(v); }
+            // Impatience: stuck behind someone (not a red light), or a frog in the road.
+            const impatient = v.stunned <= 0 && !v.police && ((v.speed < 1.5 && gap < 9 && !v.atRed && !v.inRedQueue) || (v.frogAhead && v.speed < 7));
+            v.blockedFor = impatient ? (v.blockedFor || 0) + dt : 0;
+            if (v.blockedFor > (v.frogAhead ? .5 : S.patience) && now > (v.honkAt || 0)) {
+                v.honkAt = now + 3500 + Math.random() * 3500;
+                this.honk(v, v.style === 'rush' ? .7 : .3, v.style === 'calm' ? 1 : 2);
+                if (v.frogAhead || Math.random() < .4) this.shout(v, pickOne(v.frogAhead ? MOVE_FROG : HONK_LINES));
+            }
+            const rate = target < v.speed ? 22 : S.acc; // brakes harder than it accelerates
             v.speed += THREE.MathUtils.clamp(target - v.speed, -rate * dt, rate * dt);
             if (v.police?.deployed && v.parkTarget === undefined) v.parkTarget = this.curbFree(v) ? 2.6 : 0;
             if (!v.police?.deployed) v.parkTarget = undefined;
@@ -569,6 +613,7 @@ export class TrafficSystem {
             v.vel.copy(v.fwd).multiplyScalar(v.speed);
         }
         this.started = true;
+        this.updateShouts();
         this.updateSignals();
         this.collideFrog();
         this.collideBall();
@@ -715,9 +760,143 @@ export class TrafficSystem {
             v.rock = { t: 0, sign: Math.sign(side) || 1, amount: .22 };
             this.world.particles?.spawnPunchImpact?.(position, direction);
             this.world.triggerScreenShake?.(.15, .15);
+            this.onKicked(v);
             hit = true;
         }
         return hit;
+    }
+
+    // ---- the driver of a kicked car ---------------------------------------------
+    onKicked(v) {
+        const now = performance.now();
+        v.kicks = (v.kicks || 0) + 1;
+        if (v.police) {
+            if (!v.police.chasing && !v.police.deployed) this.world.wanted?.report('cruiser-' + now, 1);
+            this.shout(v, pickOne(COP_CAR));
+            this.honk(v, .25);
+            return;
+        }
+        const out = v.driverOut;
+        if (out?.active) { out.driverProvoked?.('car'); return; } // already outside: now it's personal
+        if (v.exitIn > 0) return;
+        let temper = v.temper;
+        if (v.kicks >= 3 || (v.kicks >= 2 && temper === 'honker')) temper = 'hothead';
+        if (temper === 'coward') {
+            // Panics and floors it.
+            v.stunned = .35; v.panicUntil = now + 7000; v.blockedFor = 0;
+            this.honk(v, .18, 3);
+            this.shout(v, pickOne(DRIVER_SCARED));
+        } else if (temper === 'honker') {
+            // Sits on the horn and yells out of the window.
+            v.stunned = Math.max(v.stunned, 2.6);
+            this.honk(v, 1.1);
+            this.shout(v, pickOne(DRIVER_HONK));
+        } else {
+            // Slams on the brakes and gets out to confront you.
+            v.stunned = 1e9; v.exitIn = .8;
+            this.honk(v, .55);
+            this.shout(v, pickOne(DRIVER_EXIT));
+        }
+    }
+
+    driverGetsOut(v) {
+        if (!v.active) return;
+        const frog = this.world.localFrog?.body?.position;
+        // Climb out on the side facing the frog.
+        const sx = -v.fwd.z, sz = v.fwd.x;
+        const sign = frog && (frog.x - v.pos.x) * sx + (frog.z - v.pos.z) * sz < 0 ? -1 : 1;
+        const off = v.spec.w / 2 + .8;
+        const door = new THREE.Vector3(v.pos.x + sx * sign * off + v.fwd.x * .6, 0, v.pos.z + sz * sign * off + v.fwd.z * .6);
+        const driver = this.world.npcs?.spawnDriver?.(door, v);
+        if (!driver) { v.stunned = 2.5; this.honk(v, 1); return; } // can't get out: just honks
+        v.driverOut = driver;
+        this.leaveCrossing(v);
+    }
+
+    // Driver back behind the wheel: off they go, still fuming.
+    driverBoarded(v, driver) {
+        if (v.driverOut !== driver) return;
+        v.driverOut = null;
+        if (!v.active) return;
+        v.stunned = .4;
+        if (driver.health < 50) v.panicUntil = performance.now() + 6000; // roughed up: gets out of here
+        else v.angryUntil = performance.now() + 7000;
+        this.honk(v, .3, 2);
+    }
+
+    // Driver never came back (knocked out, wandered off): the car is left there.
+    driverLost(v, driver) {
+        if (v.driverOut !== driver) return;
+        v.driverOut = null;
+        v.abandoned = true;
+    }
+
+    // Two-tone horn synthesised with WebAudio, quieter with distance.
+    honk(v, dur = .35, beeps = 1) {
+        const ctx = this.world.audio?.listener?.context;
+        if (!ctx || ctx.state !== 'running') return;
+        const c = this.world.localFrog?.mesh?.position || this.world.camera.position;
+        const d = Math.hypot(v.pos.x - c.x, v.pos.z - c.z);
+        const vol = .16 * Math.pow(Math.max(0, 1 - d / 90), 1.5);
+        if (vol < .004) return;
+        const pitch = v.hornPitch || 400;
+        for (let b = 0; b < beeps; b++) {
+            const t0 = ctx.currentTime + b * (dur + .1);
+            const g = ctx.createGain();
+            g.gain.setValueAtTime(0, t0);
+            g.gain.linearRampToValueAtTime(vol, t0 + .015);
+            g.gain.setValueAtTime(vol, t0 + Math.max(.03, dur - .04));
+            g.gain.linearRampToValueAtTime(0, t0 + dur);
+            const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2400;
+            for (const m of [1, 1.26]) {
+                const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = pitch * m;
+                o.connect(f); o.start(t0); o.stop(t0 + dur + .03);
+            }
+            f.connect(g).connect(ctx.destination);
+        }
+    }
+
+    // Speech bubble above a vehicle (driver yelling out of the window).
+    shout(v, text) {
+        if (typeof document === 'undefined') return;
+        this.shoutPool ||= [];
+        let s = this.shoutPool.find(x => x.v === v) || this.shoutPool.find(x => !x.v);
+        if (!s) {
+            if (this.shoutPool.length >= 6) s = this.shoutPool.reduce((a, b) => (a.until < b.until ? a : b));
+            else {
+                const div = document.createElement('div');
+                div.className = 'chat-container npc-chat';
+                const obj = new CSS2DObject(div);
+                this.world.scene.add(obj);
+                s = { div, obj, v: null, until: 0 };
+                this.shoutPool.push(s);
+            }
+        }
+        s.v = v; s.until = performance.now() + 3000;
+        const bubble = document.createElement('div');
+        bubble.className = 'chat-bubble';
+        bubble.textContent = text;
+        s.div.prepend(bubble);
+        while (s.div.children.length > 2) s.div.lastElementChild.remove();
+        bubble.addEventListener('animationend', () => bubble.remove());
+        this.placeShout(s);
+    }
+
+    placeShout(s) {
+        const v = s.v, c = this.world.localFrog?.mesh?.position || this.world.camera.position;
+        s.obj.position.set(v.pos.x, v.spec.h + .5, v.pos.z);
+        const d2 = (v.pos.x - c.x) ** 2 + (v.pos.z - c.z) ** 2;
+        s.obj.visible = d2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
+    }
+
+    updateShouts() {
+        if (!this.shoutPool) return;
+        const now = performance.now();
+        for (const s of this.shoutPool) {
+            if (!s.v) continue;
+            if (now > s.until || !s.v.active) { s.v = null; s.div.replaceChildren(); s.obj.visible = false; continue; }
+            this.placeShout(s);
+        }
     }
 
     collideNpcs() {

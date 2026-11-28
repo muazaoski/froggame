@@ -32,6 +32,11 @@ const REPORT = ['📞 Hello, police?!', '📞 A crazy frog is kicking people!', 
 const AMBULANCE = ['📞 Ambulance, please!', 'Call 999!', 'Is he okay?!', 'Oh no!!'];
 const FIGHT = ['Pick on someone your size!', 'Oh, you want some?!', 'You\'re done, frog!', 'Come here!', 'That\'s my friend!'];
 const SHOVE = ['Take that!', 'Hah!', 'How you like it?!', 'Hiyaa!'];
+const DRIVER_SHOUT = ['Come back here!', 'Pay for the dent!', 'You owe me a paint job!', 'I\'m gonna flatten you!', 'Do you know what that car cost?!', 'Vandal!!'];
+const DRIVER_DONE = ['And stay away from my car!', 'Hmph. Lesson learned.', 'Next time it\'s the bumper, frog.'];
+const DRIVER_GIVEUP = ['Ugh. Not worth it.', 'Whatever, weirdo.', 'I\'m late anyway...', 'Insurance better cover this.'];
+const DRIVER_HURT = ['Ow ow ow... my car, my back...', 'Okay okay! I\'m going!', 'You\'re crazy!'];
+const DRIVER_RAGE = ['MY CAR!!', 'That\'s IT!', 'Get AWAY from my car!', 'Oh, it\'s ON now!'];
 const CALM = ['...okay, he\'s gone.', 'Phew.', 'Crazy day.', 'Nobody saw nothing.'];
 const COP_SHOUT = ['STOP! POLICE!', 'Freeze, frog!', 'Hands where I can see them!', 'You can\'t hop forever!', 'Pull over! ...oh wait', 'Stop right there!'];
 const COP_ARREST = ['You\'re under arrest!', 'Gotcha!', 'Don\'t make this hard!'];
@@ -257,6 +262,85 @@ class Npc {
         if (this.moving && !wanted?.level && !this.car) this.faceTowards(Math.atan2(vx, vz), dt);
     }
 
+    // Driver of a car you kicked: storms over, yells and shoves you around,
+    // then walks back, gets in and drives off. Hurt them enough and they
+    // run back to the car instead.
+    driverWalk(dt) {
+        const world = this.system.world, frog = world.localFrog, car = this.car;
+        const b = this.body, p = b.position;
+        let vx = 0, vz = 0;
+        if (this.pause > 0) this.pause -= dt;
+        else {
+            this.driverTime += dt;
+            const t = frog?.body?.position;
+            const dist = t ? Math.hypot(t.x - p.x, t.z - p.z) : Infinity;
+            if (this.driverState === 'confront') {
+                const done = this.shoves >= this.maxShoves;
+                if (!t || frog.isDead || dist > 28 || this.driverTime > 18 || done) {
+                    this.driverState = 'return'; this.driverTime = 0;
+                    this.say(pick(done ? DRIVER_DONE : DRIVER_GIVEUP), false);
+                } else {
+                    const dx = t.x - p.x, dz = t.z - p.z;
+                    if (dist > 1.25) { vx = dx / dist * this.speed; vz = dz / dist * this.speed; }
+                    this.faceTowards(Math.atan2(dx, dz), dt);
+                    this.cooldown -= dt;
+                    if (dist < 1.6 && this.cooldown <= 0 && Math.abs(t.y - p.y) < 1.6) {
+                        frog.takeShove?.(new THREE.Vector3(dx / dist, 0, dz / dist), 7 + this.rage * 2 + this.bravery * 2);
+                        this.say(pick(SHOVE), false);
+                        this.cooldown = 1.05; this.shoves++;
+                        this.hopAttack = .25;
+                    }
+                    this.shoutIn -= dt;
+                    if (this.shoutIn <= 0) { this.shoutIn = 2.6 + Math.random() * 2.4; if (dist > 2) this.say(pick(DRIVER_SHOUT), false); }
+                }
+            } else {
+                // Back to the car (running if scared).
+                const live = car?.active && car.driverOut === this ? car : null;
+                if (!live) {
+                    if (this.driverTime > 6) { this.system.removeDriver(this); return; }
+                    const away = this.leaveDir ||= new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).normalize();
+                    vx = away.x * 2.5; vz = away.z * 2.5;
+                } else {
+                    const side = new THREE.Vector3(-live.fwd.z, 0, live.fwd.x);
+                    const sign = (p.x - live.pos.x) * side.x + (p.z - live.pos.z) * side.z >= 0 ? 1 : -1;
+                    const door = live.pos.clone().addScaledVector(side, sign * (live.spec.w / 2 + .7));
+                    const dx = door.x - p.x, dz = door.z - p.z, d = Math.hypot(dx, dz) || 1;
+                    if (d < .9 || world.traffic?.contact(live, p, 1.1) || this.driverTime > 30) {
+                        world.traffic?.driverBoarded(live, this);
+                        this.car = null;
+                        this.system.removeDriver(this);
+                        return;
+                    }
+                    const sp = this.scared ? 6.5 : 4.2;
+                    vx = dx / d * sp; vz = dz / d * sp;
+                }
+                if (vx || vz) this.faceTowards(Math.atan2(vx, vz), dt);
+            }
+        }
+        const k = Math.min(1, dt * 10);
+        b.velocity.x += (vx - b.velocity.x) * k;
+        b.velocity.z += (vz - b.velocity.z) * k;
+        this.moving = vx !== 0 || vz !== 0;
+        this.speedNow = Math.hypot(vx, vz);
+    }
+
+    // The player kicked us (or our car) again.
+    driverProvoked(what) {
+        if (this.role !== 'driver') return;
+        this.rage = Math.min(4, this.rage + 1);
+        if (what === 'hit' && this.health < 45) {
+            // Had enough: back to the car, fast.
+            this.scared = true; this.driverState = 'return'; this.driverTime = 0;
+            this.say(pick(DRIVER_HURT), false);
+            return;
+        }
+        if (!this.scared) {
+            this.driverState = 'confront'; this.driverTime = 0;
+            this.maxShoves = Math.min(6, this.maxShoves + 1);
+            this.say(pick(DRIVER_RAGE), false);
+        }
+    }
+
     despawn() {
         if (!this.active) return;
         this.system.world.scene.remove(this.mesh);
@@ -387,6 +471,7 @@ class Npc {
             this.knocked = null;
             this.pause = 1 + Math.random() * 1.5;
             if (this.role === 'cop') { this.pause = .6; this.arrest = 0; this.stuckTimer = 0; this.stuckFrom.copy(this.body.position); return; }
+            if (this.role === 'driver') { this.pause = .5; this.driverProvoked('hit'); this.stuckTimer = 0; this.stuckFrom.copy(this.body.position); return; }
             this.headBackToSidewalk();
             // Victims respond once back on their feet: brave (or already
             // grudging) frogs fight back, the rest run away.
@@ -414,7 +499,7 @@ class Npc {
     // ---- witness reactions (GTA "shocking events") ----------------------------
     // Decide how this frog responds to an event it perceived.
     perceive(ev) {
-        if (this.role === 'cop' || this.knocked || this.down || this === ev.victim) return;
+        if (this.role !== 'civilian' || this.knocked || this.down || this === ev.victim) return;
         if (this.reaction && this.reaction.priority >= ev.priority) return;
         const p = this.body.position;
         const d = Math.hypot(p.x - ev.position.x, p.z - ev.position.z);
@@ -592,22 +677,24 @@ class Npc {
         const p = this.body.position;
         const dx = player.x - p.x, dz = player.z - p.z;
         const dist2 = dx * dx + dz * dz;
-        this.setDynamic(this.role === 'cop' || !!this.knocked || dist2 < Config.npcPhysicsRadius * Config.npcPhysicsRadius);
+        this.setDynamic(this.role !== 'civilian' || !!this.knocked || dist2 < Config.npcPhysicsRadius * Config.npcPhysicsRadius);
         if (this.down) {
             this.moving = false;
             this.down.time += dt;
             const v = this.body.velocity; v.x *= .9; v.z *= .9;
             if (this.down.time > Config.npcDownTime) {
                 if (this.role === 'cop') { this.system.removeCop(this); return; }
+                if (this.role === 'driver') { this.system.removeDriver(this); return; }
                 this.spawn(this.system.pickBlock(player, 50, Config.npcRadius * .85));
                 return;
             }
         } else if (this.knocked) { this.moving = false; this.updateKnocked(dt); }
         else if (this.role === 'cop') this.copWalk(dt);
+        else if (this.role === 'driver') this.driverWalk(dt);
         else this.walk(dt);
         if (!this.active) return; // a cop may have clocked out
         this.syncMesh(dt, !!this.knocked || !!this.down);
-        if (this.role === 'cop') {
+        if (this.role !== 'civilian') {
             const draw = Math.min(Config.viewDistance, Config.npcDrawDistance);
             this.mesh.visible = dist2 < draw * draw;
             this.chat.visible = this.mesh.visible && dist2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
@@ -662,14 +749,48 @@ export class NpcSystem {
         }
         cop.buildModel();
         cop.spawnAt(position, this.nearestBlock(position) || this.blocks[0]);
-        this.all = [...this.npcs, ...this.cops.filter(c => c.active)];
+        this.all = this.activeAll();
         return cop;
+    }
+
+    // The driver of a kicked car climbs out next to it.
+    spawnDriver(position, car) {
+        this.drivers ||= [];
+        let d = this.drivers.find(x => !x.active);
+        if (!d) {
+            if (this.drivers.length >= 4) return null;
+            d = new Npc(this, 2000 + this.drivers.length * 3 + Math.floor(Math.random() * 3), 'driver');
+            this.drivers.push(d);
+        }
+        d.buildModel();
+        d.spawnAt(position, this.nearestBlock(position) || this.blocks[0]);
+        d.mode = 'driver'; d.speed = 5.4 + Math.random() * .8;
+        d.health = Config.npcHealth;
+        d.car = car;
+        d.driverState = 'confront'; d.driverTime = 0;
+        d.shoves = 0; d.maxShoves = 2 + Math.floor(Math.random() * 2);
+        d.rage = car.kicks > 1 ? 1 : 0; d.scared = false;
+        d.cooldown = .4; d.shoutIn = 1.2; d.leaveDir = null;
+        d.pause = .25;
+        this.all = this.activeAll();
+        return d;
+    }
+
+    removeDriver(d) {
+        if (d.car) this.world.traffic?.driverLost(d.car, d);
+        d.car = null;
+        d.despawn();
+        this.all = this.activeAll();
+    }
+
+    activeAll() {
+        return [...this.npcs, ...this.cops.filter(c => c.active), ...(this.drivers || []).filter(c => c.active)];
     }
 
     removeCop(cop) {
         cop.despawn();
         cop.leaveDir = null;
-        this.all = [...this.npcs, ...this.cops.filter(c => c.active)];
+        this.all = this.activeAll();
     }
 
     blockAt(i, j) { return this.blockIndex.get(i + ',' + j) || null; }
@@ -763,6 +884,7 @@ export class NpcSystem {
         const recycle = this.checkTimer <= 0;
         if (recycle) this.checkTimer = 0.5;
         for (const cop of this.cops) if (cop.active) cop.update(dt, player);
+        for (const d of this.drivers || []) if (d.active) d.update(dt, player);
         for (const npc of this.npcs) {
             npc.buildModel();
             if (!npc.active) { npc.spawn(this.pickBlock(player, 0, keep * 0.8)); continue; }
