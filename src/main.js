@@ -18,6 +18,7 @@ import { WantedSystem } from './WantedSystem.js';
 import { PoliceSystem } from './PoliceSystem.js';
 import { BloodSystem } from './BloodSystem.js';
 import { HealthHud } from './HealthHud.js';
+import { Minimap } from './Minimap.js';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -2184,7 +2185,8 @@ function setupPoseEditor(frog) {
         world.wanted = new WantedSystem();
         world.police = new PoliceSystem(world);
         world.blood = new BloodSystem(world);
-        world.healthHud = new HealthHud();
+        world.minimap = new Minimap(world);
+        world.healthHud = new HealthHud(world.minimap.slot);
         setupBloodToggle(world);
 
         // Initialize Drawing System

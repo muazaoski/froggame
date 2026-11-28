@@ -1,0 +1,232 @@
+// GTA-style radar in the street-art skin: a round minimap in the bottom-left
+// that turns with the camera (what's ahead of you is always up). The city is
+// painted once into a big offscreen canvas; each frame we just copy the part
+// around the player, rotated, and draw traffic, cops, other frogs and you on
+// top. The rim flashes red/blue while you're wanted.
+import { CITY } from './CityGenerator.js';
+
+const PX = 1.5;                 // offscreen pixels per world unit
+const X0 = -380, X1 = 380;      // painted world bounds
+const Z0 = -380, Z1 = 440;
+
+const KIND = {
+    plaza: '#ff9d8f', park: '#8fd16a', skate: '#ffd23f', seaside: '#fde3b5',
+    downtown: '#c8bcf6', midtown: '#a8d4f8', houses: '#f8cdb6',
+};
+const DISTRICT = {
+    plaza: 'Hop Plaza', park: 'Lily Park', skate: 'Skate Park', seaside: 'Seafront',
+    downtown: 'Downtown', midtown: 'Midtown', houses: 'Suburbs',
+};
+const ROAD = '#3b3548', INK = '#15131c', CREAM = '#fff3d6';
+
+export class Minimap {
+    constructor(world) {
+        this.world = world;
+        this.timer = 0;
+        this.district = '';
+        this.flash = 0;
+        this.build();
+    }
+
+    build() {
+        if (typeof document === 'undefined') return;
+        const root = document.createElement('div');
+        root.id = 'radar';
+        root.innerHTML = `
+            <div class="radar-dial">
+                <canvas class="radar-map" aria-hidden="true"></canvas>
+                <span class="radar-north">N</span>
+            </div>
+            <div class="radar-place"></div>`;
+        root.setAttribute('role', 'img');
+        root.setAttribute('aria-label', 'Minimap');
+        document.body.appendChild(root);
+        this.root = root;
+        this.dial = root.querySelector('.radar-dial');
+        this.canvas = root.querySelector('.radar-map');
+        this.ctx = this.canvas.getContext('2d');
+        this.north = root.querySelector('.radar-north');
+        this.place = root.querySelector('.radar-place');
+        this.base = this.paintCity();
+        // The health bar (HealthHud) slots in under the dial.
+        this.slot = root;
+    }
+
+    // ---- the static city, painted once -----------------------------------
+    paintCity() {
+        const city = this.world.city;
+        const c = document.createElement('canvas');
+        c.width = Math.ceil((X1 - X0) * PX);
+        c.height = Math.ceil((Z1 - Z0) * PX);
+        const g = c.getContext('2d');
+        g.scale(PX, PX);
+        g.translate(-X0, -Z0);
+        const E = CITY.edge;
+
+        // Outside the city wall, then the sea.
+        g.fillStyle = '#2b5f46'; g.fillRect(X0, Z0, X1 - X0, Z1 - Z0);
+        g.fillStyle = '#1fb8d6'; g.fillRect(X0, CITY.beachEndZ, X1 - X0, Z1 - CITY.beachEndZ);
+        g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 1.4;
+        for (let z = CITY.beachEndZ + 14; z < Z1; z += 18) {
+            g.beginPath();
+            for (let x = X0; x <= X1; x += 6) g.lineTo(x, z + Math.sin(x * .09 + z) * 1.6);
+            g.stroke();
+        }
+        // Sand and promenade.
+        g.fillStyle = '#f3d9a4'; g.fillRect(-E, CITY.shoreZ, E * 2, CITY.beachEndZ - CITY.shoreZ);
+        // Land under everything is road.
+        g.fillStyle = ROAD; g.fillRect(-E, -E, E * 2, CITY.shoreZ + E);
+
+        // Lane centre lines.
+        const xs = [], zs = [];
+        for (let i = CITY.minI; i <= CITY.maxI + 1; i++) xs.push((i - .5) * CITY.pitch);
+        for (let j = CITY.minJ; j <= CITY.maxJ + 1; j++) zs.push((j - .5) * CITY.pitch);
+        g.strokeStyle = 'rgba(255,210,63,.55)'; g.lineWidth = .9; g.setLineDash([5, 5]);
+        for (const x of xs) { g.beginPath(); g.moveTo(x, zs[0]); g.lineTo(x, zs[zs.length - 1]); g.stroke(); }
+        for (const z of zs) { g.beginPath(); g.moveTo(xs[0], z); g.lineTo(xs[xs.length - 1], z); g.stroke(); }
+        g.setLineDash([]);
+
+        // Blocks: sidewalk ring, then the lot coloured by district.
+        const B = CITY.block, half = B / 2, sw = CITY.sidewalk;
+        for (let i = CITY.minI; i <= CITY.maxI; i++) for (let j = CITY.minJ; j <= CITY.maxJ; j++) {
+            const cx = i * CITY.pitch, cz = j * CITY.pitch;
+            const kind = city?.blockKind ? city.blockKind(i, j) : 'houses';
+            roundRect(g, cx - half, cz - half, B, B, 3); g.fillStyle = CREAM; g.fill();
+            roundRect(g, cx - half + sw, cz - half + sw, B - sw * 2, B - sw * 2, 2); g.fillStyle = KIND[kind] || KIND.houses; g.fill();
+            g.lineWidth = 1.2; g.strokeStyle = INK; g.stroke();
+            if (kind === 'park') {
+                g.fillStyle = '#58c25a';
+                for (let k = 0; k < 9; k++) { g.beginPath(); g.arc(cx - 12 + (k % 3) * 12, cz - 12 + Math.floor(k / 3) * 12, 3.2, 0, Math.PI * 2); g.fill(); }
+            } else if (kind === 'plaza') {
+                g.beginPath(); g.arc(cx, cz, 9, 0, Math.PI * 2); g.fillStyle = '#1fb8d6'; g.fill(); g.stroke();
+            } else if (kind === 'skate') {
+                g.beginPath(); g.ellipse(cx, cz, 13, 8, 0, 0, Math.PI * 2); g.fillStyle = '#f6f0e4'; g.fill(); g.stroke();
+            }
+        }
+        // Houses: a small roof square at each door, nudged into the lot.
+        for (const h of city?.houses || []) {
+            const [bi, bj] = h.block, cx = bi * CITY.pitch, cz = bj * CITY.pitch;
+            const dx = cx - h.door.x, dz = cz - h.door.z, d = Math.hypot(dx, dz) || 1;
+            const x = h.door.x + dx / d * 4.5, z = h.door.z + dz / d * 4.5;
+            g.fillStyle = 'rgba(21,19,28,.16)'; g.fillRect(x - 3, z - 3, 6, 6);
+        }
+        // Food spots (future delivery pickups): coral dots with a white core.
+        for (const r of city?.restaurants || []) {
+            g.beginPath(); g.arc(r.door.x, r.door.z, 3.4, 0, Math.PI * 2);
+            g.fillStyle = '#ff5a4a'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = INK; g.stroke();
+            g.beginPath(); g.arc(r.door.x, r.door.z, 1.2, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill();
+        }
+        // City wall.
+        g.lineWidth = 2.5; g.strokeStyle = INK; g.strokeRect(-E, -E, E * 2, CITY.shoreZ + E);
+        return c;
+    }
+
+    // ---- per frame ----------------------------------------------------------
+    update(dt) {
+        if (!this.ctx) return;
+        const frog = this.world.localFrog;
+        if (!frog?.body) return;
+        this.timer -= dt;
+        if (this.timer > 0) return;
+        this.timer = 1 / 30;
+
+        const size = this.canvas.clientWidth || 160;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const W = Math.round(size * dpr);
+        if (this.canvas.width !== W) { this.canvas.width = W; this.canvas.height = W; }
+        const g = this.ctx;
+        const pp = frog.body.position;
+        const a = this.world.cameraControlAngle ?? this.world.cameraOrbitAngle ?? 0;
+
+        // Zoom out with speed (scooter, swinging, falling cars...).
+        const v = frog.body.velocity;
+        const speed = Math.hypot(v.x, v.z);
+        const want = 70 + Math.min(1, speed / 30) * 55 + (frog.isRidingScooter ? 15 : 0);
+        this.radius = this.radius ? this.radius + (want - this.radius) * Math.min(1, dt * 3 + .05) : want;
+        const R = this.radius, s = (W / 2) / R; // device px per world unit
+
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.fillStyle = '#2b5f46';
+        g.fillRect(0, 0, W, W);
+        // World -> screen: rotate so the camera's forward points up.
+        g.setTransform(1, 0, 0, 1, W / 2, W / 2);
+        g.rotate(a);
+        g.scale(s, s);
+        g.translate(-pp.x, -pp.z);
+        g.imageSmoothingEnabled = true;
+        g.drawImage(this.base, X0, Z0, X1 - X0, Z1 - Z0);
+
+        // Vehicles: little cars pointing their way; police flash.
+        const blink = Math.floor(performance.now() / 180) % 2;
+        for (const car of this.world.traffic?.vehicles || []) {
+            if (!car.active) continue;
+            const dx = car.pos.x - pp.x, dz = car.pos.z - pp.z;
+            if (dx * dx + dz * dz > R * R * 2.2) continue;
+            const l = car.spec.l, w = car.spec.w;
+            g.save();
+            g.translate(car.pos.x, car.pos.z);
+            g.rotate(Math.atan2(car.fwd.x, car.fwd.z) * -1);
+            roundRect(g, -w / 2 - .4, -l / 2 - .4, w + .8, l + .8, 1);
+            g.fillStyle = INK; g.fill();
+            roundRect(g, -w / 2 + .4, -l / 2 + .4, w - .8, l - .8, .6);
+            g.fillStyle = car.police ? (blink ? '#ff3b3b' : '#3b6bff') : '#ffffff';
+            g.fill();
+            g.restore();
+        }
+
+        // Dots (in screen space so they keep their size): cops, other frogs.
+        const dot = (x, z, r, fill) => {
+            const dx = x - pp.x, dz = z - pp.z;
+            const sx = (dx * Math.cos(a) - dz * Math.sin(a)) * s + W / 2;
+            const sy = (dx * Math.sin(a) + dz * Math.cos(a)) * s + W / 2;
+            if (Math.hypot(sx - W / 2, sy - W / 2) > W / 2 - r * dpr) return;
+            g.beginPath(); g.arc(sx, sy, r * dpr, 0, Math.PI * 2);
+            g.fillStyle = fill; g.fill(); g.lineWidth = 1.5 * dpr; g.strokeStyle = INK; g.stroke();
+        };
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        for (const cop of this.world.npcs?.cops || []) if (cop.active && !cop.down) dot(cop.body.position.x, cop.body.position.z, 3, blink ? '#3b6bff' : '#ff3b3b');
+        for (const other of Object.values(this.world.frogs || {})) {
+            if (other === frog || !other?.mesh) continue;
+            dot(other.mesh.position.x, other.mesh.position.z, 3.4, '#ffd23f');
+        }
+
+        // You: a chunky coral arrow pointing where the frog faces.
+        const face = frog.facingAngle ?? 0;
+        g.save();
+        g.translate(W / 2, W / 2);
+        g.rotate(Math.PI - face + a);
+        g.scale(dpr, dpr);
+        g.beginPath();
+        g.moveTo(0, -9); g.lineTo(7, 7); g.lineTo(0, 3.5); g.lineTo(-7, 7); g.closePath();
+        g.lineJoin = 'round';
+        g.lineWidth = 5; g.strokeStyle = INK; g.stroke();
+        g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
+        g.fillStyle = '#ff7a6b'; g.fill();
+        g.restore();
+
+        // North marker rides the rim.
+        if (this.north) {
+            const r = size / 2;
+            this.north.style.transform = `translate(${Math.sin(a) * r}px, ${-Math.cos(a) * r}px) translate(-50%, -50%)`;
+        }
+
+        // District name + wanted flashing rim.
+        const i = Math.round(pp.x / CITY.pitch), j = Math.round(pp.z / CITY.pitch);
+        let name = pp.z > CITY.shoreZ ? 'Beach' : DISTRICT[this.world.city?.blockKind?.(i, j)] || '';
+        if (pp.z > CITY.beachEndZ + 6) name = 'Open Water';
+        if (name !== this.district) { this.district = name; this.place.textContent = name; }
+        const wanted = Math.ceil(this.world.wanted?.level || 0) > 0;
+        this.root.classList.toggle('wanted', wanted);
+        this.root.classList.toggle('blink', wanted && !!blink);
+    }
+}
+
+function roundRect(g, x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+}

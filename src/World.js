@@ -1391,6 +1391,7 @@ transform - origin: right center;
         this.police?.update(dt);
         this.blood?.update(dt);
         this.updateHealth(dt);
+        this.minimap?.update(dt);
         this.wanted?.update();
         this.traffic?.update(dt);
         this.updateColliderStreaming();
