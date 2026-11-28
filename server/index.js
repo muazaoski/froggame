@@ -24,6 +24,8 @@ const io = new Server(httpServer, {
 // Telegram notification config (from .env)
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
+// Bump when the world layout changes; placed notes/art from other maps are dropped.
+const WORLD_MAP = 'city-v1';
 
 // Send Telegram notification
 async function sendTelegramNotification(message) {
@@ -83,6 +85,7 @@ function savePlayersToFile() {
 function saveWallArtsToFile() {
     try {
         const data = {
+            map: WORLD_MAP,
             counter: wallArtIdCounter,
             arts: wallArts
         };
@@ -96,6 +99,7 @@ function saveWallArtsToFile() {
 function saveWallNotesToFile() {
     try {
         const data = {
+            map: WORLD_MAP,
             counter: wallNoteIdCounter,
             notes: wallNotes
         };
@@ -111,7 +115,10 @@ function loadWallNotesFromFile() {
         if (fs.existsSync(filePath)) {
             const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
             wallNoteIdCounter = data.counter || 1;
-            wallNotes = data.notes || {};
+            // Notes saved on the old arena/café maps would float inside the
+            // city, so only load notes placed on the current map.
+            wallNotes = data.map === WORLD_MAP ? (data.notes || {}) : {};
+            if (data.map !== WORLD_MAP) console.log('📝 Ignoring wall notes from an older map');
             console.log(`📝 Loaded ${Object.keys(wallNotes).length} wall notes from disk`);
         }
     } catch (error) {
@@ -125,7 +132,8 @@ function loadWallArtsFromFile() {
         if (fs.existsSync(filePath)) {
             const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
             wallArtIdCounter = data.counter || 1;
-            wallArts = data.arts || {};
+            wallArts = data.map === WORLD_MAP ? (data.arts || {}) : {};
+            if (data.map !== WORLD_MAP) console.log('🖼️  Ignoring wall arts from an older map');
             console.log(`🖼️  Loaded ${Object.keys(wallArts).length} wall arts from disk`);
         }
     } catch (error) {

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { hitNormal } from './HitNormal.js';
 import * as CANNON from 'cannon-es';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -1715,7 +1716,7 @@ export class Frog {
             if (hook || scooter || frog || ball) {
                 return {type: hook ? 'hook' : scooter ? 'scooter' : frog ? 'frog' : 'ball',
                     id: frog?.id || scooter?.id || null, object: hook || scooter || frog || ball,
-                    point: hit.point.clone(), normal: hit.face?.normal.clone().transformDirection(hit.object.matrixWorld), confidence: 1};
+                    point: hit.point.clone(), normal: hitNormal(hit), confidence: 1};
             }
         }
 
@@ -1745,7 +1746,7 @@ export class Frog {
             id: targetId,
             object: targetObject,
             point: hit.point.clone(),
-            normal: hit.face?.normal.clone().transformDirection(hit.object.matrixWorld),
+            normal: hitNormal(hit),
             confidence: 1.0
         };
     }
@@ -2350,10 +2351,7 @@ export class Frog {
 
             // Add small offset along normal to avoid clipping
             if (hit.face && hit.face.normal) {
-                const worldNormal = hit.face.normal.clone();
-                if (hit.object.matrixWorld) {
-                    worldNormal.transformDirection(hit.object.matrixWorld);
-                }
+                const worldNormal = hitNormal(hit);
                 wrapPoint.add(worldNormal.multiplyScalar(0.1));
             }
 

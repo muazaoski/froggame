@@ -460,7 +460,7 @@ export class CityGenerator {
         const fronds = 8;
         for (let k = 0; k < fronds; k++) {
             const a = k / fronds * Math.PI * 2 + this.r(0, .3);
-            this.batches.detail.add(topX + Math.cos(a) * 1.6 * s, H - .1, topZ - Math.sin(a) * 1.6 * s, .9 * s, .14, 3.6 * s, k % 2 ? P.leaf : P.forest, a + Math.PI / 2, .35);
+            this.batches.detail.add(topX + Math.cos(a) * 1.7 * s, H - .45 * s, topZ - Math.sin(a) * 1.7 * s, .75 * s, .14, 3.9 * s, k % 2 ? P.leaf : P.forest, a + Math.PI / 2, .5);
         }
     }
 
@@ -617,8 +617,8 @@ export class CityGenerator {
             this.batches.ball.add(cx + s * 1.3, sy + 4.5, cz + 1.45, .5, .5, .3, P.ink);
             this.batches.ball.add(cx + s * 2.3, sy + .5, cz + .8, 1.6, .8, 2.2, P.leaf);  // feet
         }
-        this.batches.detail.add(cx, sy + 2.6, cz - 2.2, 3.4, 3.2, 1.8, P.tomato);   // delivery backpack
-        this.batches.detail.add(cx, sy + 2.6, cz - 3.12, 2.2, 1.2, .06, P.white);
+        this.batches.detail.add(cx, sy + 2.9, cz - 2.1, 2.8, 2.8, 1.4, P.tomato);   // delivery backpack
+        this.batches.detail.add(cx, sy + 2.9, cz - 2.83, 1.8, .9, .06, P.white);
         this.batches.detail.add(cx, sy + 3.3, cz + 2.1, 1.8, .3, .4, P.tomato);      // mouth band
         this.boxBody(cx, sy + 2.3, cz, 5, 4.6, 5, 0);
         // Benches, palms, planters, lamps and the scooter rank.

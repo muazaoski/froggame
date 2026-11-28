@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { hitNormal } from './HitNormal.js';
 import * as CANNON from 'cannon-es';
 
 export class NoteSystem {
@@ -346,7 +347,7 @@ export class NoteSystem {
         }
 
         if (hit) {
-            const normal = hit.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
+            const normal = hitNormal(hit);
             this.placementPreview.position.copy(hit.point).add(normal.clone().multiplyScalar(0.02));
             this.placementPreview.lookAt(hit.point.clone().add(normal));
             this.placementPreview.rotateZ(this.placementRotation);

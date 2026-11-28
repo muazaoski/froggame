@@ -10,6 +10,7 @@ import { DrawingSystem } from './Drawing.js';
 import { NoteSystem } from './NoteSystem.js';
 import { createFrogIcon } from './FrogIcon.js';
 import { updateMusicButton, installHudIcons } from './HudIcons.js';
+import './StreetHud.css';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';

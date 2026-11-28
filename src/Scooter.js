@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { hitNormal } from './HitNormal.js';
 import { toonFromStandard } from './ToonStyle.js';
 import * as CANNON from 'cannon-es';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -526,8 +527,7 @@ export class Scooter {
             this._lastGroundY = intersects[0].point.y;
 
             if (intersects[0].face) {
-                const normal = intersects[0].face.normal.clone();
-                normal.transformDirection(intersects[0].object.matrixWorld);
+                const normal = hitNormal(intersects[0]);
                 this.terrainNormal.lerp(normal, dt * 15);
             }
         } else {

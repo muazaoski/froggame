@@ -1,5 +1,6 @@
 // Drawing.js - Drawing on paper and wall placement system
 import * as THREE from 'three/webgpu';
+import { hitNormal } from './HitNormal.js';
 import * as CANNON from 'cannon-es';
 
 export class DrawingSystem {
@@ -805,8 +806,7 @@ export class DrawingSystem {
         }
 
         if (hit) {
-            const normalMatrix = new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld);
-            const worldNormal = hit.face.normal.clone().applyMatrix3(normalMatrix).normalize();
+            const worldNormal = hitNormal(hit);
             this.placementPreview.position.copy(hit.point).add(worldNormal.clone().multiplyScalar(0.02));
             this.placementPreview.lookAt(hit.point.clone().add(worldNormal));
             this.placementPreview.rotateZ(this.placementRotation);
