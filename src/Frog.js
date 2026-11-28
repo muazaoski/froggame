@@ -1479,8 +1479,10 @@ export class Frog {
         if (!Config.jiggleEnabled) return;
         if (!this.assLeft && !this.assRight) return;
 
-        // Get current vertical velocity for landing detection
-        const currentVelY = this.body ? this.body.velocity.y : 0;
+        // Get current vertical velocity for landing detection (the scooter's
+        // while riding: the rider's own body is just carried along)
+        const ride = (this.isRidingScooter ? this.currentScooter : this.isRemoteRidingScooter ? this.remoteScooter : null)?.body;
+        const currentVelY = ride ? ride.velocity.y : this.body ? this.body.velocity.y : 0;
 
         // Detect landing impact (was falling, now stopped or going up)
         const landingImpact = (this.lastVelocityY < -2 && currentVelY > this.lastVelocityY) ?
@@ -1491,12 +1493,14 @@ export class Frog {
 
         // Add bounce based on landing impact
         if (deltaVelY > 0.5) {
-            this.jiggleOffset += deltaVelY * Config.jiggleBounce;
+            this.jiggleOffset += deltaVelY * Config.jiggleBounce * (ride ? .15 : 1);
         }
 
         // Apply damping
         this.jiggleOffset -= this.jiggleOffset * Config.jiggleDamping * dt;
         if (this.jiggleOffset < 0) this.jiggleOffset = 0;
+        // Seated: a little wobble over bumps, never a bounce off the seat.
+        if (ride) this.jiggleOffset = Math.min(this.jiggleOffset, 1.2);
 
         // Add movement wobble
         const movementJiggle = isMoving ? Math.sin(Date.now() * 0.01 * Config.jiggleSpeed) * Config.jiggleMovementResponse : 0;
@@ -1506,6 +1510,7 @@ export class Frog {
 
         // Walk wobble - alternating forward/back (Z axis) with slight rotation
         const walkTime = Date.now() * 0.001 * Config.jiggleWalkSpeed;
+        if (ride) isMoving = false; // no walking waddle on the scooter
         const leftWobbleZ = isMoving ? Math.sin(walkTime) * Config.jiggleWalkWobble : 0;
         const rightWobbleZ = isMoving ? Math.sin(walkTime + Math.PI) * Config.jiggleWalkWobble : 0;
         const leftRotX = isMoving ? Math.sin(walkTime) * Config.jiggleWalkWobble * 0.5 : 0;
@@ -1524,7 +1529,7 @@ export class Frog {
             // Z wobble with smooth lerp back to base
             const targetZ = this.assLeftBasePos.z + leftWobbleZ;
             this.assLeft.position.z = THREE.MathUtils.lerp(this.assLeft.position.z, targetZ, dt * returnSpeed);
-            this.assLeft.position.y = this.assLeftBasePos.y + leftJiggle * 0.1;
+            this.assLeft.position.y = this.assLeftBasePos.y + (ride ? Config.scooterAssOffsetY : leftJiggle * 0.1);
 
             // Rotation with smooth lerp back
             this.assLeft.rotation.x = THREE.MathUtils.lerp(this.assLeft.rotation.x, leftRotX, dt * returnSpeed);
@@ -1539,7 +1544,7 @@ export class Frog {
             // Z wobble with smooth lerp back to base
             const targetZ = this.assRightBasePos.z + rightWobbleZ;
             this.assRight.position.z = THREE.MathUtils.lerp(this.assRight.position.z, targetZ, dt * returnSpeed);
-            this.assRight.position.y = this.assRightBasePos.y + rightJiggle * 0.1;
+            this.assRight.position.y = this.assRightBasePos.y + (ride ? Config.scooterAssOffsetY : rightJiggle * 0.1);
 
             // Rotation with smooth lerp back
             this.assRight.rotation.x = THREE.MathUtils.lerp(this.assRight.rotation.x, rightRotX, dt * returnSpeed);

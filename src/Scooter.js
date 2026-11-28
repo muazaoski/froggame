@@ -236,6 +236,12 @@ export class Scooter {
         this.rider = frog;
         frog.isRidingScooter = true;
         frog.currentScooter = this;
+        // The rider's own body sits inside the scooter's: without this the
+        // solver shoves it out every step, which made the frog bounce up.
+        if (frog.body) { frog.body.collisionResponse = false; frog.body.velocity.set(0, 0, 0); }
+        frog.jiggleOffset = 0;
+        if (frog.laserLine) frog.laserLine.visible = false; // tongue aim line would freeze in place
+        if (frog.laserDot) frog.laserDot.visible = false;
 
         // Reset velocity
         this.velocity = 0;
@@ -303,6 +309,7 @@ export class Scooter {
 
         // Sync physics body
         if (frog.body) {
+            frog.body.collisionResponse = true;
             frog.body.position.copy(frog.mesh.position);
             frog.body.velocity.set(0, 5, 0); // Small upward boost
         }
@@ -381,6 +388,8 @@ export class Scooter {
                 this.rider.mesh.position.y,
                 this.rider.mesh.position.z
             );
+            // Move with the scooter so nothing reads a bogus fall/bounce.
+            if (this.rider.isLocal && this.body) this.rider.body.velocity.copy(this.body.velocity);
         }
     }
 

@@ -462,7 +462,11 @@ body.spectator-mode #radar { display: none; }
 }
 .bottom-left-buttons .bottom-btn { width: 44px !important; height: 44px !important; font-size: 19px !important; }
 
-@media (max-width: 1180px) { #radar { --radar: 150px; } }
+@media (max-width: 1180px) {
+    #radar { --radar: 150px; }
+    /* Controls/Dismount sit above the hotbar row instead of beside it */
+    #controls-hud { bottom: 100px !important; }
+}
 @media (max-width: 960px) { #radar { --radar: 128px; gap: 12px; } #health-hud .hp-track { height: 20px; } }
 @media (max-width: 760px) {
     /* the hotbar spans the bottom: radar moves to the top-left */
