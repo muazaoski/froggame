@@ -1336,7 +1336,9 @@ transform - origin: right center;
             targetCameraPos.add(this.shakeOffset);
         }
         this.collideCamera(targetPos, targetCameraPos);
-        this.camera.position.lerp(targetCameraPos, cameraLerpSpeed);
+        // Same smoothing at any frame rate (the old per-frame lerp moved further
+        // per second at 144 Hz than at 60 Hz, and unevenly when frames vary).
+        this.camera.position.lerp(targetCameraPos, 1 - Math.pow(1 - cameraLerpSpeed, Math.min(dt, .1) * 60));
         this.camera.lookAt(targetPos);this._cameraLookAt=targetPos.clone();this.cameraControlAngle=this.cameraOrbitAngle;
     }
 
@@ -1427,6 +1429,11 @@ transform - origin: right center;
         this.updateLabelVisibility();
         // Step Physics
         this.physics.step(dt);
+        // Put the walking frog where physics says *now* (interpolated) before
+        // the camera and the render use it; its own update runs after the
+        // render, which made the view trail a frame behind.
+        const me = this.localFrog;
+        if (me?.mesh && me.body && !me.isRidingScooter && !me.isDead) me.mesh.position.copy(me.renderPosition());
 
         // Update Particles (VFX)
         if (this.particles) {

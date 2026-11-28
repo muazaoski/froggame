@@ -155,6 +155,11 @@ export class Scooter {
         if (this.look) { const l = this.look; this.look = null; this.applyLook(l); }
     }
 
+    renderPosition() {
+        const b = this.body, ip = b.interpolatedPosition, p = b.position;
+        return ip && Math.abs(ip.x - p.x) + Math.abs(ip.y - p.y) + Math.abs(ip.z - p.z) < 4 ? ip : p;
+    }
+
     // Personal ride look (paint, lights, food box, add-ons): see RideLook.js.
     applyLook(look) {
         const next = fullLook(look);
@@ -480,7 +485,7 @@ export class Scooter {
                 // Decode steer amount from rider if available
                 this.steerAmount = this.rider.remoteSteerAmount || 0;
             } else if (this.body) {
-                this.mesh.position.copy(this.body.position);
+                this.mesh.position.copy(this.renderPosition());
             }
 
             // Align to ground (including remote)
@@ -596,8 +601,8 @@ export class Scooter {
             }
         }
 
-        // Sync mesh to physics
-        this.mesh.position.copy(this.body.position);
+        // Sync mesh to physics (interpolated between fixed steps: smooth at any refresh rate)
+        this.mesh.position.copy(this.renderPosition());
 
         // Face movement direction - handled by terrain alignment quaternion
         // this.mesh.rotation.y = this.facingAngle;

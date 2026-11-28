@@ -303,8 +303,8 @@ export class Frog {
         this.updateHealthBar();
         this.updateHealthBarVisibility(dt);
 
-        // Sync Mesh Position to Body
-        this.mesh.position.copy(this.body.position);
+        // Sync Mesh Position to Body (interpolated between physics steps)
+        this.mesh.position.copy(this.renderPosition());
 
         // VISUAL ROTATION (Manually handle rotation)
         const axis = new THREE.Vector3(0, 1, 0);
@@ -1232,6 +1232,18 @@ export class Frog {
         }, duration);
     }
 
+
+    // Where to draw the frog: physics runs at a fixed 60 Hz while the screen
+    // refreshes at 72/120/144 Hz, so some frames have no physics step at all.
+    // Drawing the body's interpolated position (blended between the last two
+    // steps by cannon-es) keeps motion smooth; after a teleport the blend
+    // would show a point in between, so snap to the real position then.
+    renderPosition() {
+        const b = this.body;
+        if (!b) return this.mesh.position;
+        const ip = b.interpolatedPosition, p = b.position;
+        return ip && Math.abs(ip.x - p.x) + Math.abs(ip.y - p.y) + Math.abs(ip.z - p.z) < 4 ? ip : p;
+    }
 
     // Another player's look, as the server shares it: their vest and their
     // personal scooter's paint / box / add-ons (shown whenever they ride).
