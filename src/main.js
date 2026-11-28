@@ -8,18 +8,47 @@ import { Network } from './Network.js';
 import { Input } from './Input.js';
 import { DrawingSystem } from './Drawing.js';
 import { NoteSystem } from './NoteSystem.js';
+import { CafeSystem } from './CafeSystem.js';
+import { createFrogIcon } from './FrogIcon.js';
+import { updateMusicButton } from './CafeUI.js';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import GUI from 'lil-gui';
 import { Config } from './Config.js';
+import { loadOutlineSettings, addOutlineGUI } from './OutlineSettings.js';
+import { addShaderGUI } from './ShaderSettings.js';
+import { installPopupDismiss } from './PopupDismiss.js';
+import { installTooltips } from './Tooltips.js';
 
 // Store default config values for comparison
 const DefaultConfig = JSON.parse(JSON.stringify(Config));
+// Load only validated outline preferences, before the renderer is constructed.
+try { loadOutlineSettings(Config, window.localStorage); } catch { /* Storage denied. */ }
 
 // Game systems - initialized async for WebGPU
 let world, input, network, drawingSystem, noteSystem, gui;
 let gameReady = false;
+window.addEventListener('switch-map', () => {
+    const frog=world?.localFrog;
+    const button=document.getElementById('controls-map');
+    if (!frog || frog.isDead || !network?.socket.connected || input.blocked || button.disabled) return;
+    const mapId=(world.mapId || 'arena')==='arena' ? 'neighborhood' : 'arena';
+    input.releaseControls();
+    button.disabled=true;
+    button.textContent='Teleporting…';
+    network.socket.timeout(5000).emit('switchMap',mapId,(error,data) => {
+        button.disabled=false;
+        if (!error && data?.ok) {
+            if (drawingSystem?.isPlacingArt) drawingSystem.cancelPlacement();
+            if (noteSystem?.isPlacing) noteSystem.cancelPlacement();
+            world.teleportToMap(data);
+        } else world.showToast('Teleport unavailable · try again shortly');
+        const destination=world.mapId==='neighborhood' ? 'Arena' : 'Frogstead';
+        button.textContent='Teleport ↗ '+destination;
+        button.setAttribute('aria-label','Teleport to '+destination);
+    });
+});
 
 
 // PWA Installation Logic
@@ -67,9 +96,15 @@ window.addEventListener('toggle-tongue-debug', () => {
 
 // GUI Setup
 function initDevGUI() {
-    gui = new GUI({ title: '🐸 Dev Config' });
+    gui = new GUI({ title: '🐸 Dev Config', width: 320 });
+    gui.domElement.style.zIndex = '8000'; // Keep tuning inputs above the game HUD.
     // Config starts hidden, toggle with Alt+V
     gui.hide();
+    gui.add({ hide: () => setDevGUIVisible(false) }, 'hide').name('Close Dev Config · Alt+V');
+    let outlineStorage;
+    try { outlineStorage = window.localStorage; } catch { /* Panel works without storage. */ }
+    addOutlineGUI(gui, Config, DefaultConfig, world, outlineStorage, navigator.clipboard);
+    addShaderGUI(gui, Config, DefaultConfig, world, navigator.clipboard);
 
     // Helper function to add tooltip and double-click reset to controllers
     function addTooltip(controller, tooltip) {
@@ -153,214 +188,6 @@ function initDevGUI() {
         }
     });
 
-    const envFolder = gui.addFolder('Environment');
-    envFolder.add(Config, 'sunIntensity', 0, 10).name('Sun Intensity').onChange(v => {
-        if (world.dirLight) world.dirLight.intensity = v;
-    });
-    envFolder.add(Config, 'ambientIntensity', 0, 5).name('Ambient Intensity').onChange(v => {
-        if (world.ambientLight) world.ambientLight.intensity = v;
-    });
-    envFolder.add(Config, 'hemiIntensity', 0, 5).name('Hemisphere Intensity').onChange(v => {
-        if (world.hemiLight) world.hemiLight.intensity = v;
-    });
-    envFolder.close();
-
-    // Shadow Controls
-    const shadowFolder = gui.addFolder('Shadows ☀️');
-    shadowFolder.add(Config, 'shadowEnabled').name('Enable Shadows').onChange(v => {
-        // Note: In WebGPU, we can't toggle renderer.shadowMap.enabled at runtime
-        // Only toggle the light's castShadow property
-        if (world.dirLight) world.dirLight.castShadow = v;
-    });
-    shadowFolder.add(Config, 'shadowBias', -0.01, 0.01).name('Shadow Bias').onChange(v => {
-        if (world.dirLight) world.dirLight.shadow.bias = v;
-    });
-    shadowFolder.add(Config, 'shadowNormalBias', 0, 0.1).name('Normal Bias').onChange(v => {
-        if (world.dirLight) world.dirLight.shadow.normalBias = v;
-    });
-    shadowFolder.add(Config, 'shadowRadius', 0, 16).name('Blur Radius').onChange(v => {
-        if (world.dirLight) world.dirLight.shadow.radius = v;
-    });
-    shadowFolder.add(Config, 'shadowCameraSize', 10, 200).name('Camera Size').onChange(v => {
-        if (world.dirLight) {
-            world.dirLight.shadow.camera.left = -v;
-            world.dirLight.shadow.camera.right = v;
-            world.dirLight.shadow.camera.top = v;
-            world.dirLight.shadow.camera.bottom = -v;
-            world.dirLight.shadow.camera.updateProjectionMatrix();
-        }
-    });
-    shadowFolder.close();
-
-    // Sky & Fog Folder
-    const skyFolder = gui.addFolder('Sky & Fog ☁️');
-    skyFolder.addColor({ color: '#' + world.scene.background.getHexString() }, 'color').name('Background Color').onChange(v => {
-        world.scene.background.set(v);
-        world.scene.fog.color.set(v);
-    });
-    skyFolder.add(world.scene.fog, 'near', 0, 100).name('Fog Near');
-    skyFolder.add(world.scene.fog, 'far', 50, 500).name('Fog Far');
-    skyFolder.close();
-
-    // === SHADER FX CONTROLS (WebGPU TSL - Real-time) ===
-    const shaderFolder = gui.addFolder('Shader FX');
-
-    // Helper to update uniforms directly for real-time control
-    const updateUniform = (name, value) => {
-        if (world && world.ppUniforms && world.ppUniforms[name]) {
-            world.ppUniforms[name].value = value;
-        }
-    };
-
-    // Color Grading Sub-folder
-    const colorFolder = shaderFolder.addFolder('Color Grading');
-    colorFolder.add(Config, 'shaderSaturation', 0, 2).name('Saturation').onChange(v => {
-        updateUniform('saturationVal', v);
-    });
-    colorFolder.add(Config, 'shaderBrightness', -0.5, 0.5).name('Brightness').onChange(v => {
-        updateUniform('brightness', v);
-    });
-    colorFolder.add(Config, 'shaderContrast', 0.5, 2).name('Contrast').onChange(v => {
-        updateUniform('contrast', v);
-    });
-
-    // Color Tint / Temperature Sub-folder
-    const tintFolder = shaderFolder.addFolder('Color Tint');
-    tintFolder.add(Config, 'shaderTemperature', -1, 1).name('Temperature').onChange(v => {
-        updateUniform('temperature', v);
-    });
-    tintFolder.add(Config, 'shaderTintR', 0, 2).name('Red Tint').onChange(v => {
-        updateUniform('tintR', v);
-    });
-    tintFolder.add(Config, 'shaderTintG', 0, 2).name('Green Tint').onChange(v => {
-        updateUniform('tintG', v);
-    });
-    tintFolder.add(Config, 'shaderTintB', 0, 2).name('Blue Tint').onChange(v => {
-        updateUniform('tintB', v);
-    });
-    tintFolder.close();
-
-    // Vignette Sub-folder
-    const vignetteFolder = shaderFolder.addFolder('Vignette');
-    vignetteFolder.add(Config, 'vignetteEnabled').name('Enabled').onChange(v => {
-        updateUniform('vignetteEnabled', v ? 1.0 : 0.0);
-    });
-    vignetteFolder.add(Config, 'vignetteOffset', 0, 1).name('Offset').onChange(v => {
-        updateUniform('vignetteOffset', v);
-    });
-    vignetteFolder.add(Config, 'vignetteDarkness', 0.5, 2).name('Darkness').onChange(v => {
-        updateUniform('vignetteDarkness', v);
-    });
-    vignetteFolder.close();
-
-    // Chromatic Aberration Sub-folder
-    const chromaFolder = shaderFolder.addFolder('Chromatic Aberration');
-    chromaFolder.add(Config, 'chromaticEnabled').name('Enabled').onChange(v => {
-        updateUniform('chromaEnabled', v ? 1.0 : 0.0);
-    });
-    chromaFolder.add(Config, 'chromaticIntensity', 0, 0.05).name('Intensity').onChange(v => {
-        updateUniform('chromaStrength', v);
-    });
-    chromaFolder.close();
-
-    // Film Grain Sub-folder
-    const grainFolder = shaderFolder.addFolder('Film Grain');
-    grainFolder.add(Config, 'grainEnabled').name('Enabled').onChange(v => {
-        updateUniform('grainEnabled', v ? 1.0 : 0.0);
-    });
-    grainFolder.add(Config, 'grainIntensity', 0, 0.3).name('Intensity').onChange(v => {
-        updateUniform('grainStrength', v);
-    });
-    grainFolder.close();
-
-    // Bloom Sub-folder
-    const bloomFolder = shaderFolder.addFolder('Bloom');
-    bloomFolder.add(Config, 'bloomEnabled').name('Enabled').onChange(v => {
-        updateUniform('bloomEnabled', v ? 1.0 : 0.0);
-    });
-    bloomFolder.add(Config, 'bloomIntensity', 0, 3).name('Intensity').onChange(v => {
-        updateUniform('bloomStrength', v);
-        // Also update internal bloom pass if available
-        if (world && world.bloomPass && world.bloomPass.strength) {
-            world.bloomPass.strength.value = v;
-        }
-    });
-    bloomFolder.add(Config, 'bloomThreshold', 0, 1).name('Threshold').onChange(v => {
-        updateUniform('bloomThreshold', v);
-        if (world && world.bloomPass && world.bloomPass.threshold) {
-            world.bloomPass.threshold.value = v;
-        }
-    });
-    bloomFolder.close();
-
-    // FXAA Anti-Aliasing
-    const fxaaFolder = shaderFolder.addFolder('FXAA Anti-Aliasing');
-    fxaaFolder.add(Config, 'fxaaEnabled').name('Enabled').onChange(v => {
-        updateUniform('fxaaEnabled', v ? 1.0 : 0.0);
-    });
-    fxaaFolder.close();
-
-    // GTAO - Ambient Occlusion
-    const gtaoFolder = shaderFolder.addFolder('Ambient Occlusion (GTAO)');
-    gtaoFolder.add(Config, 'gtaoEnabled').name('Enabled').onChange(v => {
-        updateUniform('gtaoEnabled', v ? 1.0 : 0.0);
-    });
-    gtaoFolder.close();
-
-    // DOF - Depth of Field (following official Three.js example pattern)
-    // Bind slider directly to the uniform's 'value' property
-    const dofFolder = shaderFolder.addFolder('Depth of Field');
-    dofFolder.add(Config, 'dofEnabled').name('Enabled').onChange(v => {
-        updateUniform('dofEnabled', v ? 1.0 : 0.0);
-    });
-    // Only add these sliders if ppUniforms exist
-    if (world.ppUniforms) {
-        dofFolder.add(world.ppUniforms.dofFocus, 'value', 10, 3000).name('Focus Distance');
-        dofFolder.add(world.ppUniforms.dofAperture, 'value', 50, 750).name('Focal Length');
-        dofFolder.add(world.ppUniforms.dofMaxBlur, 'value', 1, 20).name('Bokeh Scale');
-    }
-    dofFolder.close();
-
-    // Sepia Tone
-    const sepiaFolder = shaderFolder.addFolder('Sepia Tone');
-    sepiaFolder.add(Config, 'sepiaEnabled').name('Enabled').onChange(v => {
-        updateUniform('sepiaEnabled', v ? 1.0 : 0.0);
-    });
-    sepiaFolder.add(Config, 'sepiaIntensity', 0, 2).name('Intensity').onChange(v => {
-        updateUniform('sepiaIntensity', v);
-    });
-    sepiaFolder.close();
-
-    // RGB Shift
-    const rgbShiftFolder = shaderFolder.addFolder('RGB Shift');
-    rgbShiftFolder.add(Config, 'rgbShiftEnabled').name('Enabled').onChange(v => {
-        updateUniform('rgbShiftEnabled', v ? 1.0 : 0.0);
-    });
-    rgbShiftFolder.add(Config, 'rgbShiftAmount', 0, 0.02).name('Amount').onChange(v => {
-        if (world.rgbPass && world.rgbPass.amount) {
-            world.rgbPass.amount.value = v;
-        }
-    });
-    rgbShiftFolder.close();
-
-    // Dot Screen (Halftone)
-    const dotScreenFolder = shaderFolder.addFolder('Dot Screen (Halftone)');
-    dotScreenFolder.add(Config, 'dotScreenEnabled').name('Enabled').onChange(v => {
-        updateUniform('dotScreenEnabled', v ? 1.0 : 0.0);
-    });
-    dotScreenFolder.add(Config, 'dotScreenScale', 0.1, 5).name('Scale').onChange(v => {
-        if (world.dotPass && world.dotPass.scale) {
-            world.dotPass.scale.value = v;
-        }
-    });
-    dotScreenFolder.close();
-
-    // Sobel Edge Detection
-    const sobelFolder = shaderFolder.addFolder('Sobel Edge Detection');
-    sobelFolder.add(Config, 'sobelEnabled').name('Enabled').onChange(v => {
-        updateUniform('sobelEnabled', v ? 1.0 : 0.0);
-    });
-    sobelFolder.close();
 
     // Camera Controls
     const cameraFolder = gui.addFolder('Camera');
@@ -484,54 +311,6 @@ function initDevGUI() {
     scooterFolder.add(Config, 'scooterSpawnRadius', 1, 5).name('Spawn Radius');
     scooterFolder.close();
 
-    // Water Pattern Settings
-    const waterFolder = gui.addFolder('Water Pattern 🌊');
-    waterFolder.addColor(Config, 'waterColor').name('Color').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.color.value.set(v);
-    });
-    waterFolder.add(Config, 'waterOpacity', 0, 1).name('Opacity').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.opacity.value = v;
-    });
-    waterFolder.add(Config, 'waterScale', 0.1, 5).name('UV Scale').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.scale.value = v;
-    });
-    waterFolder.add(Config, 'waterFrequency1', 0, 100).name('Freq 1').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.frequency1.value = v;
-    });
-    waterFolder.add(Config, 'waterFrequency2', 0, 100).name('Freq 2').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.frequency2.value = v;
-    });
-    waterFolder.add(Config, 'waterFrequency3', 0, 100).name('Freq 3').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.frequency3.value = v;
-    });
-    waterFolder.add(Config, 'waterSpeed1', -5, 5).name('Speed 1').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.speed1.value = v;
-    });
-    waterFolder.add(Config, 'waterSpeed2', -5, 5).name('Speed 2').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.speed2.value = v;
-    });
-    waterFolder.add(Config, 'waterSpeed3', -5, 5).name('Speed 3').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.speed3.value = v;
-    });
-    waterFolder.add(Config, 'waterDistortion', 0, 1).name('Distortion').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.distortion.value = v;
-    });
-    waterFolder.add(Config, 'waterShimmerIntensity', 0, 1).name('Shimmer Intent').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.shimmerIntensity.value = v;
-    });
-    waterFolder.add(Config, 'waterShimmerThreshold', -1, 1).name('Shimmer Threshold').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.shimmerThreshold.value = v;
-    });
-    waterFolder.add(Config, 'waterShimmerSoftness', 0, 1).name('Shimmer Softness').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.shimmerSoftness.value = v;
-    });
-    waterFolder.add(Config, 'waterFoamIntensity', 0, 1).name('Foam Intensity').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.foamIntensity.value = v;
-    });
-    waterFolder.add(Config, 'waterFoamRange', 0, 2).name('Foam Range').onChange(v => {
-        if (world.waterUniforms) world.waterUniforms.foamRange.value = v;
-    });
-    waterFolder.close();
 
     // Ball Physics
     const ballFolder = gui.addFolder('Ball ⚽');
@@ -663,15 +442,19 @@ function initDevGUI() {
 
 // Dev Config Toggle - Alt + V
 let guiVisible = false;
+function setDevGUIVisible(visible) {
+    if (!gui) return;
+    guiVisible = visible;
+    if (visible) {
+        closeSettings();
+        input?.releaseControls();
+        gui.show();
+    } else gui.hide();
+}
 window.addEventListener('keydown', (e) => {
-    if (e.altKey && (e.key === 'v' || e.key === 'V')) {
+    if (gui && !e.repeat && e.altKey && (e.key === 'v' || e.key === 'V')) {
         e.preventDefault();
-        guiVisible = !guiVisible;
-        if (guiVisible) {
-            gui.show();
-        } else {
-            gui.hide();
-        }
+        setDevGUIVisible(!guiVisible);
     }
 });
 
@@ -695,6 +478,9 @@ function animate(time) {
     if (drawingSystem) {
         drawingSystem.update(input);
     }
+    const inCafeMap=world.mapId==='neighborhood';
+    if(drawingBtn) drawingBtn.style.display=inCafeMap?'none':'';
+    if(inCafeMap&&(drawingSystem?.modal?.classList.contains('visible')||drawingSystem?.isPlacingArt))drawingSystem.close();
 
     // Update note system
     if (noteSystem) {
@@ -715,36 +501,38 @@ function animate(time) {
         const lookTarget = world.getMouseIntersection(input);
 
         // Try placing art/notes (do this BEFORE frog update so it can consume the punch input)
-        const isPlacing = drawingSystem.isPlacingArt || noteSystem.isPlacing;
+        const isPlacing = drawingSystem.isPlacingArt || noteSystem.isPlacing || !!world.cafeSystem?.buildMode;
 
-        if (input.leftClickPunch) {
+        if (input.leftClick) {
 
             // If we are in placement mode, we ALWAYS consume the click so the frog doesn't punch.
             if (drawingSystem.isPlacingArt) {
                 console.log('[MAIN.JS] Calling drawingSystem.tryPlaceArt');
                 drawingSystem.tryPlaceArt(input);
-                input.consumePunch();
+                input.consumeLeftClick();
             } else if (noteSystem.isPlacing) {
                 console.log('[MAIN.JS] Calling noteSystem.tryPlace');
                 noteSystem.tryPlace(input);
-                input.consumePunch();
+                input.consumeLeftClick();
             }
         }
 
-        world.localFrog.update(dt, input, lookTarget, world.cameraOrbitAngle, isPlacing);
+        world.localFrog.update(dt, input, lookTarget, world.cameraControlAngle??world.cameraOrbitAngle, isPlacing);
 
         // Handle tongue input (only if not in placement mode)
-        if (!drawingSystem.isPlacingArt && !noteSystem.isPlacing && input.consumeTongue()) {
+        const inCafe=!!world.cafeSystem?.cameraCafe();
+        if(inCafe){input.consumeTongue();input.tongueHeld=false;if(world.localFrog.tongue.state!=='idle')world.localFrog.finishTongue();}
+        if (!inCafe && !drawingSystem.isPlacingArt && !noteSystem.isPlacing && !world.cafeSystem?.buildMode && input.consumeTongue()) {
             world.localFrog.shootTongue(input, world);
         }
 
-        // Release grapple when right mouse released
+        // Release grapple when left mouse / touch tongue button is released.
         if (!input.tongueHeld && world.localFrog.tongue.state === 'attached') {
             world.localFrog.releaseTongue();
         }
 
         // Send inputs to server (for activity tracking)
-        network.sendInput(input, world.cameraOrbitAngle);
+        network.sendInput(input, world.cameraControlAngle??world.cameraOrbitAngle);
 
         // Send position update - CLIENT AUTHORITATIVE MOVEMENT
         // Server validates and relays to other players
@@ -767,6 +555,7 @@ function animate(time) {
     }
 
     // Update remote frogs (always, even in spectator mode)
+    input.leftClick = false;
     Object.values(world.frogs).forEach(frog => {
         if (!frog.isLocal) {
             frog.updateRemote(dt);
@@ -775,6 +564,8 @@ function animate(time) {
 }
 
 // --- LOGIN / AUTH LOGIC ---
+// Shared with the asynchronously created game object; never snapshot login state.
+let isAuthenticated = false;
 document.addEventListener('DOMContentLoaded', () => {
     const loginModal = document.getElementById('login-modal');
     const tabLogin = document.getElementById('tab-login');
@@ -794,15 +585,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     let isLoginMode = true; // true = login, false = register
-    let isAuthenticated = false;
     let currentUser = null;
-
-    // Expose auth status to global game object
-    if (window.game) {
-        Object.defineProperty(window.game, 'isAuthenticated', {
-            get: () => isAuthenticated
-        });
-    }
 
     // Tab switching
     function setAuthMode(loginMode) {
@@ -949,6 +732,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Hide modal
         loginModal.style.display = 'none';
+        input.startGameplay();
 
         // Show mobile controls if on mobile
         if (input.isMobile) {
@@ -1021,7 +805,7 @@ let playerTableVisible = true;
 
 // Toggle player table with Tab key
 window.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') {
+    if (e.key === 'Tab' && !input.blocked && !e.target.matches('input, textarea, select, [contenteditable="true"]')) {
         e.preventDefault();
         togglePlayerTable();
     }
@@ -1043,33 +827,6 @@ function togglePlayerTable() {
     } else {
         playerTable.classList.add('hidden');
     }
-}
-
-// Generate frog icon SVG with custom color
-function createFrogIcon(color, isWhite = false) {
-    // Convert hex color to RGB for manipulation
-    const baseColor = isWhite ? '#ffffff' : (color || '#4CAF50');
-    const darkColor = isWhite ? '#cccccc' : shadeColor(baseColor, -30);
-
-    return `<svg viewBox="0 0 108.9 74.65" style="width: 16px; height: 11px;">
-        <rect fill="${baseColor}" x="13.68" y="20.71" width="81.55" height="48"/>
-        <rect fill="${darkColor}" y="40.84" width="24.77" height="33.81"/>
-        <rect fill="#fff" x="26.71" width="24.77" height="33.81"/>
-        <rect fill="#fff" x="59.35" width="24.77" height="33.81"/>
-        <rect fill="${darkColor}" x="84.13" y="40.84" width="24.77" height="33.81"/>
-        <rect fill="#000" x="35.29" y="13.1" width="7.61" height="7.61"/>
-        <rect fill="#000" x="67.94" y="13.1" width="7.61" height="7.61"/>
-    </svg>`;
-}
-
-// Helper function to darken/lighten a color
-function shadeColor(color, percent) {
-    const num = parseInt(color.replace('#', ''), 16);
-    const amt = Math.round(2.55 * percent);
-    const R = Math.max(0, Math.min(255, (num >> 16) + amt));
-    const G = Math.max(0, Math.min(255, ((num >> 8) & 0x00FF) + amt));
-    const B = Math.max(0, Math.min(255, (num & 0x0000FF) + amt));
-    return '#' + (0x1000000 + R * 0x10000 + G * 0x100 + B).toString(16).slice(1);
 }
 
 // Update header with frog icon
@@ -1181,6 +938,7 @@ window.hideDeathScreen = hideDeathScreen;
 // === SETTINGS MENU ===
 const settingsOverlay = document.getElementById('settings-overlay');
 const settingsBtn = document.getElementById('settings-btn');
+if (settingsBtn) settingsBtn.title = 'Settings';
 const settingsClose = document.getElementById('settings-close');
 const btnRespawn = document.getElementById('btn-respawn');
 const qualityOptions = document.querySelectorAll('.settings-option[data-quality]');
@@ -1221,6 +979,7 @@ function toggleSettings() {
 if (settingsBtn) {
     settingsBtn.addEventListener('click', toggleSettings);
 }
+document.getElementById('btn-dev-config')?.addEventListener('click', () => setDevGUIVisible(true));
 
 // Close button click
 if (settingsClose) {
@@ -1244,7 +1003,7 @@ window.addEventListener('keydown', (e) => {
         if (chatInput && document.activeElement === chatInput) {
             return;
         }
-        toggleSettings();
+        if (settingsOpen) closeSettings();
     }
 });
 
@@ -1294,19 +1053,19 @@ let musicStarted = false;
 function updateVolumeIcon() {
     if (musicMuted || bgMusic.volume === 0) {
         volumeIcon.textContent = '🔇';
-        musicBtn.textContent = '🔇';
+        updateMusicButton(musicBtn,true);
         musicBtn.classList.add('muted');
     } else if (bgMusic.volume < 0.3) {
         volumeIcon.textContent = '🔈';
-        musicBtn.textContent = '🎵';
+        updateMusicButton(musicBtn,false);
         musicBtn.classList.remove('muted');
     } else if (bgMusic.volume < 0.7) {
         volumeIcon.textContent = '🔉';
-        musicBtn.textContent = '🎵';
+        updateMusicButton(musicBtn,false);
         musicBtn.classList.remove('muted');
     } else {
         volumeIcon.textContent = '🔊';
-        musicBtn.textContent = '🎵';
+        updateMusicButton(musicBtn,false);
         musicBtn.classList.remove('muted');
     }
 }
@@ -2090,7 +1849,7 @@ window.addEventListener('keydown', (e) => {
     const isTyping = document.activeElement &&
         (document.activeElement.tagName === 'INPUT' ||
             document.activeElement.tagName === 'TEXTAREA');
-    if (isTyping) return;
+    if (isTyping || input.controlsPanel && !input.controlsPanel.hidden) return;
 
     if (e.key === 't' || e.key === 'T') {
         if (emoteWheel) emoteWheel.classList.toggle('active');
@@ -2103,7 +1862,7 @@ window.addEventListener('keydown', (e) => {
 
     // P key to open drawing
     if (e.key === 'p' || e.key === 'P') {
-        if (drawingSystem && world.localFrog) {
+        if (drawingSystem && world.localFrog && world.mapId!=='neighborhood') {
             drawingSystem.open();
         }
     }
@@ -2122,7 +1881,7 @@ const placementHint = document.getElementById('placement-hint');
 
 if (drawingBtn) {
     drawingBtn.addEventListener('click', () => {
-        if (drawingSystem && world.localFrog) {
+        if (drawingSystem && world.localFrog && world.mapId!=='neighborhood') {
             drawingSystem.open();
         }
     });
@@ -2237,7 +1996,7 @@ function setupPoseEditor(frog) {
                 frog.body.angularVelocity.set(0, 0, 0);
             }
 
-            gui.show(); // Ensure GUI is visible
+            setDevGUIVisible(true); // Ensure GUI visibility state stays synchronized
             poseFolder.open();
 
             // Auto-refresh parts if empty
@@ -2359,6 +2118,7 @@ function setupPoseEditor(frog) {
         // Initialize core systems
         world = new World();
         input = new Input();
+        installTooltips();
 
         // Wait for WebGPU renderer to initialize
         await world.init();
@@ -2366,6 +2126,7 @@ function setupPoseEditor(frog) {
         // Initialize network after renderer is ready
         network = new Network(world);
         world.network = network;
+        world.cafeSystem = new CafeSystem(world, network, input);
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);
@@ -2381,9 +2142,31 @@ function setupPoseEditor(frog) {
         // Initialize GUI
         if (typeof initDevGUI === 'function') initDevGUI();
 
+        // Keep close methods responsible for their own drawing/preview cleanup.
+        const popup = (id, panel, close, state) => ({
+            root: () => document.getElementById(id), panel, close,
+            active: state ? root => root.classList.contains(state) : undefined
+        });
+        installPopupDismiss([
+            {root:()=>input.chatInput,active:()=>input.chatOpen,close:()=>input.cancelChat()},
+            popup('settings-overlay','#settings-panel',closeSettings,'visible'),
+            popup('profile-modal','.profile-card',()=>world.closeProfile(),'active'),
+            popup('profile-editor-overlay','.panel',()=>profileEditorOverlay.classList.remove('active'),'active'),
+            popup('friend-list-overlay','.panel',()=>friendListOverlay.classList.remove('active'),'active'),
+            popup('dm-chat-panel',null,()=>dmPanel.classList.remove('active'),'active'),
+            popup('emote-wheel',null,()=>emoteWheel.classList.remove('active'),'active'),
+            popup('drawing-modal','.drawing-container-new',()=>drawingSystem.close(),'visible'),
+            popup('note-creator-modal','.note-creator-layout',()=>noteSystem.closeCreator(),'visible'),
+            popup('note-viewer-modal','.note-viewer-container',()=>noteSystem.closeViewer(),'visible'),
+            popup('drawing-confirm-modal','.confirm-panel',()=>document.getElementById('btn-cancel-place').click()),
+            {root:()=>gui?.domElement,close:()=>setDevGUIVisible(false)},
+            popup('controls-panel',null,()=>document.getElementById('controls-close').click()),
+            popup('cafe-popup',null,()=>world.cafeSystem.closePopup())
+        ], input);
+
         // Expose for debugging
         window.world = world;
-        window.game = { world, input, network };
+        window.game = { world, input, network, get isAuthenticated() { return isAuthenticated; } };
 
         gameReady = true;
         console.log('🐸 Frog Game initialized with WebGPU!');

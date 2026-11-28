@@ -65,18 +65,11 @@ export class DrawingSystem {
 
         // Create tooltip
         this.tooltip = document.createElement('div');
-        this.tooltip.className = 'art-tooltip';
+        this.tooltip.className = 'art-tooltip game-tooltip-bubble';
         this.tooltip.style.position = 'absolute';
-        this.tooltip.style.background = 'rgba(0, 0, 0, 0.8)';
-        this.tooltip.style.color = 'white';
-        this.tooltip.style.padding = '5px 10px';
-        this.tooltip.style.borderRadius = '4px';
         this.tooltip.style.pointerEvents = 'none';
         this.tooltip.style.display = 'none';
-        this.tooltip.style.fontFamily = 'Outfit, sans-serif';
-        this.tooltip.style.fontSize = '14px';
         this.tooltip.style.zIndex = '10000';
-        this.tooltip.style.whiteSpace = 'nowrap';
         document.body.appendChild(this.tooltip);
 
         this.setupCanvasListeners();
@@ -838,7 +831,7 @@ export class DrawingSystem {
         if (this.world.localFrog && this.world.localFrog.mesh.position.distanceTo(this._lastHit.point) > 15) {
             this.world.showToast?.('Too far! Get closer.', 'error'); return true;
         }
-        input.consumePunch?.();
+        input.consumeLeftClick?.();
         const artData = {
             imageData: this.currentDrawingData,
             name: this.artName,
@@ -882,11 +875,11 @@ export class DrawingSystem {
             this.updatePlacementPreview(input);
         } else {
             this.updateTooltip(input);
-            if (input.leftClickPunch && this.hoveredArt) {
+            if (input.leftClick && this.hoveredArt) {
                 const myId = this.network?.socket?.id;
                 const myUserId = this.world.localFrog?.userId;
                 const isOwner = this.hoveredArt.userData.authorId === myId || (this.hoveredArt.userData.authorUserId && this.hoveredArt.userData.authorUserId === myUserId);
-                if (isOwner) { this.selectArt(this.hoveredArt); input.consumePunch?.(); }
+                if (isOwner) { this.selectArt(this.hoveredArt); input.consumeLeftClick?.(); }
             }
             if (this.selectedArt) {
                 // Distance check: auto-close if too far

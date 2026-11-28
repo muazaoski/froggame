@@ -381,7 +381,7 @@ export class NoteSystem {
             return true;
         }
 
-        input.consumePunch?.();
+        input.consumeLeftClick?.();
 
         const noteData = {
             title: this.titleInput.value,
@@ -487,7 +487,7 @@ export class NoteSystem {
                     tooltip.style.display = 'block';
                 }
 
-                if (input.leftClickPunch) {
+                if (input.leftClick) {
                     if (isOwner) {
                         // Owner clicks: select the note for editing
                         this.selectNote(hoveredNote);
@@ -495,7 +495,7 @@ export class NoteSystem {
                         // Non-owner clicks: just view
                         this.openViewer(data);
                     }
-                    input.consumePunch?.();
+                    input.consumeLeftClick?.();
                 }
             } else {
                 document.body.style.cursor = 'default';

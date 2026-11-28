@@ -5,6 +5,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three-stdlib';
 import { Config } from './Config.js';
 import { Scooter } from './Scooter.js';
+import {animateCafePreparation,clearCafePreparation} from './CafePreparation.js';
+import {uniform,materialColor,materialRoughness,mix,float,output,vec4} from 'three/tsl';
 
 // Shared objects for efficient target acquisition
 const _raycaster = new THREE.Raycaster();
@@ -28,6 +30,9 @@ function worldToScreenPx(worldPos, camera, w, h) {
 }
 
 export class Frog {
+    // All player/NPC clones share the map blend, without replacing their colors
+    // or touching geometry. Arena shading remains the original material response.
+    static cafeLightBlend = uniform(0);
     static modelGeometry = null;
     static drawingModelGeometry = null;
     static loader = (() => {
@@ -136,6 +141,8 @@ export class Frog {
         // State
         this.onGround = false;
         this.jumpCooldown = 0;
+        this.lastGroundTime = -Infinity;
+        this.jumpBufferedUntil = -Infinity;
         this.facingAngle = 0;
         this.moveAnimTimer = 0; // For hopping animation
 
@@ -251,13 +258,14 @@ export class Frog {
     }
 
     update(dt, input, lookTarget, cameraOrbitAngle = 0, isPlacing = false) {
+        if(!this.cafePreparation||this.isDead||this.isPoserMode||this.isDrawingPose)clearCafePreparation(this);
         // POSER MODE or DRAWING MODE: Skip all physics/animation updates if enabled
         if (this.isPoserMode || this.isDrawingPose) return;
 
         // ...
 
         // Update Punch/Kick Animation
-        this.updatePunch(dt, input, isPlacing);
+        this.updatePunch(dt, input, isPlacing||!!this.cafePreparation);
 
         // Handle scooter riding state FIRST for remote players...
         if (this.isRidingScooter && this.currentScooter) {
@@ -282,6 +290,11 @@ export class Frog {
             return; // Don't process input while dead
         }
 
+        if(this.isLocal&&this.cafePreparation){
+            this.updateHealthBar();this.updateHealthBarVisibility(dt);
+            if(this.laserLine)this.laserLine.visible=false;if(this.laserDot)this.laserDot.visible=false;
+            animateCafePreparation(this,dt);return;
+        }
         // Update Laser Sight (Local only)
         if (this.isLocal && Config.tongueLaserSight) {
             this.updateLaserSight(input, dt);
@@ -428,6 +441,7 @@ export class Frog {
                 this.remotePunchPlayed = false;
             }
 
+            if(this.cafePreparation)animateCafePreparation(this,dt);
             // Update Remote Scooter
             if (this.remoteScooter) {
                 const terrain = this.world ? this.world.terrainMeshes : null;
@@ -476,13 +490,17 @@ export class Frog {
         const inputVec = new THREE.Vector3(0, 0, 0);
 
         // Get raw input direction
-        if (input.keys.forward) inputVec.z -= 1;
-        if (input.keys.backward) inputVec.z += 1;
-        if (input.keys.left) inputVec.x -= 1;
-        if (input.keys.right) inputVec.x += 1;
+        if (input.isMobile && input.analogMove) {
+            inputVec.set(input.analogMove.x, 0, input.analogMove.y);
+        } else {
+            if (input.keys.forward) inputVec.z -= 1;
+            if (input.keys.backward) inputVec.z += 1;
+            if (input.keys.left) inputVec.x -= 1;
+            if (input.keys.right) inputVec.x += 1;
+        }
 
         if (inputVec.length() > 0) {
-            inputVec.normalize();
+            if (inputVec.lengthSq() > 1) inputVec.normalize();
 
             // Rotate input by camera orbit angle to make movement camera-relative
             const cos = Math.cos(cameraOrbitAngle);
@@ -580,7 +598,12 @@ export class Frog {
         }
 
         // JUMP
-        if (this.onGround && input.keys.jump && this.jumpCooldown <= 0) {
+        const jumpTime = performance.now();
+        if (this.onGround) this.lastGroundTime = jumpTime;
+        if (input.consumeJumpRequest ? input.consumeJumpRequest() : input.keys.jump) this.jumpBufferedUntil = jumpTime + 120;
+        if (input.blocked) this.jumpBufferedUntil = -Infinity;
+        if (jumpTime <= this.jumpBufferedUntil && (this.onGround || (!this.isUnderwater && jumpTime - this.lastGroundTime <= 100)) && this.jumpCooldown <= 0) {
+            this.jumpBufferedUntil = this.lastGroundTime = -Infinity;
             this.body.velocity.y = Config.jumpVelocity;
             this.jumpCooldown = 1.0;
             // Trigger Kick Animation
@@ -1187,7 +1210,12 @@ export class Frog {
                 const name = child.name.toLowerCase();
 
                 // Clone material
-                child.material = child.material.clone();
+                const material = new THREE.MeshStandardNodeMaterial();
+                THREE.MeshStandardMaterial.prototype.copy.call(material,child.material);
+                child.material = material;
+                child.material.colorNode = materialColor.mul(mix(float(1),float(.8),Frog.cafeLightBlend));
+                child.material.roughnessNode = mix(materialRoughness,float(.82),Frog.cafeLightBlend);
+                child.material.outputNode = vec4(mix(output.rgb,output.rgb.div(output.rgb.add(1)),Frog.cafeLightBlend),output.a);
                 child.castShadow = true;
                 child.receiveShadow = true;
 
@@ -1627,130 +1655,65 @@ export class Frog {
      * Raycasts from camera with multiple fallbacks for maximum reliability
      */
     selectTongueTarget(world, input, camera, dt) {
-        if (!world || !input || !camera) return null;
-
-        const MAX_RANGE = Config.tongueRange || 25;
-        const playerY = this.mesh?.position?.y || 0;
-        const isAirborne = !this.onGround;
-
-        // Simple raycast from camera through mouse position
+        if (!world || !input || !camera || this.isDead || this.isRidingScooter || input.blocked) return null;
+        const range = Config.tongueRange;
+        const mouth = this.getMouthPosition();
+        const statics = [...(world.terrainMeshes || []), ...(world.wallMeshes || [])];
+        const candidates = this._gatherTongueCandidates(world);
+        const interactives = candidates.map(c => c.type === 'frog' ? (c.object.tongueProxy || c.object.mesh) : (c.object.mesh || c.object));
+        _raycaster.near = 0;
+        _raycaster.far = Infinity; // Rope checks must not truncate later aim rays.
         _raycaster.setFromCamera(input.mouse, camera);
-
-        // First try: Raycast against specific interactive objects
-        const interactiveObjects = [];
-
-        // Add grapple hooks (high priority)
-        if (world.grappleHooks) interactiveObjects.push(...world.grappleHooks);
-
-        // Add ball
-        if (world.ball && world.ball.mesh) interactiveObjects.push(world.ball.mesh);
-
-        // Add other frogs
-        if (world.frogs) {
-            for (const [id, frog] of Object.entries(world.frogs)) {
-                if (id !== this.id && !frog.isDead && frog.mesh) {
-                    interactiveObjects.push(frog.tongueProxy || frog.mesh);
-                }
-            }
+        const visible = hit => {
+            for (let obj = hit.object; obj; obj = obj.parent) if (!obj.visible) return false;
+            return true;
+        };
+        // Camera sees faded walls, but the mouth still cannot shoot through them.
+        const hits = _raycaster.intersectObjects([...statics, ...interactives], true)
+            .filter(h => visible(h) && !(h.object.userData?.targetOpacity < 1));
+        const direct = hits[0];
+        if (direct) {
+            const target = this._processHit(direct, world);
+            if (mouth.distanceTo(target.point) <= range && this.hasTongueLineOfSight(world, mouth, target.point)) return target;
         }
+        // Small aim assist, bounded by both angle and perpendicular ray distance.
+        const assisted = candidates.map(c => {
+            const point = this.getTongueTargetPoint(c);
+            if (!point) return null;
+            const distance = mouth.distanceTo(point);
+            const offset = point.clone().sub(_raycaster.ray.origin);
+            const along = offset.dot(_raycaster.ray.direction);
+            const miss = _raycaster.ray.distanceToPoint(point);
+            const angle = offset.angleTo(_raycaster.ray.direction);
+            if (along <= 0 || distance > range || miss > Config.tongueAssistRadius ||
+                angle > THREE.MathUtils.degToRad(Math.min(Config.tongueConeAngle, 12)) ||
+                (direct && along > direct.distance + 0.5) ||
+                !this.hasTongueLineOfSight(world, mouth, point)) return null;
+            return {...c, point, score: miss / Config.tongueAssistRadius + angle};
+        }).filter(Boolean).sort((a, b) => a.score - b.score);
+        return assisted[0] || null;
+    }
 
-        // Check interactive objects first
-        let hits = _raycaster.intersectObjects(interactiveObjects, true);
+    hasTongueLineOfSight(world, mouth, point) {
+        const direction = point.clone().sub(mouth);
+        const distance = direction.length();
+        if (distance < 0.1) return true;
+        _mouthRaycaster.set(mouth, direction.normalize());
+        _mouthRaycaster.near = 0.05;
+        _mouthRaycaster.far = Math.max(0.05, distance - 0.15);
+        return !_mouthRaycaster.intersectObjects(
+            [...(world.terrainMeshes || []), ...(world.wallMeshes || [])], true
+        ).some(hit => hit.object.visible);
+    }
 
-        if (hits.length > 0 && hits[0].distance <= MAX_RANGE) {
-            return this._processHit(hits[0], world);
-        }
-
-        // Second try: Raycast against terrain/walls
-        const staticObjects = [];
-        if (world.terrainMeshes) staticObjects.push(...world.terrainMeshes);
-        if (world.wallMeshes) staticObjects.push(...world.wallMeshes);
-
-        hits = _raycaster.intersectObjects(staticObjects, true);
-
-        // Filter: When airborne, skip floor/ground hits (surfaces facing up)
-        if (isAirborne && hits.length > 0) {
-            hits = hits.filter(h => {
-                // Skip if hit is below player (probably floor)
-                if (h.point.y < playerY - 1) return false;
-                // Skip if surface normal faces up (floor-like)
-                if (h.face && h.face.normal) {
-                    const worldNormal = h.face.normal.clone();
-                    if (h.object.matrixWorld) {
-                        worldNormal.transformDirection(h.object.matrixWorld);
-                    }
-                    if (worldNormal.y > 0.7) return false; // Mostly facing up = floor
-                }
-                return true;
-            });
-        }
-
-        if (hits.length > 0 && hits[0].distance <= MAX_RANGE) {
-            return this._processHit(hits[0], world);
-        }
-
-        // Third try: Raycast against ENTIRE scene (catches everything)
-        if (world.scene) {
-            hits = _raycaster.intersectObjects(world.scene.children, true);
-
-            // Filter out non-physical objects and floors when airborne
-            const validHit = hits.find(h => {
-                if (h.distance > MAX_RANGE) return false;
-                if (!h.object.isMesh || !h.object.visible) return false;
-                if (h.object.name.includes('helper') || h.object.name.includes('light')) return false;
-
-                // Skip floors when airborne
-                if (isAirborne) {
-                    if (h.point.y < playerY - 1) return false;
-                    if (h.face && h.face.normal && h.face.normal.y > 0.7) return false;
-                }
-
-                return true;
-            });
-
-            if (validHit) {
-                return this._processHit(validHit, world);
-            }
-        }
-
-        // Final fallback: Physics raycast (always works)
-        if (world.physics && world.physics.world) {
-            const ray = _raycaster.ray;
-            const from = new CANNON.Vec3(ray.origin.x, ray.origin.y, ray.origin.z);
-            const dir = ray.direction.clone().multiplyScalar(MAX_RANGE);
-            const to = new CANNON.Vec3(
-                ray.origin.x + dir.x,
-                ray.origin.y + dir.y,
-                ray.origin.z + dir.z
-            );
-
-            const result = new CANNON.RaycastResult();
-            const cannonRay = new CANNON.Ray(from, to);
-            cannonRay.intersectWorld(world.physics.world, { result });
-
-            if (result.hasHit) {
-                const hitPoint = new THREE.Vector3(
-                    result.hitPointWorld.x,
-                    result.hitPointWorld.y,
-                    result.hitPointWorld.z
-                );
-
-                // Skip floor hits when airborne
-                if (isAirborne && hitPoint.y < playerY - 1) {
-                    return null;
-                }
-
-                return {
-                    type: 'wall',
-                    id: null,
-                    object: null,
-                    point: hitPoint,
-                    confidence: 1.0
-                };
-            }
-        }
-
-        return null; // Truly nothing
+    getTongueTargetPoint(target) {
+        if (!target || (target.type === 'frog' && target.object?.isDead)) return null;
+        if (target.type === 'wall' || target.type === 'miss') return target.point?.clone() || null;
+        const mesh = target.object?.mesh || target.object;
+        if (!mesh?.getWorldPosition || !mesh.parent) return null;
+        const point = mesh.getWorldPosition(new THREE.Vector3());
+        if (target.type === 'frog') point.y += 0.3;
+        return point;
     }
 
     /**
@@ -1760,6 +1723,17 @@ export class Frog {
         let targetType = 'wall';
         let targetObject = hit.object;
         let targetId = null;
+        for (let node = hit.object; node; node = node.parent) {
+            const hook = world.grappleHooks?.find(h => h === node);
+            const scooter = world.scooters?.find(s => s.mesh === node && !s.rider);
+            const frog = Object.values(world.frogs || {}).find(f => f.id !== this.id && !f.isDead && (f.mesh === node || f.tongueProxy === node));
+            const ball = world.ball?.mesh === node ? world.ball : null;
+            if (hook || scooter || frog || ball) {
+                return {type: hook ? 'hook' : scooter ? 'scooter' : frog ? 'frog' : 'ball',
+                    id: frog?.id || scooter?.id || null, object: hook || scooter || frog || ball,
+                    point: hit.point.clone(), normal: hit.face?.normal.clone().transformDirection(hit.object.matrixWorld), confidence: 1};
+            }
+        }
 
         // Check if it's a grapple hook
         if (world.grappleHooks && world.grappleHooks.includes(hit.object)) {
@@ -1787,6 +1761,7 @@ export class Frog {
             id: targetId,
             object: targetObject,
             point: hit.point.clone(),
+            normal: hit.face?.normal.clone().transformDirection(hit.object.matrixWorld),
             confidence: 1.0
         };
     }
@@ -1820,6 +1795,7 @@ export class Frog {
         if (world.frogs) {
             for (const [id, frog] of Object.entries(world.frogs)) {
                 if (id === this.id || frog.isDead) continue;
+                if (!frog.mesh) continue;
                 candidates.push({ type: 'frog', id, object: frog, point: frog.mesh.position });
             }
         }
@@ -1978,6 +1954,8 @@ export class Frog {
      * PHASE 1 happens here - target is selected and LOCKED
      */
     shootTongue(input, world) {
+        if(world?.cafeSystem?.cameraCafe())return;
+        if (this.isDead || input?.blocked) return;
         if (this.tongue.state !== 'idle') return;
         if (this.tongue.cooldownTimer > 0) return;
         if (this.isRidingScooter) return; // Can't use tongue while riding
@@ -2050,6 +2028,11 @@ export class Frog {
      * Handles PHASE 2 (animation) and PHASE 3 (resolution)
      */
     updateTongue(dt, input = null) {
+        if(this.isLocal&&this.world?.cafeSystem?.cameraCafe()&&this.tongue.state!=='idle'){this.finishTongue();return;}
+        if (this.isLocal && input?.blocked && this.tongue.state !== 'idle') {
+            this.finishTongue();
+            return;
+        }
         // Update cooldown when idle
         if (this.tongue.state === 'idle') {
             this.tongue.cooldownTimer = Math.max(0, this.tongue.cooldownTimer - dt);
@@ -2064,6 +2047,14 @@ export class Frog {
 
         // === PHASE 2: EXTEND & COMMIT (animation only) ===
         if (this.tongue.state === 'extending') {
+            if (this.isLocal && input && !input.tongueHeld && ['wall', 'hook'].includes(this.tongue.target?.type)) {
+                this.tongue.state = 'retracting';
+                this.tongue.retractFrom = this.tongue.progress;
+                this.tongue.startTime = performance.now();
+                return;
+            }
+            const movingPoint = this.getTongueTargetPoint(this.tongue.target);
+            if (movingPoint && !['wall', 'miss'].includes(this.tongue.target?.type)) this.tongue.lockedPoint.copy(movingPoint);
             const duration = this.tongue.target?.type === 'miss'
                 ? Config.tongueExtendDuration * 0.5  // Faster for miss
                 : Config.tongueExtendDuration;
@@ -2084,7 +2075,7 @@ export class Frog {
             const t = Math.min(elapsed / duration, 1);
 
             // Linear retraction (or slight ease)
-            this.tongue.progress = 1 - t;
+            this.tongue.progress = (this.tongue.retractFrom ?? 1) * (1 - t);
 
             if (t >= 1) {
                 this.finishTongue();
@@ -2121,19 +2112,7 @@ export class Frog {
             return;
         }
 
-        // Get current target position (might have moved)
-        let currentPos = null;
-        if (target.type === 'frog' && target.object?.mesh) {
-            currentPos = target.object.mesh.position.clone();
-            currentPos.y += 0.3;
-        } else if (target.type === 'ball' && target.object?.mesh) {
-            currentPos = target.object.mesh.position.clone();
-        } else if (target.type === 'hook' && target.object) {
-            currentPos = target.object.position.clone();
-        } else if (target.type === 'wall' || target.type === 'scooter') {
-            currentPos = target.point.clone();
-        }
-
+        const currentPos = this.getTongueTargetPoint(target);
         if (!currentPos) {
             this.tongue.state = 'retracting';
             this.tongue.startTime = performance.now();
@@ -2141,6 +2120,13 @@ export class Frog {
         }
 
         // === MAGNET RADIUS CHECK ===
+        const mouth = this.getMouthPosition();
+        if (mouth.distanceTo(currentPos) > Config.tongueRange || !this.hasTongueLineOfSight(this.world, mouth, currentPos)) {
+            this.tongue.state = 'retracting';
+            this.tongue.startTime = performance.now();
+            this.playMissEffect();
+            return;
+        }
         // If target moved too far from locked position, it's a miss
         const movedDistance = this.tongue.lockedPoint.distanceTo(currentPos);
         const magnetThreshold = Config.tongueMagnetRadius * 3; // Allow some movement
@@ -2155,6 +2141,7 @@ export class Frog {
         }
 
         // === SUCCESS - Apply effect based on target type ===
+        this.tongue.lockedPoint.copy(currentPos);
         switch (target.type) {
             case 'frog':
                 this.grabFrog(target.object);
@@ -2209,9 +2196,12 @@ export class Frog {
             .normalize();
 
         // Apply pull force to the other frog
-        otherFrog.body.velocity.x += pullDir.x * Config.tongueGrabForce;
-        otherFrog.body.velocity.y += pullDir.y * Config.tongueGrabForce * 0.5; // Less vertical
-        otherFrog.body.velocity.z += pullDir.z * Config.tongueGrabForce;
+        // Multiplayer targets apply the validated impulse on their own client.
+        if (!this.world?.network) {
+            otherFrog.body.velocity.x += pullDir.x * Config.tongueGrabForce;
+            otherFrog.body.velocity.y += pullDir.y * Config.tongueGrabForce * 0.5;
+            otherFrog.body.velocity.z += pullDir.z * Config.tongueGrabForce;
+        }
 
 
 
@@ -2324,6 +2314,23 @@ export class Frog {
      */
     checkRopeCollision() {
         if (!this.tongue.lockedPoint || !this.world) return;
+        const obstacles = [...(this.world.wallMeshes || []), ...(this.world.terrainMeshes || [])];
+        const previous = this.ropeWrapPoints?.at(-1);
+        if (previous && this.ropeCurrentAnchor) {
+            const direction = previous.clone().sub(this.mesh.position);
+            _raycaster.set(this.mesh.position, direction.clone().normalize());
+            _raycaster.near = 0;
+            _raycaster.far = Math.max(0, direction.length() - 0.3);
+            const blocked = _raycaster.intersectObjects(obstacles, true).length > 0;
+            _raycaster.far = Infinity;
+            if (!blocked) {
+                if (this.grappleConstraint) this.grappleConstraint.distance += previous.distanceTo(this.ropeCurrentAnchor);
+                this.ropeCurrentAnchor.copy(previous);
+                this.grappleAnchorBody?.position.set(previous.x, previous.y, previous.z);
+                this.ropeWrapPoints.pop();
+            }
+        }
+        if ((this.ropeWrapPoints?.length || 0) >= 8) return;
 
         // Use current physics anchor (or lockedPoint if not wrapped yet)
         const physicsAnchor = this.ropeCurrentAnchor || this.tongue.lockedPoint;
@@ -2348,6 +2355,7 @@ export class Frog {
         if (this.world.terrainMeshes) meshesToCheck.push(...this.world.terrainMeshes);
 
         const hits = _raycaster.intersectObjects(meshesToCheck, true);
+        _raycaster.far = Infinity;
 
         if (hits.length > 0) {
             const hit = hits[0];
@@ -2374,6 +2382,9 @@ export class Frog {
             }
 
             // Update PHYSICS anchor to wrap point (but NOT the visual target!)
+            if (this.grappleConstraint && this.ropeCurrentAnchor) {
+                this.grappleConstraint.distance = Math.max(1.5, this.grappleConstraint.distance - this.ropeCurrentAnchor.distanceTo(wrapPoint));
+            }
             this.ropeCurrentAnchor = wrapPoint.clone();
             if (this.grappleAnchorBody) {
                 this.grappleAnchorBody.position.set(wrapPoint.x, wrapPoint.y, wrapPoint.z);
@@ -2410,11 +2421,17 @@ export class Frog {
         if (input.keys.backward) inputZ += 1;
         if (input.keys.left) inputX -= 1;
         if (input.keys.right) inputX += 1;
+        if (input.isMobile && input.analogMove) {
+            inputX = input.analogMove.x;
+            inputZ = input.analogMove.y;
+        }
+        const inputLength = Math.hypot(inputX, inputZ);
+        if (inputLength > 1) { inputX /= inputLength; inputZ /= inputLength; }
 
         if (inputX === 0 && inputZ === 0) return;
 
         // Rotate input by camera orbit angle (same as normal movement)
-        const camAngle = this.world?.cameraOrbitAngle || 0;
+        const camAngle = this.world?.cameraControlAngle??this.world?.cameraOrbitAngle??0;
         const cos = Math.cos(camAngle);
         const sin = Math.sin(camAngle);
 
@@ -2422,7 +2439,7 @@ export class Frog {
         const forceZ = (-inputX * sin + inputZ * cos) * swingForce * mass;
 
         const f = new CANNON.Vec3(forceX, 0, forceZ);
-        this.body.applyForce(f, this.body.position);
+        this.body.applyForce(f);
     }
 
 
@@ -2446,15 +2463,8 @@ export class Frog {
         const currentDistance = playerPos.distanceTo(anchorPos);
 
         // 3. Smart Rope Length: Ensure the lowest swing point clears the ground
-        const minGroundClearance = 2.0;
-        const lowestSwingPointY = anchorPos.y - currentDistance;
-
-        let ropeLength = currentDistance;
-
-        if (lowestSwingPointY < minGroundClearance) {
-            ropeLength = anchorPos.y - minGroundClearance;
-            if (ropeLength < 1.5) ropeLength = 1.5;
-        }
+        // Start at actual distance: shortening to a world-Y floor causes a violent snap.
+        const ropeLength = Math.max(1.5, currentDistance);
 
         // 4. SOFT constraint: Much lower maxForce for an elastic, springy rope feel
         // This prevents the jarring "snap" and allows the rope to stretch slightly.
@@ -2494,6 +2504,9 @@ export class Frog {
      */
     finishTongue() {
         this.stopSwingGrapple();
+        this.ropeWrapPoints = [];
+        this.ropeCurrentAnchor = null;
+        this.tongue.retractFrom = undefined;
         this.tongue.state = 'idle';
         this.tongue.progress = 0;
         this.tongue.target = null;
@@ -2552,6 +2565,11 @@ export class Frog {
         const time = performance.now() / 1000;
         const isAttached = this.tongue.state === 'attached';
         const isExtending = this.tongue.state === 'extending';
+        const ropePath = isAttached && this.ropeWrapPoints?.length
+            ? [this.tongueStartPos, this.ropeCurrentAnchor, ...this.ropeWrapPoints.slice().reverse()]
+            : null;
+        const pathLengths = ropePath?.slice(1).map((p, i) => p.distanceTo(ropePath[i]));
+        const totalPath = pathLengths?.reduce((sum, n) => sum + n, 0);
 
         // --- High-End Visuals: Dynamic Sag & Wobble ---
         const dist = this.tongueStartPos.distanceTo(currentEnd);
@@ -2586,6 +2604,17 @@ export class Frog {
             const t = i / segments;
             const p = this.tongueCurvePoints[i];
             p.lerpVectors(this.tongueStartPos, currentEnd, t);
+            if (ropePath && totalPath > 0) {
+                let remaining = t * totalPath;
+                for (let section = 0; section < pathLengths.length; section++) {
+                    const length = pathLengths[section];
+                    if (remaining <= length || section === pathLengths.length - 1) {
+                        p.lerpVectors(ropePath[section], ropePath[section + 1], length > 0 ? Math.min(1, remaining / length) : 0);
+                        break;
+                    }
+                    remaining -= length;
+                }
+            }
 
             // Parabola factor (strongest in middle of tongue)
             const archFactor = Math.sin(t * Math.PI);
@@ -2609,13 +2638,25 @@ export class Frog {
             }
         }
 
-        // Rebuild TubeGeometry with updated curve
+        // Update existing GPU buffers rather than allocating new geometry every frame.
         const curve = new THREE.CatmullRomCurve3(this.tongueCurvePoints);
         const tubeRadius = Config.tongueThicknessBase || 0.08;
-
-        // Dispose old geometry to prevent memory leak
-        this.tongueLine.geometry.dispose();
-        this.tongueLine.geometry = new THREE.TubeGeometry(curve, segments, tubeRadius, 8, false);
+        const frames = curve.computeFrenetFrames(segments, false);
+        const positions = this.tongueLine.geometry.attributes.position;
+        const normals = this.tongueLine.geometry.attributes.normal;
+        const normal = new THREE.Vector3();
+        for (let i = 0; i <= segments; i++) {
+            const centre = curve.getPointAt(i / segments);
+            const radius = THREE.MathUtils.lerp(tubeRadius, Config.tongueThicknessTip || 0.04, i / segments);
+            for (let j = 0; j <= 8; j++) {
+                const angle = j / 8 * Math.PI * 2;
+                normal.copy(frames.normals[i]).multiplyScalar(-Math.cos(angle)).addScaledVector(frames.binormals[i], Math.sin(angle)).normalize();
+                const index = i * 9 + j;
+                positions.setXYZ(index, centre.x + normal.x * radius, centre.y + normal.y * radius, centre.z + normal.z * radius);
+                normals.setXYZ(index, normal.x, normal.y, normal.z);
+            }
+        }
+        positions.needsUpdate = normals.needsUpdate = true;
 
         // Update tip position
         this.tongueTip.position.copy(currentEnd);
@@ -2813,6 +2854,7 @@ export class Frog {
 
     die(isNetworked = false) {
         if (this.isDead) return;
+        this.finishTongue();
 
         if (this.isRidingScooter && this.currentScooter) {
             this.currentScooter.dismount();
@@ -2850,15 +2892,19 @@ export class Frog {
     }
 
     respawn(isNetworked = false) {
+        this.lastGroundTime = this.jumpBufferedUntil = -Infinity;
+        this.jumpCooldown = 0;
         this.isDead = false;
         this.health = Config.maxHealth;
         this.deathTimer = 0;
         this.lastAttackerId = null;
 
         if (this.body) {
-            this.body.position.set(0, 10, 0);
+            const spawnX = this.mapId === 'neighborhood' ? 1000 : 0;
+            const spawnY = this.mapId === 'neighborhood' ? 33 : 10;
+            this.body.position.set(spawnX, spawnY, 0);
             this.body.velocity.set(0, 0, 0);
-            this.mesh.position.set(0, 10, 0);
+            this.mesh.position.set(spawnX, spawnY, 0);
         }
 
         this.setHidden(false);

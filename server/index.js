@@ -11,6 +11,7 @@ require('dotenv').config();
 const db = require('./database');
 const auth = require('./auth');
 const { ServerPhysics, Config } = require('./physics');
+const { CafeService } = require('./cafe');
 
 const app = express();
 const httpServer = createServer(app);
@@ -253,7 +254,34 @@ const MAX_WALL_NOTES = 100;
 loadWallArtsFromFile();
 loadWallNotesFromFile();
 
+const cafeService = new CafeService({
+    file: path.join(__dirname, '..', 'data', 'cafes.json'), io,
+    getUserId: id => auth.getUserId(id),
+    getPlayers: () => Object.fromEntries(Object.entries(players).map(([id,p]) => [id,{...p,isDead:!!serverPhysics.players[id]?.isDead}])),
+    onTravel: (id, position) => {
+        Object.assign(players[id], position, { vx:0,vy:0,vz:0,tongueProgress:0 });
+        Object.assign(serverPhysics.players[id], position, { vx:0,vy:0,vz:0,lastPosition:{x:position.x,y:position.y,z:position.z},lastUpdateTime:Date.now() });
+        io.emit('playerMapChanged', {id,...players[id]});
+    }
+});
+cafeService.start();
+
 io.on('connection', (socket) => {
+    let lastTonguePull = -Infinity;
+    let lastMapSwitch = -Infinity;
+    cafeService.attach(socket);
+    socket.on('switchMap', (mapId, callback) => {
+        const reply = typeof callback === 'function' ? callback : () => {};
+        const player=players[socket.id], physicsPlayer=serverPhysics.players[socket.id];
+        if (!player || !physicsPlayer || physicsPlayer.isDead || !['arena','neighborhood'].includes(mapId)) return reply({ok:false});
+        if (Date.now()-lastMapSwitch<1000) return reply({ok:false});
+        lastMapSwitch=Date.now();
+        const position={x:mapId==='neighborhood'?1000:0,y:mapId==='neighborhood'?33:5,z:0};
+        Object.assign(player,position,{mapId,vx:0,vy:0,vz:0,tongueProgress:0});
+        Object.assign(physicsPlayer,position,{mapId,vx:0,vy:0,vz:0,lastPosition:{...position},lastUpdateTime:Date.now()});
+        socket.broadcast.emit('playerMapChanged',{id:socket.id,...player});
+        reply({ok:true,mapId,...position});
+    });
     console.log('Player connected (waiting for join):', socket.id);
 
     // === SPECTATOR MODE: Get current players without joining ===
@@ -677,6 +705,7 @@ io.on('connection', (socket) => {
 
         // Initialize new player AFTER sending current players
         players[socket.id] = {
+            mapId: 'arena',
             x: (Math.random() - 0.5) * 10,
             y: 5,
             z: (Math.random() - 0.5) * 10,
@@ -828,7 +857,7 @@ io.on('connection', (socket) => {
         const attacker = players[attackerId];
         const target = players[targetId];
 
-        if (!attacker || !target) return;
+        if (!attacker || !target || (attacker.mapId || 'arena') !== (target.mapId || 'arena')) return;
 
         // Simple distance check (generous to account for lag)
         const dx = target.x - attacker.x;
@@ -887,10 +916,16 @@ io.on('connection', (socket) => {
 
     // Tongue pull event - relay to target player
     socket.on('tongueResult', (data) => {
-        if (data.targetId && data.type === 'pull') {
+        if (!data || data.type !== 'pull' || typeof data.targetId !== 'string' || data.targetId === socket.id) return;
+        const source = players[socket.id], target = players[data.targetId];
+        if (!source || !target || (source.mapId || 'arena') !== (target.mapId || 'arena') || Date.now() - lastTonguePull < 250) return;
+        const coordinates = [source.x, source.y, source.z, target.x, target.y, target.z];
+        if (!coordinates.every(Number.isFinite) || Math.hypot(source.x - target.x, source.y - target.y, source.z - target.z) > 22) return;
+        lastTonguePull = Date.now();
+        {
             // Send the pull force to the target player
             io.to(data.targetId).emit('tonguePulled', {
-                sourceId: data.sourceId,
+                sourceId: socket.id,
                 pullForce: 8 // Force magnitude for the pull
             });
         }

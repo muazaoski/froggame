@@ -9,6 +9,7 @@ import { Frog } from './Frog.js';
 import { Ball } from './Ball.js';
 import { Scooter } from './Scooter.js';
 import { createWaterMaterial } from './WaterMaterial.js';
+import { modelOutline } from './ModelOutline.js';
 import {
     pass,
     saturation,
@@ -30,15 +31,20 @@ import {
     dot,
     uniform
 } from 'three/tsl';
+import { normalWorld, positionWorld, materialColor, screenUV, vec4 } from 'three/tsl';
+import { floor, screenSize } from 'three/tsl';
 // WebGPU Post-Processing Effects (from three.js addons)
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { dotScreen } from 'three/addons/tsl/display/DotScreenNode.js';
 import { rgbShift } from 'three/addons/tsl/display/RGBShiftNode.js';
 import { sobel } from 'three/addons/tsl/display/SobelOperatorNode.js';
 import { Config } from './Config.js';
 import { ParticleSystem } from './ParticleSystem.js';
+import {EnvironmentCycle} from './EnvironmentCycle.js';
 import { AudioManager } from './AudioManager.js';
 
 export class World {
@@ -47,8 +53,9 @@ export class World {
 
         // SCENE
         this.scene = new THREE.Scene();
-        this.scene.background = new THREE.Color(0xffffff); // White sky
-        this.scene.fog = new THREE.Fog(0xffffff, 40, 120);
+        this.scene.background = new THREE.Color(0xe8efeb);
+        this.scene.backgroundNode = mix(color(0xe8efeb), color(0xb5d4dd), screenUV.y);
+        this.scene.fog = new THREE.Fog(0xe8efeb, 35, 105);
 
         // CAMERA
         this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
@@ -97,6 +104,7 @@ export class World {
 
         // Main Directional Light (Sun)
         const dirLight = new THREE.DirectionalLight(0xffffff, Config.sunIntensity);
+        dirLight.color.setHex(0xffe8c4);
         dirLight.position.set(20, 30, 10);
         this.dirLight = dirLight;
 
@@ -117,6 +125,7 @@ export class World {
 
         this.scene.add(dirLight);
         this.scene.add(dirLight.target);
+        this.environment=new EnvironmentCycle(this);
 
         // PHYSICS
         this.physics = new Physics();
@@ -182,7 +191,11 @@ export class World {
             shimmerThreshold: uniform(Config.waterShimmerThreshold),
             shimmerSoftness: uniform(Config.waterShimmerSoftness),
             foamIntensity: uniform(Config.waterFoamIntensity),
-            foamRange: uniform(Config.waterFoamRange)
+            foamRange: uniform(Config.waterFoamRange),
+            roughness: uniform(Config.waterRoughness),
+            metalness: uniform(Config.waterMetalness),
+            waveStrength: uniform(Config.waterWaveStrength),
+            reflectionStrength: uniform(Config.waterReflectionStrength)
         };
 
         // Initialize Particle System for VFX
@@ -218,7 +231,7 @@ export class World {
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        this.renderer.toneMappingExposure = 1.0;
+        this.renderer.toneMappingExposure = Config.renderExposure;
 
         // Enable Shadow Maps for WebGPU
         this.renderer.shadowMap.enabled = Config.shadowEnabled;
@@ -243,29 +256,35 @@ export class World {
             this.postProcessing = new PostProcessing(this.renderer);
 
             // Create all uniforms for real-time control
-            this.ppUniforms = {
+this.ppUniforms = {
                 // Bloom
-                bloomStrength: uniform(Config.bloomIntensity || 1.0),
-                bloomThreshold: uniform(Config.bloomThreshold || 0.5),
+                bloomStrength: uniform(Config.bloomIntensity ?? 1.0),
+                bloomThreshold: uniform(Config.bloomThreshold ?? 0.5),
                 bloomEnabled: uniform(Config.bloomEnabled ? 1.0 : 0.0),
                 // Chromatic Aberration
-                chromaStrength: uniform(Config.chromaticIntensity || 0.005),
+                chromaStrength: uniform(Config.chromaticIntensity ?? 0.005),
                 chromaEnabled: uniform(Config.chromaticEnabled ? 1.0 : 0.0),
                 // Film Grain
-                grainStrength: uniform(Config.grainIntensity || 0.1),
+                grainStrength: uniform(Config.grainIntensity ?? 0.1),
                 grainEnabled: uniform(Config.grainEnabled ? 1.0 : 0.0),
                 // Vignette
-                vignetteOffset: uniform(Config.vignetteOffset || 0.5),
-                vignetteDarkness: uniform(Config.vignetteDarkness || 1.2),
+                vignetteOffset: uniform(Config.vignetteOffset ?? 0.5),
+                vignetteDarkness: uniform(Config.vignetteDarkness ?? 1.2),
                 vignetteEnabled: uniform(Config.vignetteEnabled ? 1.0 : 0.0),
                 // Color Grading
-                saturationVal: uniform(Config.shaderSaturation || 1.0),
-                brightness: uniform(Config.shaderBrightness || 0.0),
-                contrast: uniform(Config.shaderContrast || 1.0),
-                tintR: uniform(Config.shaderTintR || 1.0),
-                tintG: uniform(Config.shaderTintG || 1.0),
-                tintB: uniform(Config.shaderTintB || 1.0),
-                temperature: uniform(Config.shaderTemperature || 0.0),
+                saturationVal: uniform(Config.shaderSaturation ?? 1.0),
+                brightness: uniform(Config.shaderBrightness ?? 0.0),
+                contrast: uniform(Config.shaderContrast ?? 1.0),
+                tintR: uniform(Config.shaderTintR ?? 1.0),
+                tintG: uniform(Config.shaderTintG ?? 1.0),
+                tintB: uniform(Config.shaderTintB ?? 1.0),
+                temperature: uniform(Config.shaderTemperature ?? 0.0),
+                gamma: uniform(Config.shaderGamma),
+                splitTone: uniform(Config.shaderSplitTone),
+                chromaRadial: uniform(Config.chromaticRadial ? 1 : 0),
+                grainSpeed: uniform(Config.grainSpeed),
+                grainSize: uniform(Config.grainSize),
+                gtaoIntensity: uniform(Config.gtaoIntensity),
                 // New Effects
                 fxaaEnabled: uniform(Config.fxaaEnabled ? 1.0 : 0.0),
                 dofEnabled: uniform(Config.dofEnabled ? 1.0 : 0.0),
@@ -274,12 +293,20 @@ export class World {
                 dofMaxBlur: uniform(Config.dofMaxBlur !== undefined ? Config.dofMaxBlur : 10),
                 gtaoEnabled: uniform(Config.gtaoEnabled ? 1.0 : 0.0),
                 sepiaEnabled: uniform(Config.sepiaEnabled ? 1.0 : 0.0),
-                sepiaIntensity: uniform(Config.sepiaIntensity || 1.0),
+                sepiaIntensity: uniform(Config.sepiaIntensity ?? 1.0),
                 rgbShiftEnabled: uniform(Config.rgbShiftEnabled ? 1.0 : 0.0),
-                rgbShiftAmount: uniform(Config.rgbShiftAmount || 0.005),
+                rgbShiftAmount: uniform(Config.rgbShiftAmount ?? 0.005),
                 dotScreenEnabled: uniform(Config.dotScreenEnabled ? 1.0 : 0.0),
-                dotScreenScale: uniform(Config.dotScreenScale || 1.0),
-                sobelEnabled: uniform(Config.sobelEnabled ? 1.0 : 0.0)
+                dotScreenScale: uniform(Config.dotScreenScale ?? 1.0),
+                sobelEnabled: uniform(Config.sobelEnabled ? 1.0 : 0.0),
+                outlineEnabled: uniform(Config.outlineEnabled ? 1.0 : 0.0),
+                outlineIntensity: uniform(Config.outlineIntensity),
+                outlineWidth: uniform(Config.outlineWidth * this.renderer.getPixelRatio()),
+                outlineColor: uniform(new THREE.Color(Config.outlineColor)),
+                outlineDepthGap: uniform(Config.outlineDepthGap),
+                outlineDistanceScale: uniform(Config.outlineDistanceScale),
+                outlineSoftness: uniform(Config.outlineSoftness),
+                outlineSlopeRejection: uniform(Config.outlineSlopeRejection)
             };
 
             const u = this.ppUniforms;
@@ -288,23 +315,30 @@ export class World {
             const scenePass = pass(this.scene, this.camera);
             const scenePassColor = scenePass.getTextureNode();
             const scenePassViewZ = scenePass.getViewZNode();
+            const depth = scenePass.getTextureNode('depth');
 
             // Start with scene color
             let postFX = scenePassColor;
+            const chromaUV = screenUV;
+            const chromaOffset = mix(vec2(1, 0), chromaUV.sub(.5).mul(2), u.chromaRadial).mul(u.chromaStrength);
+            const chromaColor = vec4(scenePassColor.sample(chromaUV.add(chromaOffset).clamp(0, 1)).r,
+                scenePassColor.g, scenePassColor.sample(chromaUV.sub(chromaOffset).clamp(0, 1)).b, scenePassColor.a);
 
             // --- DOF (Depth of Field) - Early in chain before color grading ---
             // dof(colorNode, viewZNode, focusDistance, focalLength, bokehScale)
             this.dofPass = dof(postFX, scenePassViewZ, u.dofFocus, u.dofAperture, u.dofMaxBlur);
             postFX = mix(postFX, this.dofPass, u.dofEnabled);
+            // Offset scene channels without adding a new texture/render pass to DOF.
+            postFX = vec4(postFX.rgb.add(chromaColor.rgb.sub(scenePassColor.rgb).mul(u.chromaEnabled)), postFX.a);
 
             // --- BLOOM ---
-            this.bloomPass = bloom(scenePassColor, u.bloomStrength, 0, u.bloomThreshold);
+            this.bloomPass = bloom(scenePassColor, u.bloomStrength, Config.bloomRadius, u.bloomThreshold);
             postFX = add(postFX, mul(this.bloomPass, u.bloomEnabled));
 
             // --- VIGNETTE ---
             const uvNode = viewportSafeUV();
             const dist = distance(uvNode, vec2(0.5));
-            const vignetteAmt = smoothstep(u.vignetteOffset, u.vignetteDarkness, dist);
+            const vignetteAmt = smoothstep(u.vignetteOffset, u.vignetteDarkness.max(u.vignetteOffset.add(.001)), dist);
             const vignetteColor = mix(postFX, color(0x000000), vignetteAmt);
             postFX = mix(postFX, vignetteColor, u.vignetteEnabled);
 
@@ -315,7 +349,8 @@ export class World {
             postFX = add(postFX, u.brightness);
 
             // --- CONTRAST ---
-            postFX = add(mul(sub(postFX, float(0.5)), u.contrast), float(0.5));
+            // Grade around middle grey in linear light, preserving highlight headroom.
+            postFX = add(mul(sub(postFX, float(0.18)), u.contrast), float(0.18));
 
             // --- COLOR TINT (RGB multiplier) ---
             const tint = vec3(u.tintR, u.tintG, u.tintB);
@@ -325,28 +360,59 @@ export class World {
             const tempShift = vec3(mul(u.temperature, float(0.1)), float(0.0), mul(u.temperature, float(-0.1)));
             postFX = add(postFX, tempShift);
 
-            // Clamp before stylization effects
-            postFX = clamp(postFX, float(0.0), float(1.0));
+            // Soft split toning: cool shade / warm light without clipping HDR before ACES.
+            const luminance = postFX.rgb.dot(vec3(0.2126, 0.7152, 0.0722));
+            const lightWeight = smoothstep(float(0.12), float(0.85), luminance);
+            const grade = mix(vec3(0.93, 0.985, 1.035), vec3(1.035, 1.01, 0.955), lightWeight);
+            postFX = vec4(postFX.rgb.mul(mix(vec3(1), grade, u.splitTone)).max(vec3(0.0)).pow(float(1).div(u.gamma.max(.1))), postFX.a);
+
+            const sepiaColor = vec3(postFX.rgb.dot(vec3(.393, .769, .189)),
+                postFX.rgb.dot(vec3(.349, .686, .168)), postFX.rgb.dot(vec3(.272, .534, .131)));
+            postFX = vec4(mix(postFX.rgb, sepiaColor, u.sepiaEnabled.mul(u.sepiaIntensity)), postFX.a);
+            const grainUV = floor(screenUV.mul(screenSize).div(u.grainSize.max(.5)));
+            const noise = fract(sin(grainUV.dot(vec2(12.9898, 78.233)).add(floor(time.mul(u.grainSpeed)).mul(37.719))).mul(43758.5453)).sub(.5);
+            postFX = vec4(postFX.rgb.add(noise.mul(u.grainStrength).mul(u.grainEnabled)).max(vec3(0)), postFX.a);
 
             // --- DOT SCREEN (Halftone) ---
             this.dotPass = dotScreen(postFX);
-            this.dotPass.scale.value = Config.dotScreenScale || 1.0;
+            this.dotPass.scale.value = Config.dotScreenScale ?? 1.0;
+            this.dotPass.angle.value = Config.dotScreenAngle;
             postFX = mix(postFX, this.dotPass, u.dotScreenEnabled);
 
             // --- RGB SHIFT ---
             this.rgbPass = rgbShift(postFX);
-            this.rgbPass.amount.value = Config.rgbShiftAmount || 0.005;
+            this.rgbPass.amount.value = Config.rgbShiftAmount ?? 0.005;
+            this.rgbPass.angle.value = Config.rgbShiftAngle;
             postFX = mix(postFX, this.rgbPass, u.rgbShiftEnabled);
 
             // --- SOBEL EDGE DETECTION ---
             const sobelPass = sobel(postFX);
             postFX = mix(postFX, sobelPass, u.sobelEnabled);
 
+            // Shared silhouette contour before FXAA, in both arena/café graphs.
+            postFX = modelOutline(postFX, depth, this.camera, {
+                enabled: u.outlineEnabled, intensity: u.outlineIntensity, width: u.outlineWidth,
+                color: u.outlineColor, depthGap: u.outlineDepthGap, distanceScale: u.outlineDistanceScale,
+                softness: u.outlineSoftness, slopeRejection: u.outlineSlopeRejection
+            });
+
             // --- FXAA (apply to final output) ---
             const fxaaPass = fxaa(postFX);
             const finalOutput = mix(postFX, fxaaPass, u.fxaaEnabled);
 
-            // Set output
+            // Café contact depth: installed r181 API, reconstructed normals keep
+            // the existing scene pass/material outputs intact (no MRT override).
+            this.cafeAO = ao(depth, null, this.camera);
+            this.cafeAO.resolutionScale = .5;
+            this.cafeAO.radius.value = Config.gtaoRadius;
+            this.cafeAO.samples.value = Config.gtaoSamples;
+            this.cafeAO.thickness.value = Config.gtaoThickness;
+            const cleanAO = denoise(this.cafeAO.getTextureNode(), depth, null, this.camera);
+            const cafeColor = vec4(postFX.rgb.mul(mix(float(1), cleanAO.r, u.gtaoIntensity)), postFX.a);
+            this.cafeOutput = mix(cafeColor, fxaa(cafeColor), u.fxaaEnabled);
+            this.baseOutput = finalOutput;
+            // Separate graphs mean AO/denoise do not run in the arena or when
+            // disabled. Recompile only on entering/leaving the café map.
             this.postProcessing.outputNode = finalOutput;
             console.log('📺 Post-Processing initialized!');
         }
@@ -489,6 +555,11 @@ export class World {
             this.scene.add(level);
 
             level.traverse((child) => {
+                if(child.isLight){
+                    // glTF sun/fill lights are global even far from the arena.
+                    (this.arenaLights??=[]).push({light:child,visible:child.visible});
+                    child.visible=this.mapId!=='neighborhood'&&child.visible;
+                }
                 if (child.isMesh) {
                     const nameLower = child.name.toLowerCase();
                     const isWater = nameLower.includes('water');
@@ -506,7 +577,7 @@ export class World {
 
                         // TOON LOOK / CYCLES COLORS
                         if (nameLower.includes('terrain') || nameLower.includes('island')) {
-                            child.material.color.setHex(0x55aa66); // Natural Forest Green
+                            child.material.color.setHex(0x639f72); // Meadow green, not fluorescent lime
                             child.material.emissive.setHex(0x000000);
                             child.material.emissiveIntensity = 0.0;
                             child.material.roughness = 0.8;
@@ -514,6 +585,23 @@ export class World {
                         if (isWater) {
                             this.setupWaterMaterial(child);
                             this.waterMeshes.push(child);
+                        } else if (!isSpawn && child.material.isMeshStandardMaterial) {
+                            // Low-poly surfaces get coherent warm tops and cool side facets.
+                            // Keep each asset's colour, texture and transparency settings.
+                            const source = child.material;
+                            const surface = new THREE.MeshStandardNodeMaterial();
+                            for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap', 'alphaTest', 'opacity', 'transparent', 'side', 'depthWrite', 'vertexColors', 'metalness']) {
+                                surface[key] = source[key];
+                            }
+                            surface.color.copy(source.color);
+                            surface.emissive.copy(source.emissive);
+                            surface.emissiveIntensity = source.emissiveIntensity;
+                            surface.roughness = Math.max(source.roughness, 0.65);
+                            const facing = normalWorld.dot(vec3(0.45, 0.8, 0.35));
+                            const facetTint = mix(color(0xb4cbd5), color(0xfff2dc), smoothstep(float(-0.25), float(0.85), facing));
+                            const heightLift = mix(float(0.88), float(1.0), smoothstep(float(-1.0), float(8.0), positionWorld.y));
+                            surface.colorNode = materialColor.mul(facetTint).mul(heightLift);
+                            child.material = surface;
                         }
                     }
 
@@ -635,140 +723,23 @@ export class World {
     }
 
     updateTongueCursorIndicator(input) {
-        if (!this.tongueCursorIndicator || !this.localFrog) {
-            return;
+        const indicator = this.tongueCursorIndicator;
+        const frog = this.localFrog;
+        const target = indicator && frog?.tongue.state === 'idle'
+            ? frog.selectTongueTarget(this, input, this.camera, 0) : null;
+        input?.reticle?.classList.toggle('target-ready', !!target);
+        if (!indicator) return;
+        indicator.visible = !!target;
+        if (!target) return;
+        indicator.position.copy(target.point);
+        if (target.normal) {
+            indicator.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), target.normal);
+            indicator.position.addScaledVector(target.normal, 0.05);
+        } else {
+            indicator.quaternion.copy(this.camera.quaternion);
         }
-
-        // Hide cursor if tongue is active
-        if (this.localFrog.tongue.state !== 'idle') {
-            this.tongueCursorIndicator.visible = false;
-            return;
-        }
-
-        // Get mouse world position
-        const mouseWorldPos = this.getMouseIntersection(input);
-        if (!mouseWorldPos) {
-            this.tongueCursorIndicator.visible = false;
-            return;
-        }
-
-        // Get frog's position and mouth offset
-        const frogPos = this.localFrog.mesh.position;
-        const mouthOffset = new THREE.Vector3(0, 0.3, 0.5);
-        mouthOffset.applyQuaternion(this.localFrog.mesh.quaternion);
-        const tongueStart = frogPos.clone().add(mouthOffset);
-
-        // Direction to mouse (for vertical aiming)
-        let targetDir = new THREE.Vector3().subVectors(mouseWorldPos, tongueStart).normalize();
-
-        // Check if any interactive targets are in the cone
-        const potentialTargets = this.getPotentialTongueTargets(targetDir);
-
-        // Find if we hit a physics object
-        const wallTarget = this.localFrog.getWallTarget(this, tongueStart, targetDir);
-
-        // If neither a snappy target nor a wall hit exists, HIDE the cursor (Stop sticking with air)
-        if (potentialTargets.length === 0 && !wallTarget) {
-            this.tongueCursorIndicator.visible = false;
-            return;
-        }
-
-        const hasTargets = potentialTargets.length > 0;
-
-        // Use physics raycast
-        const from = new CANNON.Vec3(tongueStart.x, tongueStart.y, tongueStart.z);
-        const to = new CANNON.Vec3(
-            tongueStart.x + targetDir.x * Config.tongueRange,
-            tongueStart.y + targetDir.y * Config.tongueRange,
-            tongueStart.z + targetDir.z * Config.tongueRange
-        );
-
-        const result = new CANNON.RaycastResult();
-        const ray = new CANNON.Ray(from, to);
-        ray.intersectWorld(this.physics.world, {
-            result,
-            collisionFilterMask: ~this.physics.FILTER_FROG // Ignore all frogs for cursor placement
-        });
-
-        if (result.hasHit) {
-            const hitPoint = new THREE.Vector3(
-                result.hitPointWorld.x,
-                result.hitPointWorld.y,
-                result.hitPointWorld.z
-            );
-            const hitNormal = result.hitNormalWorld;
-
-            // Check if ground
-            const isGround = hitNormal.y > 0.8 || hitPoint.y < 0.5;
-
-            if (!isGround) {
-                // Show indicator at hit point
-                this.tongueCursorIndicator.position.copy(hitPoint);
-
-                // --- Modern Snap Logic ---
-                // If a target is close to this wall hit, snap the reticle to the target!
-                let snappedToTarget = false;
-                if (hasTargets) {
-                    const bestTarget = potentialTargets[0];
-                    const assistRadius = Config.tongueAssistRadius || 2.0;
-                    if (bestTarget.point.distanceTo(hitPoint) < assistRadius) {
-                        this.tongueCursorIndicator.position.copy(bestTarget.point);
-                        this.tongueCursorIndicator.quaternion.set(0, 0, 0, 1); // Face camera for floating targets
-                    }
-                } else {
-                    // Normal wall orientation
-                    const normal = new THREE.Vector3(hitNormal.x, hitNormal.y, hitNormal.z);
-                    this.tongueCursorIndicator.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
-                    this.tongueCursorIndicator.position.add(normal.multiplyScalar(0.05));
-                }
-
-                this.tongueCursorIndicator.visible = true;
-
-                // === PHASE 6: TARGET FEEDBACK ===
-                // Change color/size when targets are available in cone
-                if (hasTargets) {
-                    const bestTarget = potentialTargets[0];
-                    const distToCenter = bestTarget.point.distanceTo(hitPoint);
-                    const isLocked = distToCenter < (Config.tongueAssistRadius || 2.0);
-
-                    if (isLocked) {
-                        // Target available - green tint, larger
-                        this.tongueCursorIndicator.material.color.setHex(0x00ffcc);
-                        const time = performance.now() / 1000;
-                        const scale = 1.4 + Math.sin(time * 10) * 0.1;
-                        this.tongueCursorIndicator.scale.set(scale, scale, 1);
-                    } else {
-                        // Target nearby but not locked
-                        this.tongueCursorIndicator.material.color.set(Config.tongueColor);
-                        this.tongueCursorIndicator.scale.set(1.1, 1.1, 1);
-                    }
-                } else {
-                    // No targets - normal pink, standard pulse
-                    this.tongueCursorIndicator.material.color.set(Config.tongueColor);
-                    const time = performance.now() / 1000;
-                    const scale = 1 + Math.sin(time * 5) * 0.1;
-                    this.tongueCursorIndicator.scale.set(scale, scale, 1);
-                }
-                return;
-            }
-        }
-
-        // If no valid wall hit, check if we have targets anyway (show indicator near best target)
-        if (hasTargets) {
-            const bestTarget = potentialTargets[0];
-            this.tongueCursorIndicator.position.copy(bestTarget.point);
-            this.tongueCursorIndicator.visible = true;
-            this.tongueCursorIndicator.material.color.setHex(0x00ff88);
-            const time = performance.now() / 1000;
-            const scale = 1.3 + Math.sin(time * 8) * 0.15;
-            this.tongueCursorIndicator.scale.set(scale, scale, 1);
-            // Reset rotation for floating targets
-            this.tongueCursorIndicator.quaternion.set(0, 0, 0, 1);
-            return;
-        }
-
-        // No valid hit, hide
-        this.tongueCursorIndicator.visible = false;
+        indicator.material.color.set(target.type === 'wall' ? Config.tongueColor : '#00ff88');
+        indicator.scale.setScalar(1 + Math.sin(performance.now() * 0.006) * 0.08);
     }
 
     /**
@@ -1125,6 +1096,8 @@ export class World {
         this.scene.add(frog.mesh);
         this.localFrog = frog;
         this.frogs[id] = frog;
+        frog.mapId = startData?.mapId || 'arena';
+        this.mapId = frog.mapId;
 
         // Give frog access to particle system and audio for VFX
         frog.particles = this.particles;
@@ -1154,6 +1127,7 @@ export class World {
         }
 
         const frog = new Frog(id, data.color, this.physics, false);
+        frog.mapId = data.mapId || 'arena';
         if (data.name) frog.setName(data.name);
         frog.level = data.level || 1;
         frog.bio = data.bio || '';
@@ -1179,6 +1153,92 @@ export class World {
         frog.audio = this.audio;
 
         return frog;
+    }
+
+    createNeighborhood() {
+        if (this.neighborhood) return;
+        const group = new THREE.Group();
+        group.name = 'Frogstead';
+        this.scene.add(group);
+        this.neighborhood = group;
+        this.housePlots = [];
+        // Flat-colour neighborhood surfaces keep plot boundaries readable under the arena's lighting.
+        const grass = new THREE.MeshBasicNodeMaterial({color:0x538258,transparent:true});
+        const road = new THREE.MeshBasicNodeMaterial({color:0x857963,transparent:true});
+        const border = new THREE.MeshBasicNodeMaterial({color:0xd8ceb0,transparent:true});
+        const plot = new THREE.MeshBasicNodeMaterial({color:0x739660,transparent:true});
+        const hedge = new THREE.MeshBasicNodeMaterial({color:0x34563d,transparent:true});
+        if(this.environment)for(const material of [grass,road,border,plot,hedge])material.colorNode=materialColor.mul(this.environment.groundTint);
+        const box = (name, x, y, z, width, height, depth, material, solid=false) => {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(width,height,depth),material);
+            mesh.name = name;
+            mesh.position.set(1000+x,y,z);
+            mesh.receiveShadow = true;
+            mesh.castShadow = height > 0.5;
+            group.add(mesh);
+            if (solid) {
+                const body = new CANNON.Body({mass:0,material:this.physics.groundMaterial,collisionFilterGroup:this.physics.FILTER_TERRAIN});
+                body.addShape(new CANNON.Box(new CANNON.Vec3(width/2,height/2,depth/2)));
+                body.position.set(1000+x,y,z);
+                this.physics.world.addBody(body);
+                this.terrainMeshes.push(mesh);
+                if (name !== 'Frogstead ground') { this.wallMeshes.push(mesh);mesh.userData.originalOpacity=1; }
+            }
+            return mesh;
+        };
+        box('Frogstead ground',0,29,0,132,2,100,grass,true);
+        box('Main lane',0,30.03,0,124,.05,10,road);
+        box('North walk',0,30.035,-7,124,.05,3,border);
+        box('South walk',0,30.035,7,124,.05,3,border);
+        box('Spawn plaza',0,30.045,0,13,.06,13,border);
+        const label = (text,x,z,plotId=null) => {
+            const canvas = document.createElement('canvas');canvas.width=512;canvas.height=128;
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle='#193b31';ctx.fillRect(0,0,512,128);
+            ctx.fillStyle='#f4ebce';ctx.font='bold 46px Arial';ctx.textAlign='center';ctx.fillText(text,256,82);
+            const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+            const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthWrite:false}));
+            sprite.position.set(1000+x,31,z);sprite.scale.set(3,.75,1);sprite.userData.plotId=plotId;group.add(sprite);
+        };
+        let number=1;
+        for (const z of [-25,25]) for (const x of [-50,-30,-10,10,30,50]) {
+            const id=number++;
+            this.housePlots.push({id,x:1000+x,z,width:16,depth:24});
+            box('House plot '+id,x,30.025,z,16,.04,24,plot);
+            for (const side of [-1,1]) {
+                box('Plot boundary',x+side*8,30.08,z,.16,.12,24,border);
+                box('Plot boundary',x,30.08,z+side*12,16,.12,.16,border);
+            }
+            box('Plot path',x,30.04,Math.sign(z)*10,2,.04,5,border);
+            label('PLOT '+String(id).padStart(2,'0'),x,z,id);
+        }
+        box('West hedge',-65,31.2,0,2,2.4,100,hedge,true);
+        box('East hedge',65,31.2,0,2,2.4,100,hedge,true);
+        box('North hedge',0,31.2,-49,132,2.4,2,hedge,true);
+        box('South hedge',0,31.2,49,132,2.4,2,hedge,true);
+        label('FROGSTEAD',0,-10);
+        group.updateMatrixWorld(true);
+        this._raycastTargets = null;
+    }
+
+    teleportToMap(data) {
+        const frog=this.localFrog;
+        if (!frog) return;
+        const sameCafeMap=this.mapId==='neighborhood'&&data.mapId==='neighborhood';
+        if (data.mapId === 'neighborhood') this.createNeighborhood();
+        frog.finishTongue();
+        if (frog.currentScooter) frog.currentScooter.dismount();
+        this.mapId=frog.mapId=data.mapId;
+        frog.body.position.set(data.x,data.y,data.z);
+        frog.body.velocity.set(0,0,0);frog.body.angularVelocity.set(0,0,0);
+        frog.mesh.position.copy(frog.body.position);
+        frog.lastGroundTime=frog.jumpBufferedUntil=-Infinity;
+        if(!sameCafeMap){
+            this.camera.position.set(data.x,data.y+8,data.z+14);this.camera.lookAt(frog.mesh.position);
+            if(this.cafeOutsideFov!==undefined){this.camera.fov=this.cafeOutsideFov;this.camera.updateProjectionMatrix();}
+            this.cafeCameraKey=null;this.cafeCameraTransition=null;this.cafeCameraPlotId=null;this._cameraLookAt=frog.mesh.position.clone();this.cameraControlAngle=this.cameraOrbitAngle;
+        }
+        this.showToast(data.mapId==='neighborhood' ? 'Welcome to Frogstead · 12 house plots' : 'Back in the arena');
     }
 
     checkPunchCollision(attackerId, position, direction, radius) {
@@ -1354,14 +1414,17 @@ transform - origin: right center;
         }, 3000);
     }
 
-    updateCamera(input) {
+    updateCamera(input,dt=1/60) {
         if (!this.localFrog || !this.localFrog.mesh) return;
 
         // Get target position (frog)
         const targetPos = this.localFrog.mesh.position.clone();
+        const cafe=this.cafeSystem?.cameraCafe();
+        const locked=!!cafe||this.cafeCameraKey!=null||!!this.cafeCameraTransition;
 
         // Process input for camera control
-        if (input) {
+        if(input&&locked){input.consumeMouseDelta();const scroll=input.consumeScroll();if(cafe&&scroll)this.adjustCafeZoom(scroll);}
+        if (input&&!locked) {
             // Handle mouse drag rotation (middle mouse button)
             if (input.middleMouseDown) {
                 const delta = input.consumeMouseDelta();
@@ -1413,13 +1476,52 @@ transform - origin: right center;
         if (this.shakeOffset) {
             targetCameraPos.add(this.shakeOffset);
         }
-        this.camera.position.lerp(targetCameraPos, cameraLerpSpeed);
-
-        // Always look at the frog
-        this.camera.lookAt(targetPos);
+        if(!this.applyCafeCamera(cafe,targetCameraPos,targetPos,dt)){
+            this.camera.position.lerp(targetCameraPos, cameraLerpSpeed);
+            this.camera.lookAt(targetPos);this._cameraLookAt=targetPos.clone();this.cameraControlAngle=this.cameraOrbitAngle;
+        }
 
         // Camera occlusion - fade walls between camera and player
         this.updateWallOcclusion(targetPos);
+    }
+
+    adjustCafeZoom(delta) {
+        if(this.mapId!=='neighborhood'||!(this.cafeCameraKey||this.cafeSystem?.cameraPlotId))return;
+        this.cafeZoom=THREE.MathUtils.clamp((this.cafeZoom??1)*Math.exp(delta*.0015),.65,1.6);
+    }
+
+    applyCafeCamera(cafe,normalPosition,normalTarget,dt) {
+        const key=cafe?.plotId||null;
+        if(this.cafeCameraKey===undefined)this.cafeCameraKey=null;
+        if(key!==this.cafeCameraKey){
+            if(key&&!this.cafeCameraKey)this.cafeOutsideFov=this.camera.fov;
+            this.cafeCameraTransition={elapsed:0,position:this.camera.position.clone(),target:(this._cameraLookAt||normalTarget).clone(),fov:this.camera.fov,fromPlot:this.cafeCameraKey};
+            this.cafeCameraKey=key;
+        }
+        if(!cafe&&!this.cafeCameraTransition)return false;
+        let position=normalPosition,target=normalTarget,fov=this.cafeOutsideFov??60;
+        if(cafe){
+            const i=cafe.plotId-1,x=950+(i%6)*20,z=i<6?-25:25,orientation=z<0?1:-1;
+            target=new THREE.Vector3(x,31.2,z);
+            // 45-degree corner view, 35-degree elevation; narrow FOV flattens perspective.
+            // Fit the entire room on portrait screens without cropping its side walls.
+            const zoom=this.cafeZoom??1;
+            this.cafeZoomCurrent=THREE.MathUtils.lerp(this.cafeZoomCurrent??zoom,zoom,1-Math.exp(-12*dt));
+            const distance=30*Math.max(1,1.25/this.camera.aspect)*this.cafeZoomCurrent,offset=distance/Math.sqrt(3);
+            position=target.clone().add(new THREE.Vector3(offset*orientation,offset,offset*orientation));fov=32;
+        }
+        const transition=this.cafeCameraTransition;
+        let look=target;
+        if(transition){
+            transition.elapsed=Math.min(.5,transition.elapsed+Math.max(0,dt));const t=transition.elapsed/.5,ease=t*t*(3-2*t);
+            this.camera.position.lerpVectors(transition.position,position,ease);look=transition.target.clone().lerp(target,ease);fov=transition.fov+(fov-transition.fov)*ease;
+            this.cafeCameraPlotId=key||transition.fromPlot;
+            if(t===1){this.cafeCameraTransition=null;this.cafeCameraPlotId=key;}
+        }else{this.camera.position.copy(position);this.cafeCameraPlotId=key;}
+        this.camera.lookAt(look);this._cameraLookAt=look.clone();
+        this.cameraControlAngle=Math.atan2(this.camera.position.x-look.x,this.camera.position.z-look.z);
+        if(Math.abs(this.camera.fov-fov)>.0001){this.camera.fov=fov;this.camera.updateProjectionMatrix();}
+        return true;
     }
 
     updateWallOcclusion(playerPos) {
@@ -1449,6 +1551,7 @@ transform - origin: right center;
 
         // Update wall opacity - only affect walls, never frogs
         for (const wall of this.wallMeshes) {
+            if (wall.userData.buildMoving) continue; // Build selection controls its own 50% fade.
             // Skip if this isn't actually from world.glb
             if (!wall.userData.originalOpacity) continue;
 
@@ -1471,6 +1574,9 @@ transform - origin: right center;
     }
 
     step(dt, input) {
+        Frog.cafeLightBlend.value = this.mapId === 'neighborhood' ? 1 : 0;
+        this.environment?.update();
+        this.cafeSystem?.update(dt);
         // Step Physics
         this.physics.step(dt);
 
@@ -1482,8 +1588,17 @@ transform - origin: right center;
         // Update direction light to follow player
         if (this.localFrog && this.localFrog.mesh) {
             if (this.dirLight) {
+                const cafeShadows = this.mapId === 'neighborhood';
+                if (this.cafeShadowMode !== cafeShadows) {
+                    this.cafeShadowMode = cafeShadows;
+                    const shadow = this.dirLight.shadow, size = cafeShadows ? Config.cafeShadowCameraSize : Config.shadowCameraSize;
+                    shadow.bias = cafeShadows ? Config.cafeShadowBias : Config.shadowBias;
+                    shadow.normalBias = cafeShadows ? Config.cafeShadowNormalBias : Config.shadowNormalBias;
+                    Object.assign(shadow.camera,{left:-size,right:size,top:size,bottom:-size});
+                    shadow.camera.updateProjectionMatrix();
+                }
                 const targetPos = this.localFrog.mesh.position;
-                const offset = new THREE.Vector3(20, 30, 10);
+                const offset = this.environment?.sunOffset || new THREE.Vector3(20, 30, 10);
                 this.dirLight.position.copy(targetPos).add(offset);
                 this.dirLight.target.position.copy(targetPos);
                 this.dirLight.target.updateMatrixWorld();
@@ -1528,7 +1643,7 @@ transform - origin: right center;
         }
 
         // Check scooter spawn zones for highlighting
-        this.checkScooterSpawnZones();
+        this.checkScooterSpawnZones(input);
 
         // E key to mount/dismount
         if (input && input.consumeDismount && input.consumeDismount()) {
@@ -1558,7 +1673,7 @@ transform - origin: right center;
         }
 
         // Update Camera (Orbital follow)
-        this.updateCamera(input);
+        this.updateCamera(input,dt);
 
         // Update Tongue Cursor Indicator (Throttled)
         if (this.frameCount % 3 === 0) {
@@ -1601,6 +1716,11 @@ transform - origin: right center;
 
         // WebGPU: Render with Post-Processing
         if (this.postProcessing) {
+            const output = this.mapId === 'neighborhood' && Config.gtaoEnabled ? this.cafeOutput : this.baseOutput;
+            if (output && this.postProcessing.outputNode !== output) {
+                this.postProcessing.outputNode = output;
+                this.postProcessing.needsUpdate = true;
+            }
             this.postProcessing.render();
         } else if (this.renderer) {
             this.renderer.render(this.scene, this.camera);
@@ -1631,7 +1751,9 @@ transform - origin: right center;
         }
     }
 
-    checkScooterSpawnZones() {
+    checkScooterSpawnZones(input) {
+        let available = !!this.localFrog?.isRidingScooter;
+        input?.setInteractionAvailable(available, available);
         if (!this.localFrog || !this.localFrog.mesh) return;
 
         const frogPos = this.localFrog.mesh.position;
@@ -1642,10 +1764,12 @@ transform - origin: right center;
 
             const distance = frogPos.distanceTo(scooter.mesh.position);
             const isNearby = distance < Config.scooterSpawnRadius;
+            available ||= isNearby;
 
             // Update highlight
             scooter.setHighlight(isNearby && !this.localFrog.isRidingScooter);
         }
+        input?.setInteractionAvailable(available, this.localFrog.isRidingScooter);
     }
 
     // Called when E key is pressed
@@ -1741,7 +1865,10 @@ transition: opacity 0.3s ease;
     // --- PROFILE SYSTEM ---
 
     checkFrogClick(input) {
-        if (!input || !input.leftClickPunch) return;
+        const clicked = input?.profileClick;
+        if (input) input.profileClick = false;
+        if (input?.pointerLocked) return;
+        if (!clicked) return;
 
         this.raycaster.setFromCamera(input.mouse, this.camera);
         const intersects = this.raycaster.intersectObjects(this.scene.children, true);
@@ -1755,7 +1882,6 @@ transition: opacity 0.3s ease;
                     if (frog.mesh === obj && !frog.isLocal) {
                         // Open profile directly
                         this.showProfileButton(frog);
-                        input.leftClickPunch = false; // Consume click
                         return true;
                     }
                 }

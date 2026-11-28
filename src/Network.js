@@ -156,9 +156,18 @@ export class Network {
 
             const frog = this.world.frogs[playerInfo.id];
             if (frog) {
+                frog.mapId = playerInfo.mapId || 'arena';
                 // Apply the full sync state (pos, rot, vel, look, etc.)
                 frog.applySyncState(playerInfo);
             }
+        });
+
+        this.socket.on('playerMapChanged', (playerInfo) => {
+            const frog=this.world.frogs[playerInfo.id];
+            if (!frog || frog.isLocal) return;
+            frog.mapId=playerInfo.mapId;
+            frog.finishTongue();
+            frog.applySyncState(playerInfo);
         });
 
         // === SERVER-AUTHORITATIVE KNOCKBACK ===
@@ -192,7 +201,7 @@ export class Network {
             const localFrog = this.world.localFrog;
             const sourceFrog = this.world.frogs[data.sourceId];
 
-            if (localFrog && sourceFrog && localFrog.body) {
+            if (localFrog && !localFrog.isDead && sourceFrog && !sourceFrog.isDead && localFrog.body) {
                 // Calculate pull direction towards the puller
                 const pullDir = new THREE.Vector3()
                     .subVectors(sourceFrog.mesh.position, localFrog.mesh.position)

@@ -19,7 +19,9 @@ export class Input {
         // Punch/kick click
         this.leftClickPunch = false;
 
-        // Tongue (right click)
+        // Tongue (left click); kick is keyboard F.
+        this.leftClick = false;
+        this.profileClick = false;
         this.rightClickTongue = false;
         this.tongueHeld = false;
 
@@ -28,6 +30,12 @@ export class Input {
 
         // Mobile detection
         this.isMobile = this.detectMobile();
+        this.playing = false;
+        this.blocked = false;
+        this.analogMove = { x: 0, y: 0 };
+        this.jumpRequested = false;
+        this.sensitivity = 1;
+        this.invertY = false;
 
         document.addEventListener('keydown', (e) => this.onKeyDown(e));
         document.addEventListener('keyup', (e) => this.onKeyUp(e));
@@ -35,8 +43,15 @@ export class Input {
         document.addEventListener('mousedown', (e) => this.onMouseDown(e));
         document.addEventListener('mouseup', (e) => this.onMouseUp(e));
         document.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+        window.addEventListener('blur', () => this.releaseControls());
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) this.releaseControls();
+        });
+        document.addEventListener('focusin', (e) => {
+            if (e.target.matches('input, textarea, select, [contenteditable="true"]')) this.releaseControls();
+        });
 
-        // Prevent context menu on middle click and right click (for tongue)
+        // Right-drag controls the camera, so suppress the browser menu.
         document.addEventListener('contextmenu', (e) => {
             e.preventDefault(); // Always prevent context menu for game
         });
@@ -52,7 +67,106 @@ export class Input {
             this.checkOrientation();
             window.addEventListener('resize', () => this.checkOrientation());
         }
+        this.setupControlsUI();
     }
+
+    get pointerLocked() { return !!this.gameCanvas && document.pointerLockElement === this.gameCanvas; }
+
+    resetControls() {
+        for (const key of Object.keys(this.keys)) this.keys[key] = false;
+        this.analogMove.x = this.analogMove.y = 0;
+        this.jumpRequested = this.leftClickPunch = this.rightClickTongue = this.tongueHeld = false;
+        this.leftClick = this.profileClick = false;
+        this.dismountPressed = false;
+        this.mouseDelta.x = this.mouseDelta.y = this.scrollDelta = 0;
+        this.middleMouseDown = this.pointerLocked;
+        if (this.joystick) { this.joystick.active = false; this.joystick.touchId = null; }
+        if (this.cameraTouch) { this.cameraTouch.active = false; this.cameraTouch.touchId = null; }
+        if (this.joystickStick) this.joystickStick.style.transform = 'translate(0, 0)';
+    }
+
+    releaseControls() {
+        this.resetControls();
+        if (this.pointerLocked) document.exitPointerLock();
+    }
+
+    startGameplay() {
+        this.playing = true;
+        this.gameCanvas = document.querySelector('#canvas-container canvas');
+        this.controlsHUD.hidden = false;
+        if (this.isMobile) this.mouse.x = this.mouse.y = 0;
+        this.syncUIState();
+    }
+
+    async togglePlayMode() {
+        if (this.pointerLocked) { this.releaseControls(); return; }
+        if (!this.playing || this.blocked || this.isMobile) return;
+        try { await this.gameCanvas?.requestPointerLock(); }
+        catch { this.modeButton.textContent = 'Mouse-look unavailable · use middle drag'; }
+    }
+
+    setupControlsUI() {
+        const ui = document.createElement('div');
+        ui.innerHTML = `<div id="controls-hud" hidden><button id="controls-mode">Play mode · V</button><button id="controls-help" aria-label="Controls and camera settings">Controls ?</button><button id="controls-map" aria-label="Teleport to Frogstead house plots">Teleport ↗ Frogstead</button><button id="controls-interact" hidden>Mount · E</button></div>
+        <div id="aim-reticle" hidden aria-hidden="true"></div>
+        <section id="controls-panel" role="dialog" aria-modal="true" aria-label="Unfrog controls" hidden>
+        <h2>Your frog. Your controls.</h2><p>WASD / arrows · Move<br>Space · Jump / swim up<br>F · Kick<br>Hold left click · Tongue / grapple<br>Right drag · Rotate camera<br>Shift · Dive<br>E · Mount / dismount<br>Alt + left click · Frog profile<br>V · Mouse-look / cursor<br>Esc · Free cursor / close panel<br>Middle drag · Camera fallback<br>Wheel · Zoom</p>
+        <p>On touch: left stick moves, right-side drag looks, centre reticle aims. Buttons work together.</p>
+        <label>Camera sensitivity <input id="controls-sensitivity" type="range" min="0.25" max="2.5" step="0.05" value="1"></label>
+        <label><input id="controls-invert" type="checkbox"> Invert camera Y</label>
+        <p id="controls-status">Cursor mode is for drawing, chatting and clicking profiles. Enter play mode for centre-screen aiming.</p><button id="controls-close">Back to game</button></section>`;
+        document.body.appendChild(ui);
+        const style = document.createElement('style');
+        style.textContent = `#controls-hud{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);display:flex;gap:8px;z-index:1200}#controls-hud[hidden],#controls-panel[hidden],#aim-reticle[hidden],#controls-interact[hidden]{display:none}#controls-hud button,#controls-close{border:1px solid #ffffff44;border-radius:20px;background:#163235e8;color:white;padding:10px 14px;font:600 12px Outfit,Arial;cursor:pointer}#controls-panel{position:fixed;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(390px,calc(100vw - 48px));max-height:80vh;overflow:auto;padding:24px;border:1px solid #ffffff44;border-radius:20px;background:#122b2ff5;color:white;font:14px/1.7 Outfit,Arial;z-index:9000}#controls-panel h2{margin:0 0 10px}#controls-panel label{display:block;margin:12px 0}#controls-panel input[type=range]{display:block;width:100%;accent-color:#bce978}#aim-reticle{position:fixed;left:50%;top:50%;width:10px;height:10px;border:2px solid white;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 2px #102b3466;pointer-events:none;z-index:1100}#aim-reticle.target-ready{border-color:#caff80}#mobile-controls .m-btn{font:700 14px Outfit,Arial;touch-action:none}#mobile-controls .m-btn.secondary{font-size:12px}@media(max-width:1024px){#controls-hud{bottom:10px}#controls-mode{display:none}#controls-hud button{padding:9px 10px}#controls-panel{max-height:70vh}}`;
+        document.head.appendChild(style);
+        this.controlsHUD = ui.querySelector('#controls-hud');
+        this.controlsPanel = ui.querySelector('#controls-panel');
+        this.modeButton = ui.querySelector('#controls-mode');
+        this.reticle = ui.querySelector('#aim-reticle');
+        this.interactButton = ui.querySelector('#controls-interact');
+        this.modeButton.onclick = () => this.togglePlayMode();
+        ui.querySelector('#controls-map').onclick = () => {
+            if (!this.blocked) window.dispatchEvent(new CustomEvent('switch-map'));
+        };
+        ui.querySelector('#controls-help').onclick = () => { this.releaseControls(); this.controlsPanel.hidden = false; this.syncUIState(); ui.querySelector('#controls-close').focus(); };
+        ui.querySelector('#controls-close').onclick = () => { this.controlsPanel.hidden = true; this.syncUIState(); this.modeButton.focus(); };
+        this.interactButton.onclick = () => { if (!this.blocked) this.dismountPressed = true; };
+        const sensitivity = ui.querySelector('#controls-sensitivity'), invert = ui.querySelector('#controls-invert');
+        try {
+            const saved = JSON.parse(localStorage.getItem('unfrog-controls') || 'null');
+            if (saved && Number.isFinite(saved.sensitivity)) this.sensitivity = Math.max(0.25, Math.min(2.5, saved.sensitivity));
+            this.invertY = saved?.invertY === true;
+        } catch {}
+        sensitivity.value = this.sensitivity; invert.checked = this.invertY;
+        const save = () => { this.sensitivity = Number(sensitivity.value); this.invertY = invert.checked; try { localStorage.setItem('unfrog-controls', JSON.stringify({sensitivity:this.sensitivity,invertY:this.invertY})); } catch {} };
+        sensitivity.oninput = save; invert.onchange = save;
+        document.addEventListener('pointerlockchange', () => {
+            this.resetControls();
+            if (this.pointerLocked) this.mouse.x = this.mouse.y = 0;
+            this.modeButton.textContent = this.pointerLocked ? 'Cursor mode · V / Esc' : 'Play mode · V';
+            this.reticle.hidden = this.blocked || !(this.pointerLocked || (this.isMobile && this.playing));
+        });
+        this.panelSelector = '.panel-overlay, #profile-modal, #dm-chat-panel, #emote-wheel.active, #friend-list-overlay, #profile-editor-overlay, #drawing-modal, #note-creator-modal, #note-viewer-modal, #login-modal, #settings-overlay.visible, #offline-overlay.visible, #death-screen.active, #controls-panel, .lil-gui';
+        new MutationObserver(records => {
+            if (records.some(r => r.target instanceof Element && r.target.matches(this.panelSelector.replace(/\.active|\.visible/g, '')))) this.syncUIState();
+        }).observe(document.body, {subtree:true,attributes:true,attributeFilter:['style','class','hidden']});
+    }
+
+    syncUIState() {
+        const blocked = this.chatOpen || [...document.querySelectorAll(this.panelSelector)].some(el => !el.hidden && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+        if (blocked && !this.blocked) this.releaseControls();
+        this.blocked = !!blocked;
+        this.reticle.hidden = this.blocked || !(this.pointerLocked || (this.isMobile && this.playing));
+        if (this.mobileUI) this.mobileUI.style.pointerEvents = this.blocked ? 'none' : '';
+    }
+
+    setInteractionAvailable(available, riding) {
+        this.interactButton.hidden = !available;
+        const text = riding ? 'Dismount · E' : 'Mount · E';
+        if (this.interactButton.textContent !== text) this.interactButton.textContent = text;
+    }
+
+    consumeJumpRequest() { const requested = this.jumpRequested; this.jumpRequested = false; return requested; }
 
     // Call this when player enters the game
     showMobileControls() {
@@ -145,6 +259,7 @@ export class Input {
         document.addEventListener('touchstart', (e) => this.onTouchStart(e), { passive: false });
         document.addEventListener('touchmove', (e) => this.onTouchMove(e), { passive: false });
         document.addEventListener('touchend', (e) => this.onTouchEnd(e), { passive: false });
+        document.addEventListener('touchcancel', () => this.releaseControls(), { passive: false });
     }
 
     createMobileUI() {
@@ -159,12 +274,12 @@ export class Input {
 
             <div id="mobile-action-buttons">
                 <div class="btn-row">
-                    <button id="btn-tongue" class="m-btn secondary">👅</button>
-                    <button id="btn-jump" class="m-btn primary">⬆️</button>
+                    <button id="btn-tongue" class="m-btn secondary">Tongue</button>
+                    <button id="btn-jump" class="m-btn primary">Jump</button>
                 </div>
                 <div class="btn-row">
-                    <button id="btn-dive" class="m-btn secondary">⬇️</button>
-                    <button id="btn-punch" class="m-btn primary">👊</button>
+                    <button id="btn-dive" class="m-btn secondary">Dive</button>
+                    <button id="btn-punch" class="m-btn primary">Kick</button>
                 </div>
             </div>
 
@@ -297,7 +412,7 @@ export class Input {
 
         // Setup individual action buttons
         this.setupActionBtn('btn-jump', 'jump');
-        this.setupActionBtn('btn-punch', (down) => this.leftClickPunch = down);
+        this.setupActionBtn('btn-punch', (down) => { this.leftClickPunch = down; this.leftClick = down; });
         this.setupActionBtn('btn-tongue', (down) => {
             this.rightClickTongue = down;
             this.tongueHeld = down;
@@ -309,24 +424,31 @@ export class Input {
         const btn = document.getElementById(id);
         btn.addEventListener('touchstart', (e) => {
             e.preventDefault();
+            e.stopPropagation();
+            if (!this.playing || this.blocked) return;
+            if (action === 'jump' && !this.keys.jump) this.jumpRequested = true;
             if (typeof action === 'string') this.keys[action] = true;
             else action(true);
         });
-        btn.addEventListener('touchend', (e) => {
+        const release = (e) => {
             e.preventDefault();
+            e.stopPropagation();
             if (typeof action === 'string') this.keys[action] = false;
             else action(false);
-        });
+        };
+        btn.addEventListener('touchend', release);
+        btn.addEventListener('touchcancel', release);
     }
 
     onTouchStart(e) {
+        if (!this.playing || this.blocked) return;
         for (const touch of e.changedTouches) {
             const x = touch.clientX;
             const y = touch.clientY;
 
             // Update mouse coordinates for raycasting
-            this.mouse.x = (x / window.innerWidth) * 2 - 1;
-            this.mouse.y = -(y / window.innerHeight) * 2 + 1;
+            this.mouse.x = this.mouse.y = 0;
+            if (document.elementFromPoint(x, y)?.closest('button, input, textarea, #controls-panel, .panel, .panel-overlay')) continue;
 
             // Joystick zone (left 40% of screen)
             if (x < window.innerWidth * 0.4 && !this.joystick.active) {
@@ -359,10 +481,10 @@ export class Input {
     }
 
     onTouchMove(e) {
+        if (!this.playing || this.blocked) return;
         for (const touch of e.changedTouches) {
             // Always update mouse coordinates for raycasting, regardless of which zone is touched
-            this.mouse.x = (touch.clientX / window.innerWidth) * 2 - 1;
-            this.mouse.y = -(touch.clientY / window.innerHeight) * 2 + 1;
+            this.mouse.x = this.mouse.y = 0;
 
             if (this.joystick.active && touch.identifier === this.joystick.touchId) {
                 const dx = touch.clientX - this.joystick.startX;
@@ -385,6 +507,10 @@ export class Input {
                 const normY = clampedY / this.joystick.maxRadius;
 
                 const threshold = 0.2;
+                const magnitude = Math.min(1, distance / this.joystick.maxRadius);
+                const strength = magnitude <= threshold ? 0 : (magnitude - threshold) / (1 - threshold);
+                this.analogMove.x = Math.cos(angle) * strength;
+                this.analogMove.y = Math.sin(angle) * strength;
                 this.keys.forward = normY < -threshold;
                 this.keys.backward = normY > threshold;
                 this.keys.left = normX < -threshold;
@@ -420,6 +546,7 @@ export class Input {
                 this.keys.backward = false;
                 this.keys.left = false;
                 this.keys.right = false;
+                this.analogMove.x = this.analogMove.y = 0;
             }
 
             if (this.cameraTouch.active && touch.identifier === this.cameraTouch.touchId) {
@@ -433,13 +560,19 @@ export class Input {
     }
 
     onMouseMove(e) {
+        if (this.pointerLocked) {
+            this.mouse.x = this.mouse.y = 0;
+            this.mouseDelta.x += e.movementX || 0;
+            this.mouseDelta.y += e.movementY || 0;
+            return;
+        }
         this.mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
         this.mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
         // Track delta for camera rotation
         if (this.middleMouseDown) {
-            this.mouseDelta.x = e.clientX - this.lastMouse.x;
-            this.mouseDelta.y = e.clientY - this.lastMouse.y;
+            this.mouseDelta.x += e.clientX - this.lastMouse.x;
+            this.mouseDelta.y += e.clientY - this.lastMouse.y;
         }
 
         this.lastMouse.x = e.clientX;
@@ -447,8 +580,9 @@ export class Input {
     }
 
     onMouseDown(e) {
+        if (!this.playing || this.blocked || e.target.closest('button, input, textarea, select, [contenteditable], .panel, .panel-overlay, #controls-hud, #controls-panel, #cafe-hud, #cafe-build, .lil-gui')) return;
         // Middle mouse button (button 1)
-        if (e.button === 1) {
+        if (e.button === 1 || e.button === 2) {
             this.middleMouseDown = true;
             this.lastMouse.x = e.clientX;
             this.lastMouse.y = e.clientY;
@@ -460,31 +594,29 @@ export class Input {
         // Check if clicking on UI elements - don't trigger game actions
         const isUIClick = e.target.closest('button, input, textarea, .panel, .panel-overlay, .bottom-left-buttons, #profile-modal, #dm-chat-panel, #emote-wheel, #friend-list-overlay, #profile-editor-overlay, #art-edit-ui, #drawing-modal, #note-creator-modal, #note-viewer-modal');
 
-        // Left mouse button (button 0) for punch
+        // Left click aims tongue, with cursor-mode clicks retained for objects.
         if (e.button === 0 && !this.chatOpen && !isUIClick) {
-            this.leftClickPunch = true;
-        }
-        // Right mouse button (button 2) for tongue
-        if (e.button === 2 && !this.chatOpen && !isUIClick) {
-            this.rightClickTongue = true;
-            this.tongueHeld = true;
+            this.profileClick = !!e.altKey && !this.pointerLocked;
+            this.leftClick = !this.profileClick;
+            this.rightClickTongue = !this.profileClick;
+            this.tongueHeld = !this.profileClick;
             e.preventDefault();
         }
     }
 
     onMouseUp(e) {
-        if (e.button === 1) {
-            this.middleMouseDown = false;
-            this.mouseDelta.x = 0;
-            this.mouseDelta.y = 0;
+        if (e.button === 1 || e.button === 2) {
+            this.middleMouseDown = this.pointerLocked || !!(e.buttons & 6);
+            if (!this.middleMouseDown) this.mouseDelta.x = this.mouseDelta.y = 0;
         }
-        // Release tongue grapple on right mouse up
-        if (e.button === 2) {
+        // Release tongue grapple on left mouse up.
+        if (e.button === 0) {
             this.tongueHeld = false;
         }
     }
 
     onWheel(e) {
+        if (!this.playing || this.blocked || e.target.closest('input, textarea, select, .panel, .panel-overlay, #controls-panel, #cafe-build, .lil-gui')) return;
         // Don't zoom if chat is open
         if (this.chatOpen) return;
 
@@ -494,7 +626,7 @@ export class Input {
             return; // Let the chat panel handle its own scroll
         }
 
-        this.scrollDelta = e.deltaY;
+        this.scrollDelta += e.deltaY;
         e.preventDefault();
     }
 
@@ -507,7 +639,7 @@ export class Input {
 
     // Call this after processing mouse delta to reset it
     consumeMouseDelta() {
-        const delta = { x: this.mouseDelta.x, y: this.mouseDelta.y };
+        const delta = { x: this.mouseDelta.x * this.sensitivity, y: this.mouseDelta.y * this.sensitivity * (this.invertY ? -1 : 1) };
         this.mouseDelta.x = 0;
         this.mouseDelta.y = 0;
         return delta;
@@ -520,6 +652,13 @@ export class Input {
         return clicked;
     }
 
+    consumeLeftClick() {
+        const clicked = this.leftClick;
+        this.leftClick = false;
+        if (clicked) this.rightClickTongue = this.tongueHeld = false;
+        return clicked;
+    }
+
     // Call this to check and consume tongue click
     consumeTongue() {
         const clicked = this.rightClickTongue;
@@ -528,13 +667,18 @@ export class Input {
     }
 
     onKeyDown(e) {
+        if (e.code === 'Escape') {
+            if (this.pointerLocked || !this.controlsPanel?.hidden) e.stopPropagation();
+            this.releaseControls();
+            if (this.controlsPanel) this.controlsPanel.hidden = true;
+            this.syncUIState();
+        }
         // Check if any input/textarea is focused
-        const isTyping = document.activeElement &&
-            (document.activeElement.tagName === 'INPUT' ||
-                document.activeElement.tagName === 'TEXTAREA');
+        const isTyping = document.activeElement?.matches('input, textarea, select, [contenteditable="true"]');
+        if (!this.pointerLocked && document.activeElement?.matches('button, summary, a[href]') && ['Space', 'Enter'].includes(e.code)) return;
 
         // Chat toggle - only if not typing in other inputs
-        if (e.code === 'Enter') {
+        if (e.code === 'Enter' && this.playing && (!this.blocked || this.chatOpen)) {
             if (this.chatOpen) {
                 this.toggleChat();
                 e.preventDefault();
@@ -555,7 +699,12 @@ export class Input {
         }
 
         // Disable movement while chatting or typing in any input
-        if (this.chatOpen || isTyping) return;
+        if (!this.playing || this.blocked || this.chatOpen || isTyping) return;
+        if (e.code === 'KeyV' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat) {
+            e.preventDefault(); this.togglePlayMode(); return;
+        }
+        if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+        if (e.code === 'Space' && !e.repeat && !this.keys.jump) this.jumpRequested = true;
 
         // Keep track of all pressed keys for systems that need them (like Drawing rotation)
         this.keys[e.code] = true;
@@ -572,7 +721,8 @@ export class Input {
             case 'Space': this.keys.jump = true; break;
             case 'ShiftLeft':
             case 'ShiftRight': this.keys.dive = true; break;
-            case 'KeyE': this.dismountPressed = true; break;
+            case 'KeyE': if (!e.repeat) this.dismountPressed = true; break;
+            case 'KeyF': if (!e.repeat) this.leftClickPunch = true; break;
         }
     }
 
@@ -589,23 +739,21 @@ export class Input {
             (document.activeElement.tagName === 'INPUT' ||
                 document.activeElement.tagName === 'TEXTAREA');
 
-        if (this.chatOpen || isTyping) return;
-
         // Clear key from tracker
         this.keys[e.code] = false;
 
         switch (e.code) {
             case 'ArrowUp':
-            case 'KeyW': this.keys.forward = false; break;
+            case 'KeyW': this.keys.forward = !!(this.keys.KeyW || this.keys.ArrowUp); break;
             case 'ArrowDown':
-            case 'KeyS': this.keys.backward = false; break;
+            case 'KeyS': this.keys.backward = !!(this.keys.KeyS || this.keys.ArrowDown); break;
             case 'ArrowLeft':
-            case 'KeyA': this.keys.left = false; break;
+            case 'KeyA': this.keys.left = !!(this.keys.KeyA || this.keys.ArrowLeft); break;
             case 'ArrowRight':
-            case 'KeyD': this.keys.right = false; break;
+            case 'KeyD': this.keys.right = !!(this.keys.KeyD || this.keys.ArrowRight); break;
             case 'Space': this.keys.jump = false; break;
             case 'ShiftLeft':
-            case 'ShiftRight': this.keys.dive = false; break;
+            case 'ShiftRight': this.keys.dive = !!(this.keys.ShiftLeft || this.keys.ShiftRight); break;
         }
     }
 
@@ -625,9 +773,17 @@ export class Input {
         }
     }
 
+    cancelChat() {
+        this.chatOpen = false;
+        this.chatInput.style.display = 'none';
+        this.chatInput.blur(); // Keep the draft; back must never send a message.
+        this.syncUIState();
+    }
+
     toggleChat() {
         this.chatOpen = !this.chatOpen;
         if (this.chatOpen) {
+            this.releaseControls();
             this.chatInput.style.display = 'block';
             this.chatInput.focus();
             // Reset movement keys so we don't keep moving while typing
@@ -648,5 +804,6 @@ export class Input {
             this.chatInput.value = '';
             this.chatInput.style.display = 'none';
         }
+        this.syncUIState();
     }
 }

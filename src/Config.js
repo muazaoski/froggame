@@ -25,8 +25,15 @@ export const Config = {
     walkLegHeight: 0.754,
 
     // Environment
-    sunIntensity: 1.35,
-    ambientIntensity: 4.365,
+    sunIntensity: 4.8,
+    ambientIntensity: 0.45,
+    sunColor: '#ffe8c4',
+    ambientColor: '#ffffff',
+    skyTint: '#ffffff',
+    fogEnabled: true,
+    fogNear: 35,
+    fogFar: 105,
+    renderExposure: 0.73,
 
     // Shadows
     shadowEnabled: true,
@@ -34,12 +41,15 @@ export const Config = {
     shadowType: 'Basic',
     shadowRadius: 4.0,
     shadowBlurSamples: 32,
-    shadowBias: -0.01,
-    shadowNormalBias: 0.0644,
+    shadowBias: -0.0019,
+    shadowNormalBias: 0.05,
     shadowIntensity: 0.8, // Increased for visibility
+    cafeShadowBias: -0.0003,
+    cafeShadowNormalBias: 0.035,
+    cafeShadowCameraSize: 18,
     shadowCameraNear: 1.6444,
     shadowCameraFar: 119.27,
-    shadowCameraSize: 144.33,
+    shadowCameraSize: 37,
     shadowCameraLeft: -50,
     shadowCameraRight: 50,
     shadowCameraTop: 50,
@@ -49,14 +59,20 @@ export const Config = {
 
     // Cycles Mode Rendering (PBR)
     toonEnabled: false,
-    outlineEnabled: false,
-    outlineIntensity: 0.471,
+    outlineEnabled: true,
+    outlineIntensity: 1.0,
+    outlineWidth: 3.15,
+    outlineColor: '#000000',
+    outlineDepthGap: 0.33,
+    outlineDistanceScale: 0.0087,
+    outlineSoftness: 3.34,
+    outlineSlopeRejection: 1.0,
     saonEnabled: false,
 
     // Hemisphere Light
-    hemiSkyColor: 1427122,
-    hemiGroundColor: 12198177,
-    hemiIntensity: 0.94,
+    hemiSkyColor: 0xc9e3ed,
+    hemiGroundColor: 3707983,
+    hemiIntensity: 1.43,
 
     // Rim Light
     rimColor: 16763402,
@@ -74,14 +90,15 @@ export const Config = {
     useShader: true,
 
     // Color Grading
-    shaderSaturation: 1.132,
-    shaderBrightness: -0.5,
-    shaderContrast: 0.656,
-    shaderGamma: 1.0,
-    shaderTintR: 0.996,
-    shaderTintG: 0.968,
+    shaderSaturation: 0.98,
+    shaderBrightness: 0.015,
+    shaderContrast: 1.06,
+    shaderGamma: 0.91,
+    shaderSplitTone: 1.0,
+    shaderTintR: 1.0,
+    shaderTintG: 1.0,
     shaderTintB: 1.0,
-    shaderTemperature: -0.44,
+    shaderTemperature: 0.08,
 
     // Vignette Effect
     vignetteEnabled: false,
@@ -108,23 +125,25 @@ export const Config = {
 
     // Bloom (glow effect)
     bloomEnabled: true,
-    bloomIntensity: 0.027,
-    bloomThreshold: 1,
-    bloomRadius: 0.05,
+    bloomIntensity: 0.16,
+    bloomThreshold: 0.62,
+    bloomRadius: 0.81,
 
     // FXAA Anti-Aliasing
     fxaaEnabled: true,
 
     // Depth of Field (values from user image)
-    dofEnabled: true,
-    dofFocus: 10,         // Focus distance: 10
+    dofEnabled: false,
+    dofFocus: 30,
     dofAperture: 227.1,   // Focal length: 227.1
     dofMaxBlur: 12.514,   // Bokeh scale: 12.514
 
     // GTAO - Ambient Occlusion
-    gtaoEnabled: false,
-    gtaoRadius: 0.25,
-    gtaoIntensity: 1.0,
+    gtaoEnabled: true, // Café map only; arena keeps the existing pipeline.
+    gtaoRadius: 0.65,
+    gtaoIntensity: 0.5,
+    gtaoThickness: 1.0,
+    gtaoSamples: 16,
 
     // Sepia Tone
     sepiaEnabled: false,
@@ -133,10 +152,12 @@ export const Config = {
     // RGB Shift
     rgbShiftEnabled: false,
     rgbShiftAmount: 0.005,
+    rgbShiftAngle: 0,
 
     // Dot Screen (Halftone)
     dotScreenEnabled: false,
     dotScreenScale: 1.0,
+    dotScreenAngle: 1.57,
 
     // Sobel Edge Detection
     sobelEnabled: false,
@@ -272,22 +293,25 @@ export const Config = {
     scooterBanking: 0.18,
 
     // Water Settings
-    waterColor: 0x1a8ccc,
-    waterOpacity: 0.758,
-    waterScale: 3.0057,
-    waterFrequency1: 8.029,
-    waterFrequency2: 100.0,
-    waterFrequency3: 18.6,
-    waterSpeed1: 2.46,
-    waterSpeed2: -3.27,
-    waterSpeed3: 2.46,
-    waterDistortion: 1.0,
-    waterShimmerIntensity: 0.059,
-    waterShimmerThreshold: -0.322,
-    waterShimmerSoftness: 0.796,
-    waterFoamIntensity: 0.071, // New setting for foam
-    waterFoamRange: 0.55,     // New setting for foam range
+    waterColor: 944492,
+    waterOpacity: 1,
+    waterScale: 0.75,
+    waterFrequency1: 7.6,
+    waterFrequency2: 8,
+    waterFrequency3: 10.1,
+    waterSpeed1: 1.15,
+    waterSpeed2: -0.899999999999999,
+    waterSpeed3: 2.65,
+    waterDistortion: 0.63,
+    waterShimmerIntensity: 0.34,
+    waterShimmerThreshold: 0.39,
+    waterShimmerSoftness: 0.321,
+    waterFoamIntensity: 0.8,
+    waterFoamRange: 1.081,
+    waterRoughness: 0.05,
+    waterMetalness: 0,
+    waterWaveStrength: 1.8,
+    waterReflectionStrength: 0.22,
 
     showFPS: true,                  // Show FPS counter
 };
-
