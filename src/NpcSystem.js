@@ -11,18 +11,9 @@ import { toonFromStandard, toonMaterial } from './ToonStyle.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CITY } from './CityGenerator.js';
 import { Config } from './Config.js';
+import { Chatter, pickArchetype, ARCHETYPES, BUMPS as BUMP_LINES, WINDOW, PHONE, BENCH, CROSSING, pickConversation } from './NpcChatter.js';
 
 const COLORS = ['#4caf50', '#8bc34a', '#2e9a52', '#ffb74d', '#ff8a65', '#ba68c8', '#4fc3f7', '#f06292', '#ffd54f', '#7986cb', '#a1887f', '#26a69a'];
-const LINES = [
-    'Where is my noodles order?!', 'Hop hop hop!', 'Anyone seen a fly around here?', 'Order #42 is late AGAIN...',
-    'Traffic is wild today', 'I could eat a whole pizza', 'Ribbit.', 'Lapar la...', 'Nasi lemak, best breakfast',
-    'Did you see that frog swinging?!', 'Mmm, smells like curry', 'My tadpoles want boba', 'Rain later? hope not',
-    'Free Wi-Fi at the plaza!', 'Croak croak', 'Which way to the beach?', 'Dim sum after work?', 'So many delivery frogs lately',
-    'Teh tarik kurang manis please', 'I left my umbrella at home', 'Watch out for the bus!', 'Skate park is open!',
-    'Tired... long day', 'Ooh, donuts', 'This city never sleeps', 'Satay smells amazing',
-];
-const GREETINGS = ['Hey, delivery frog!', 'Got my food?', 'Nice tongue!', 'Hi there!', 'Selamat petang!', 'Ribbit! Hello!', 'Careful on the road!'];
-const BUMPS = ['Oi! Watch it!', 'Hey!', 'Ouch, my toes', 'Excuse YOU', 'Rude!'];
 const OUCH = ['OWW!', 'Hey!! What was that for?!', 'Aduh!', 'My spine!', 'I\'m telling my mum!', 'Not cool, frog!', 'WAAAH', 'Ribbit... ow'];
 const HIT_BY_CAR = ['WATCH THE ROAD!', 'Ouchhh!', 'Who taught you to drive?!', 'AAAAH'];
 const FLEE = ['AAAAH!', 'Psycho frog!', 'Run!!', 'Somebody help!', 'Not today!', 'Lari!!', 'Mama!'];
@@ -33,10 +24,6 @@ const REPORT = ['📞 Hello, police?!', '📞 A crazy frog is kicking people!', 
 const AMBULANCE = ['📞 Ambulance, please!', 'Call 999!', 'Is he okay?!', 'Oh no!!'];
 const FIGHT = ['Pick on someone your size!', 'Oh, you want some?!', 'You\'re done, frog!', 'Come here!', 'That\'s my friend!'];
 const SHOVE = ['Take that!', 'Hah!', 'How you like it?!', 'Hiyaa!'];
-const RAIN_LINES = ['Ugh, I forgot my umbrella!', 'Frogs LOVE rain, actually.', 'Puddle party!', 'My socks are soaked...', 'Perfect weather. Ribbit.'];
-const STORM_LINES = ['Did you hear that thunder?!', "Get inside, it's nasty out!", 'Is it safe to hop in this?', 'The sky is SO angry today.'];
-const FOG_LINES = ["I can't see a thing!", 'Spooky fog today...', 'Where did the city go?', 'Is that you, Kevin?'];
-const NIGHT_LINES = ['Late-night snack run?', 'The city looks pretty at night.', 'Who orders food at this hour?', "Can't sleep. Too many mosquitoes.", 'Night shift again...'];
 const THUNDER_LINES = ['WAH!', 'Eek! Thunder!', 'That was close!', 'Mama!!', '*hides*'];
 const DRIVER_SHOUT = ['Come back here!', 'Pay for the dent!', 'You owe me a paint job!', 'I\'m gonna flatten you!', 'Do you know what that car cost?!', 'Vandal!!'];
 const DRIVER_DONE = ['And stay away from my car!', 'Hmph. Lesson learned.', 'Next time it\'s the bumper, frog.'];
@@ -174,10 +161,15 @@ class Npc {
         b.wakeUp?.();
     }
 
+    // Corner of a block's sidewalk ring on this frog's own lane: walkers
+    // going one way keep to the inside, the other way to the outside, with
+    // a little personal jitter, so they don't walk single-file into each other.
     corner(block, k) {
         const [sx, sz] = CORNERS[(k + 4) % 4];
-        return new THREE.Vector3(block.x + sx * LOOP_HALF, WALK_Y, block.z + sz * LOOP_HALF);
+        const lane = this.laneFor ? this.laneFor() : LOOP_HALF;
+        return new THREE.Vector3(block.x + sx * lane, WALK_Y, block.z + sz * lane);
     }
+    laneFor() { return (this.dir === 1 ? 19.45 : 20.15) + (this.laneJitter || 0); }
 
     spawn(block) {
         this.block = block;
@@ -190,7 +182,12 @@ class Npc {
         this.body.velocity.set(0, 0, 0);
         this.target.copy(to);
         this.mode = 'loop';
-        this.speed = 1.3 + Math.random() * 1.2;
+        this.archetype = pickArchetype();
+        const [s0, s1] = ARCHETYPES[this.archetype].speed;
+        this.speed = s0 + Math.random() * (s1 - s0);
+        this.laneJitter = (Math.random() - .5) * .3;
+        this.crossing = null; this.activity = null; this.convo = null; this.convoCooldown = 4 + Math.random() * 16;
+        this.lastShop = null; this.waitTime = 0;
         this.pause = Math.random() < 0.3 ? 1 + Math.random() * 3 : 0;
         this.chatIn = 3 + Math.random() * 18;
         this.greetedAt = -Infinity;
@@ -388,19 +385,33 @@ class Npc {
     pickNextTarget() {
         const r = Math.random();
         const here = this.body.position;
-        if (r < 0.15) {
-            // Cross the street from this corner to the facing corner of the next block.
+        if (r < 0.25) {
+            // Cross the street from this corner to the facing corner of the
+            // next block, along the crosswalk. First wait at the curb.
             const [sx, sz] = CORNERS[this.cornerIndex];
             const horizontal = Math.random() < 0.5;
             const di = horizontal ? sx : 0, dj = horizontal ? 0 : sz;
             const next = this.system.blockAt(this.block.i + di, this.block.j + dj);
             if (next) {
                 const k = CORNERS.findIndex(([cx, cz]) => cx === (horizontal ? -sx : sx) && cz === (horizontal ? sz : -sz));
-                this.block = next; this.cornerIndex = k; this.mode = 'cross';
-                this.target.copy(this.corner(next, k));
+                const here = this.corner(this.block, this.cornerIndex);
+                this.crossing = {
+                    next, k, to: this.corner(next, k),
+                    // Moving along x crosses a north-south road (and vice versa).
+                    roadAxis: horizontal ? 'ns' : 'ew',
+                    road: horizontal ? this.block.x + sx * CITY.pitch / 2 : this.block.z + sz * CITY.pitch / 2,
+                    line: horizontal ? here.z : here.x,
+                    node: [this.block.x + sx * CITY.pitch / 2, this.block.z + sz * CITY.pitch / 2],
+                };
+                this.mode = 'waitCross'; this.waitTime = 0; this.checkIn = 0;
+                this.target.copy(here);
+                if (Math.random() < .2) this.sayAmbient(CROSSING);
                 return;
             }
         }
+        // Little things to do at a corner: check the phone, or sit on a bench.
+        if (r < 0.33) { this.pause = 3 + Math.random() * 3; this.sayAmbient(PHONE); }
+        else if (r < 0.43 && this.goSit()) return;
         if (r < 0.27) {
             // Wander: a nearby spot on this block's sidewalk band.
             const a = this.corner(this.block, this.cornerIndex), b = this.corner(this.block, this.cornerIndex + this.dir);
@@ -415,6 +426,62 @@ class Npc {
         this.target.copy(this.corner(this.block, this.cornerIndex));
         this.mode = 'loop';
         void here;
+    }
+
+    // Speak, unless the street near the player is already full of bubbles.
+    sayAmbient(lines, stop = false) {
+        const near = this.chat.visible;
+        if (!this.system.chatter.allow(near)) return false;
+        this.say(Array.isArray(lines) ? this.system.chatter.choose(lines) : lines, stop);
+        return true;
+    }
+
+    // Sit on a free bench on this block (plaza, park, promenade).
+    goSit() {
+        const p = this.body.position;
+        let best = null, bestD = 18 * 18;
+        for (const b of this.system.world.city?.benchSpots || []) {
+            if (b.taken) continue;
+            const d = (b.x - p.x) ** 2 + (b.z - p.z) ** 2;
+            if (d < bestD) { bestD = d; best = b; }
+        }
+        if (!best) return false;
+        best.taken = this;
+        this.activity = { type: 'bench', bench: best, time: 0, duration: 7 + Math.random() * 9 };
+        this.mode = 'toBench';
+        this.target.set(best.x + Math.sin(best.rot) * .55, WALK_Y, best.z + Math.cos(best.rot) * .55);
+        return true;
+    }
+
+    leaveActivity() {
+        if (this.activity?.bench?.taken === this) this.activity.bench.taken = null;
+        this.activity = null;
+        this.sitting = false;
+        if (this.mode === 'toBench' || this.mode === 'sit' || this.mode === 'window') this.headBackToSidewalk();
+    }
+
+    // Shop and restaurant windows along the way: stop and have a look.
+    checkWindows() {
+        const p = this.body.position;
+        for (const s of this.system.shopsNear(p)) {
+            if (s === this.lastShop) continue;
+            if ((s.door.x - p.x) ** 2 + (s.door.z - p.z) ** 2 > 2.2 * 2.2) continue;
+            this.lastShop = s;
+            if (Math.random() > .35) return;
+            this.activity = { type: 'window', shop: s, time: 0, duration: 3 + Math.random() * 4 };
+            this.mode = 'window';
+            this.target.copy(p);
+            if (Math.random() < .7) this.sayAmbient(WINDOW[s.food ? 'food' : 'shop']);
+            return;
+        }
+    }
+
+    endConvo() {
+        const c = this.convo;
+        if (!c) return;
+        this.convo = null; this.convoCooldown = 45 + Math.random() * 40;
+        if (c.partner?.convo?.partner === this) c.partner.endConvo();
+        this.pause = Math.max(this.pause, .4);
     }
 
     // After landing somewhere odd: head for the closest point of our block's
@@ -455,6 +522,7 @@ class Npc {
         this.knocked = { axis: new THREE.Vector3(flat.z, 0, -flat.x), angle: 0, spin: 10 + 6 * k, time: 0, landed: false, still: 0, ko };
         this.reaction = null; this.pendingReaction = null;
         this.pause = 0;
+        this.endConvo?.(); this.leaveActivity?.();
         const lines = line || OUCH;
         if (!ko) this.say(lines[Math.floor(Math.random() * lines.length)], false);
         this.system.world.particles?.spawnPunchImpact?.(this.mesh.position, flat);
@@ -644,19 +712,80 @@ class Npc {
             this.headBackToSidewalk();
         }
         this.squash = 1;
+        this.sitting = false;
         this.speedNow = this.speed;
+        this.convoCooldown -= dt;
         const toX = this.target.x - p.x, toZ = this.target.z - p.z;
         const dist = Math.hypot(toX, toZ);
         let vx = 0, vz = 0;
-        if (this.pause > 0) this.pause -= dt;
-        else if (dist < 0.7) {
-            if (this.mode !== 'return' && Math.random() < 0.18) this.pause = 1 + Math.random() * 3;
-            if (this.mode === 'return') { this.mode = 'loop'; this.target.copy(this.corner(this.block, this.cornerIndex)); }
-            else this.pickNextTarget();
+        if (this.convo) {
+            // Chatting with another frog: stand still, face them.
+            const q = this.convo.partner.body.position;
+            const gx = q.x - p.x, gz = q.z - p.z, gd = Math.hypot(gx, gz);
+            if (gd > 1.7) { vx = gx / gd * 1.2; vz = gz / gd * 1.2; } // step closer to talk
+            this.faceTowards(Math.atan2(gx, gz), dt);
+            if (!this.convo.partner.active || this.convo.partner.convo?.partner !== this) this.endConvo();
+        } else if (this.mode === 'waitCross') {
+            // At the curb: wait for the walk phase / a gap in traffic.
+            const c = this.crossing;
+            if (dist > .4) { vx = toX / dist * this.speed; vz = toZ / dist * this.speed; }
+            else this.faceTowards(Math.atan2(c.to.x - p.x, c.to.z - p.z), dt);
+            this.waitTime += dt; this.checkIn -= dt;
+            if (this.checkIn <= 0) {
+                this.checkIn = .25;
+                if (this.system.canCross(c)) {
+                    this.block = c.next; this.cornerIndex = c.k; this.mode = 'cross';
+                    this.target.copy(c.to);
+                } else if (this.waitTime > 18) { // give up, walk on
+                    this.crossing = null; this.mode = 'loop';
+                    this.cornerIndex = (this.cornerIndex + this.dir + 4) % 4;
+                    this.target.copy(this.corner(this.block, this.cornerIndex));
+                }
+            }
+        } else if (this.mode === 'sit') {
+            const a = this.activity;
+            a.time += dt;
+            this.sitting = true;
+            this.faceTowards(a.bench.rot, dt);
+            if (a.time > a.duration) this.leaveActivity();
+        } else if (this.mode === 'window') {
+            const a = this.activity;
+            a.time += dt;
+            this.faceTowards(Math.atan2(a.shop.door.x - p.x, a.shop.door.z - p.z), dt);
+            if (a.time > a.duration) { this.activity = null; this.mode = 'loop'; this.target.copy(this.corner(this.block, this.cornerIndex)); }
+        } else if (this.pause > 0) this.pause -= dt;
+        else if (dist < (this.mode === 'toBench' ? .35 : .7)) {
+            if (this.mode === 'toBench') { this.mode = 'sit'; if (Math.random() < .35) this.sayAmbient(BENCH); }
+            else if (this.mode === 'return') { this.mode = 'loop'; this.target.copy(this.corner(this.block, this.cornerIndex)); }
+            else { this.crossing = null; if (Math.random() < 0.12) this.pause = 1 + Math.random() * 2; this.pickNextTarget(); }
         } else {
-            const hurry = 1 + (this.system.world.environment?.state?.rain || 0) * .6; // dash through the rain
+            const hurry = (1 + (this.system.world.environment?.state?.rain || 0) * .6) * (this.mode === 'cross' ? 1.45 : 1); // dash through rain / across the road
             vx = toX / dist * this.speed * hurry; vz = toZ / dist * this.speed * hurry;
             this.speedNow = this.speed * hurry;
+            if (this.mode === 'loop') { this.windowCheck = (this.windowCheck || 0) - dt; if (this.windowCheck <= 0) { this.windowCheck = .3; this.checkWindows(); } }
+        }
+        // Personal space: steer away from frogs (and you) that are too close,
+        // and sidestep to the right when someone comes the other way.
+        if (vx || vz) {
+            const sp = Math.hypot(vx, vz), fx = vx / sp, fz = vz / sp;
+            let ax = 0, az = 0;
+            const others = this.system.all;
+            for (let i = 0; i < others.length; i++) {
+                const o = others[i];
+                if (o === this || !o.active) continue;
+                const q = o.body.position, dx = p.x - q.x, dz = p.z - q.z, d2 = dx * dx + dz * dz;
+                if (d2 > 9 || d2 < 1e-6) continue;
+                const d = Math.sqrt(d2);
+                if (d < 1.5) { const k = (1.5 - d) / 1.5; ax += dx / d * k * 2.2; az += dz / d * k * 2.2; }
+                // Oncoming in front of us: drift right (right of forward = (-fz, fx)).
+                const ahead = -(dx * fx + dz * fz);
+                if (ahead > 0 && ahead < 3 && Math.abs(dx * fz - dz * fx) < .9 && (o.body.velocity.x * fx + o.body.velocity.z * fz) < -.3) { ax += -fz * .9; az += fx * .9; }
+            }
+            const pl = this.system.playerPosition();
+            { const dx = p.x - pl.x, dz = p.z - pl.z, d = Math.hypot(dx, dz); if (d < 1.4 && d > 1e-3) { const k = (1.4 - d) / 1.4; ax += dx / d * k * 2; az += dz / d * k * 2; } }
+            vx += ax; vz += az;
+            const s2 = Math.hypot(vx, vz), cap = sp * 1.25;
+            if (s2 > cap) { vx *= cap / s2; vz *= cap / s2; }
         }
         if (this.dynamic) {
             const k = Math.min(1, dt * 10);
@@ -669,9 +798,12 @@ class Npc {
         if (this.moving) this.faceTowards(Math.atan2(vx, vz), dt);
         // Blocked (wall, parked car...)? Try the other way round the block.
         this.stuckTimer += dt;
+        if (this.mode === 'waitCross' || this.mode === 'sit' || this.mode === 'window' || this.convo) { this.stuckTimer = 0; this.stuckFrom.copy(p); }
         if (this.stuckTimer > 1.6) {
             const moved = Math.hypot(p.x - this.stuckFrom.x, p.z - this.stuckFrom.z);
             if (this.moving && moved < 0.5) {
+                if (this.mode === 'toBench') this.leaveActivity();
+                this.crossing = null;
                 this.dir *= -1;
                 this.cornerIndex = (this.cornerIndex + this.dir + 4) % 4;
                 this.target.copy(this.corner(this.block, this.cornerIndex));
@@ -700,7 +832,8 @@ class Npc {
         if (this.moving && !tumbling) this.phase += dt * (this.speedNow || this.speed) * 4.5;
         const hop = this.moving && !tumbling ? Math.abs(Math.sin(this.phase)) * 0.18 : 0;
         this.bodyGroup.position.y = THREE.MathUtils.lerp(this.bodyGroup.position.y, hop, Math.min(1, dt * 12));
-        this.bodyGroup.scale.y = THREE.MathUtils.lerp(this.bodyGroup.scale.y, this.squash ?? 1, Math.min(1, dt * 14));
+        this.bodyGroup.scale.y = THREE.MathUtils.lerp(this.bodyGroup.scale.y, this.sitting ? .82 : this.squash ?? 1, Math.min(1, dt * 14));
+        if (this.sitting) this.bodyGroup.position.y = .14; // on the bench seat
         if (this.hopAttack > 0) { this.hopAttack -= dt; this.bodyGroup.position.y += Math.sin(this.hopAttack / .25 * Math.PI) * .4; }
         this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw ?? 0);
         const lying = this.knocked || this.down;
@@ -748,12 +881,17 @@ class Npc {
         if (this.knocked || this.down || this.reaction || this.pendingReaction) return;
         // Greet the player when they hop close; complain when bumped.
         const now = performance.now();
-        if (dist2 < 1.4 && now - this.greetedAt > 4000) { this.greetedAt = now; this.say(BUMPS[Math.floor(Math.random() * BUMPS.length)]); return; }
-        if (dist2 < 25 && now - this.greetedAt > 25000) { this.greetedAt = now; this.say(GREETINGS[Math.floor(Math.random() * GREETINGS.length)]); return; }
+        if (this.convo) return; // talking with someone else
+        if (dist2 < 1.4 && now - this.greetedAt > 4000) { this.greetedAt = now; this.say(this.system.chatter.choose(BUMP_LINES), false); return; }
+        if (dist2 < 25 && now - this.greetedAt > 30000) {
+            this.greetedAt = now;
+            if (this.system.chatter.allow(true)) this.say(this.system.chatter.greet(this.system.context(this)), false);
+            return;
+        }
         this.chatIn -= dt;
         if (this.chatIn <= 0) {
-            this.chatIn = 10 + Math.random() * 22;
-            if (dist2 < 60 * 60) this.say(this.system.chatterLine());
+            this.chatIn = 14 + Math.random() * 26;
+            if (dist2 < 60 * 60 && this.mode !== 'waitCross') this.sayAmbient(this.system.chatter.ambient(this.system.context(this), this.archetype));
         }
     }
 }
@@ -775,6 +913,9 @@ export class NpcSystem {
         this.cops = [];
         this.all = [...this.npcs];
         this.checkTimer = 0;
+        this.chatter = new Chatter();
+        this.convoTimer = 1;
+        this.ctxTimer = 0;
     }
 
     spawnCop(position) {
@@ -873,16 +1014,104 @@ export class NpcSystem {
         return hits.length > 0;
     }
 
-    // Small talk that fits the weather and the time of day.
-    chatterLine() {
-        const s = this.world.environment?.state, r = Math.random();
-        if (s) {
-            if (s.storm > .5 && r < .6) return pick(STORM_LINES);
-            if (s.rain > .3 && r < .55) return pick(RAIN_LINES);
-            if (s.fog > .5 && r < .5) return pick(FOG_LINES);
-            if (s.daylight < .3 && r < .4) return pick(NIGHT_LINES);
+    // Shared facts for the bark rules (refreshed a few times a second).
+    worldContext() {
+        const now = performance.now();
+        if (this._ctx && now - this.ctxTimer < 300) return this._ctx;
+        this.ctxTimer = now;
+        const s = this.world.environment?.state || {};
+        const frog = this.world.localFrog, pp = this.playerPosition();
+        const wanted = (this.world.wanted?.level || 0) > 0;
+        const copsNear = (this.world.traffic?.vehicles || []).some(v => v.active && v.police?.chasing && Math.hypot(v.pos.x - pp.x, v.pos.z - pp.z) < 60);
+        this._ctx = {
+            rain: s.rain || 0, storm: s.storm || 0, fog: s.fog || 0, hour: s.hour ?? 12,
+            playerWanted: wanted, copsNear,
+            playerOnScooter: !!frog?.isRidingScooter,
+            playerHurt: !!frog && frog.health < (Config.maxHealth || 200) * .4,
+            playerSwinging: !!frog && (frog.isSwinging || frog.tongue?.state === 'attached'),
+        };
+        return this._ctx;
+    }
+
+    // Per-frog context: the world facts plus where this frog is.
+    context(npc) {
+        const c = Object.create(this.worldContext());
+        const p = npc.body.position, city = this.world.city;
+        c.place = p.z > CITY.shoreZ ? 'beach' : city?.blockKind?.(Math.round(p.x / CITY.pitch), Math.round(p.z / CITY.pitch)) || 'houses';
+        c.nearFood = this.shopsNear(p).some(s => s.food && (s.door.x - p.x) ** 2 + (s.door.z - p.z) ** 2 < 10 * 10);
+        return c;
+    }
+
+    // Restaurants and shops indexed by block for quick "what's near me".
+    shopsNear(p) {
+        if (!this._shopIndex) {
+            this._shopIndex = new Map();
+            const city = this.world.city;
+            for (const [list, food] of [[city?.restaurants || [], true], [city?.shops || [], false]]) {
+                for (const s of list) {
+                    const key = s.block[0] + ',' + s.block[1];
+                    if (!this._shopIndex.has(key)) this._shopIndex.set(key, []);
+                    this._shopIndex.get(key).push({ door: s.door, food, name: s.name });
+                }
+            }
         }
-        return pick(LINES);
+        return this._shopIndex.get(Math.round(p.x / CITY.pitch) + ',' + Math.round(p.z / CITY.pitch)) || [];
+    }
+
+    // May a pedestrian start crossing here? Crossings with traffic lights:
+    // only in the walk window (cars on that road just got red). Others:
+    // wait for a gap - nothing on the crosswalk, nothing close and coming.
+    canCross(c) {
+        const T = this.world.traffic;
+        if (!T) return true;
+        const ix = T.xs.findIndex(x => Math.abs(x - c.node[0]) < 1), iz = T.zs.findIndex(z => Math.abs(z - c.node[1]) < 1);
+        const signal = T.signals?.get(ix + ',' + iz);
+        if (signal) {
+            const t = (performance.now() / 1000 + signal.offset) % 20;
+            if (c.roadAxis === 'ns' ? !(t >= 9.6 && t < 13.5) : !(t >= 19.6 || t < 3.5)) return false;
+        }
+        for (const v of T.vehicles) {
+            if (!v.active) continue;
+            const along = c.roadAxis === 'ns' ? v.pos.z : v.pos.x, across = c.roadAxis === 'ns' ? v.pos.x : v.pos.z;
+            const heading = c.roadAxis === 'ns' ? v.fwd.z : v.fwd.x;
+            if (Math.abs(across - c.road) > 8.5) continue; // not on the road we're crossing
+            const d = c.line - along;
+            if (Math.abs(d) < 4.5) return false; // on the crosswalk
+            if (Math.sign(d) === Math.sign(heading) && Math.abs(d) < 6 + v.speed * 2.2) return false; // coming our way
+        }
+        return true;
+    }
+
+    // Now and then two idle frogs near each other stop for a quick chat.
+    updateConversations(dt) {
+        this.convoTimer -= dt;
+        if (this.convoTimer <= 0) {
+            this.convoTimer = 1;
+            const idle = this.npcs.filter(n => n.active && n.chat.visible && !n.convo && n.convoCooldown <= 0 && !n.knocked && !n.down && !n.reaction && !n.pendingReaction
+                && (n.mode === 'loop' || n.mode === 'wander' || n.mode === 'window' || n.mode === 'waitCross'));
+            for (let i = 0; i < idle.length; i++) for (let j = i + 1; j < idle.length; j++) {
+                const a = idle[i], b = idle[j];
+                if (a.convo || b.convo) continue;
+                const pa = a.body.position, pb = b.body.position;
+                if ((pa.x - pb.x) ** 2 + (pa.z - pb.z) ** 2 > 4 * 4 || Math.random() > .5) continue;
+                const script = pickConversation(this.context(a));
+                const talk = { script, index: 0, next: .4, speakers: [a, b] };
+                a.convo = { partner: b, talk }; b.convo = { partner: a, talk };
+                a.pause = b.pause = 0;
+            }
+        }
+        // Advance each conversation: one line every couple of seconds.
+        for (const n of this.npcs) {
+            const c = n.convo;
+            if (!c || c.talk.speakers[0] !== n) continue;
+            const t = c.talk;
+            t.next -= dt;
+            if (t.next > 0) continue;
+            if (t.index >= t.script.lines.length) { n.endConvo(); continue; }
+            const [who, line] = t.script.lines[t.index++];
+            t.speakers[who].say(line, false);
+            t.next = 1.6 + line.length * .045;
+        }
     }
 
     // A thunderclap: frogs nearby jump out of their skin.
@@ -947,6 +1176,7 @@ export class NpcSystem {
         if (recycle) this.checkTimer = 0.5;
         for (const cop of this.cops) if (cop.active) cop.update(dt, player);
         for (const d of this.drivers || []) if (d.active) d.update(dt, player);
+        this.updateConversations(dt);
         for (const npc of this.npcs) {
             npc.buildModel();
             if (!npc.active) { npc.spawn(this.pickBlock(player, 0, keep * 0.8)); continue; }

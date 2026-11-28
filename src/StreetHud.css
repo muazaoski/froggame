@@ -355,10 +355,10 @@ body.spectator-mode #wanted-stars { display: none; }
     100% { opacity: 0; transform: translate(-50%, -50%) rotate(-4deg) scale(.95); }
 }
 
-/* ---------- radar (minimap) + health, bottom-left ---------- */
+/* ---------- radar (minimap) + health, top-left ---------- */
+:root { --radar: 176px; }
 #radar {
-    --radar: 176px;
-    position: fixed; left: 18px; bottom: 18px; z-index: 1150;
+    position: fixed; left: 16px; top: 16px; z-index: 1150;
     display: flex; flex-direction: column; align-items: flex-start; gap: 14px;
     pointer-events: none; user-select: none; -webkit-user-select: none;
 }
@@ -446,12 +446,12 @@ body.spectator-mode #radar { display: none; }
 #police-banner.wasted { color: #ff5a5a; }
 
 /* ---------- HUD layout ----------
-   top-left: level card, chat under it
+   top-left: radar + health, with the level card and chat to its right
    top-right: weather, music, settings; wanted stars below
    right edge: social buttons (column)
-   bottom-left: radar + health; bottom-centre: hotbar; bottom-right: controls, fps */
-#level-display { position: fixed !important; top: 16px !important; left: 16px !important; right: auto !important; bottom: auto !important; transform: none !important; }
-#chat-panel { top: 68px !important; left: 16px !important; bottom: auto !important; }
+   bottom-centre: hotbar; bottom-right: controls, fps */
+#level-display { position: fixed !important; top: 16px !important; left: calc(var(--radar) + 44px) !important; right: auto !important; bottom: auto !important; transform: none !important; }
+#chat-panel { top: 70px !important; left: calc(var(--radar) + 44px) !important; bottom: auto !important; }
 #settings-btn { position: fixed !important; top: 16px !important; right: 16px !important; left: auto !important; }
 #music-btn { position: fixed !important; top: 16px !important; right: 70px !important; left: auto !important; }
 #world-weather { top: 20px !important; right: 126px !important; }
@@ -464,25 +464,27 @@ body.spectator-mode #radar { display: none; }
 .bottom-left-buttons .bottom-btn { width: 44px !important; height: 44px !important; font-size: 19px !important; }
 
 @media (max-width: 1180px) {
-    #radar { --radar: 150px; }
+    :root { --radar: 150px; }
     /* Controls/Dismount sit above the hotbar row instead of beside it */
     #controls-hud { bottom: 100px !important; }
 }
-@media (max-width: 960px) { #radar { --radar: 128px; gap: 12px; } #health-hud .hp-track { height: 20px; } }
+@media (max-width: 960px) { :root { --radar: 128px; } #radar { gap: 12px; } #health-hud .hp-track { height: 20px; } }
 @media (max-width: 760px) {
-    /* the hotbar spans the bottom: radar moves to the top-left */
-    #radar { --radar: 96px; top: 64px; bottom: auto; left: 10px; gap: 10px; }
+    :root { --radar: 96px; }
+    #radar { top: 10px; left: 10px; gap: 10px; }
+    #level-display { top: 10px !important; left: calc(var(--radar) + 34px) !important; }
     #radar .radar-north { width: 18px; height: 18px; font-size: 9px; }
     #radar .radar-place { font-size: 9px; padding: 1px 6px; }
     #health-hud .hp-badge { width: 28px; height: 28px; margin-right: -12px; }
     #health-hud .hp-track { height: 18px; }
     #health-hud .hp-num { font-size: 12px; }
-    #chat-panel { top: 230px !important; }
+    #chat-panel { top: 60px !important; left: calc(var(--radar) + 34px) !important; width: min(240px, calc(100vw - var(--radar) - 60px)) !important; }
     #world-weather { top: 66px !important; right: 12px !important; }
     #wanted-stars { top: 110px !important; }
     .bottom-left-buttons { right: 10px !important; }
 }
 body:has(#mobile-controls.visible) #radar { top: 124px; }
+body:has(#mobile-controls.visible) #chat-panel { top: 124px !important; }
 @media (max-width: 760px) {
     /* bottom-left is free once the radar moves up: controls button lives there */
     #controls-hud { left: 10px !important; right: auto !important; bottom: 16px !important; }

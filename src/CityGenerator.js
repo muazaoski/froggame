@@ -802,6 +802,7 @@ export class CityGenerator {
 
     bench(x, z, rot, color = P.wood) {
         const c = Math.cos(rot), s = Math.sin(rot);
+        (this.benchSpots ||= []).push({ x, z, rot, taken: null });
         this.batches.detail.add(x, .55, z, 2.4, .16, .8, color, rot);
         this.batches.detail.add(x - s * .38, 1, z - c * .38, 2.4, .7, .12, color, rot);
         for (const k of [-1, 1]) this.batches.detail.add(x + c * k * 1, .28, z - s * k * 1, .12, .55, .7, P.ink, rot);
