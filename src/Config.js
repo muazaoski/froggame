@@ -51,7 +51,13 @@ export const Config = {
     trafficCount: 26,         // vehicles driving around the player
     trafficRadius: 190,
 
-    bloodEnabled: true,       // cartoon blood (Settings toggle, remembered per browser)
+    bloodEnabled: true,
+    healthRegenDelay: 6,      // seconds without damage before you heal
+    healthRegenRate: 7,       // health per second while healing
+    fallDamageSpeed: 32,      // landing faster than this hurts (big drops only)
+    npcHealth: 100,
+    copHealth: 140,
+    npcDownTime: 12,          // seconds a knocked-out frog stays down before being cleared       // cartoon blood (Settings toggle, remembered per browser)
 
     // Police (GTA-style wanted system)
     policeMaxCars: 5,         // one cruiser per wanted star

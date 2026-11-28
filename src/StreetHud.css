@@ -355,3 +355,38 @@ body.spectator-mode #wanted-stars { display: none; }
     80% { opacity: 1; }
     100% { opacity: 0; transform: translate(-50%, -50%) rotate(-4deg) scale(.95); }
 }
+
+/* ---------- health hearts (above the hotbar) ---------- */
+#health-hearts {
+    position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%) translateX(-118px);
+    z-index: 1150; display: flex; gap: 1px; pointer-events: none;
+}
+body.spectator-mode #health-hearts { display: none; }
+#health-hearts .heart {
+    position: relative; width: 20px; height: 18px; display: inline-block;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 18'%3E%3Cpath d='M10 17 1.6 8.8A5 5 0 0 1 10 3a5 5 0 0 1 8.4 5.8Z'/%3E%3C/svg%3E") center/contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 18'%3E%3Cpath d='M10 17 1.6 8.8A5 5 0 0 1 10 3a5 5 0 0 1 8.4 5.8Z'/%3E%3C/svg%3E") center/contain no-repeat;
+    background: var(--ink);
+}
+#health-hearts .heart::before {
+    content: ''; position: absolute; inset: 2.5px; background: #5a5266;
+    -webkit-mask: inherit; mask: inherit;
+}
+#health-hearts .fill {
+    position: absolute; left: 2.5px; top: 2.5px; bottom: 2.5px; width: 100%;
+    max-width: calc(100% - 5px); background: linear-gradient(#ff6b6b, #e0283a 60%);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 18'%3E%3Cpath d='M10 17 1.6 8.8A5 5 0 0 1 10 3a5 5 0 0 1 8.4 5.8Z'/%3E%3C/svg%3E") left/15px 13px no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 18'%3E%3Cpath d='M10 17 1.6 8.8A5 5 0 0 1 10 3a5 5 0 0 1 8.4 5.8Z'/%3E%3C/svg%3E") left/15px 13px no-repeat;
+}
+#health-hearts.hurt { animation: hearts-hurt .35s ease; }
+#health-hearts.low .heart { animation: hearts-low .6s ease-in-out infinite alternate; }
+@keyframes hearts-hurt { 0%, 100% { transform: translateX(-50%) translateX(-118px); } 25% { transform: translateX(-50%) translateX(-122px) translateY(-2px); } 75% { transform: translateX(-50%) translateX(-114px); } }
+@keyframes hearts-low { to { transform: translateY(-2px); } }
+#low-health {
+    position: fixed; inset: 0; z-index: 900; pointer-events: none; opacity: 0;
+    box-shadow: inset 0 0 120px 40px rgba(200, 0, 24, .55); transition: opacity .4s;
+}
+#low-health.show { opacity: 1; animation: low-health 1.1s ease-in-out infinite alternate; }
+@keyframes low-health { from { opacity: .55; } to { opacity: 1; } }
+#police-banner.wasted { color: #ff5a5a; }
+@media (max-width: 760px) { #health-hearts { bottom: 128px; transform: translateX(-50%); } }

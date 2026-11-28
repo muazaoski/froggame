@@ -1390,6 +1390,7 @@ transform - origin: right center;
         this.npcs?.update(dt);
         this.police?.update(dt);
         this.blood?.update(dt);
+        this.updateHealth(dt);
         this.wanted?.update();
         this.traffic?.update(dt);
         this.updateColliderStreaming();
@@ -1617,6 +1618,19 @@ transform - origin: right center;
         try { localStorage.setItem('unfrog-view-distance', String(distance)); } catch { /* storage denied */ }
         this.updateChunkVisibility(true);
         this.environment?.update();
+    }
+
+    // Player health HUD, regeneration and GTA-style WASTED on death.
+    updateHealth(dt) {
+        const frog = this.localFrog;
+        if (!frog) return;
+        frog.regenerate?.(dt);
+        this.healthHud?.update(frog);
+        if (frog.isDead && !this._wasDead) {
+            this.police?.showBanner('WASTED', 'wasted');
+            this.wanted?.clear('wasted');
+        }
+        this._wasDead = frog.isDead;
     }
 
     updateColliderStreaming() {

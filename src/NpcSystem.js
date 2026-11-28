@@ -36,6 +36,7 @@ const CALM = ['...okay, he\'s gone.', 'Phew.', 'Crazy day.', 'Nobody saw nothing
 const COP_SHOUT = ['STOP! POLICE!', 'Freeze, frog!', 'Hands where I can see them!', 'You can\'t hop forever!', 'Pull over! ...oh wait', 'Stop right there!'];
 const COP_ARREST = ['You\'re under arrest!', 'Gotcha!', 'Don\'t make this hard!'];
 const COP_HIT = ['Officer down!', 'Assaulting an officer?!', 'That\'s another charge!', 'Backup! I need backup!'];
+const KO_LINES = ['💫', 'x_x', '...ribbit...'];
 const DAZED = ['...ow.', 'Where am I?', 'Seeing stars...', 'Ugh, my head', 'Okay. Okay. I\'m fine.'];
 const _yAxis = new THREE.Vector3(0, 1, 0), _tq = new THREE.Quaternion();
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -162,6 +163,9 @@ class Npc {
         this.chatIn = 3 + Math.random() * 18;
         this.greetedAt = -Infinity;
         this.knocked = null;
+        this.down = null;
+        this.health = Config.npcHealth;
+        this.lastHurt = 0;
         this.reaction = null;
         this.pendingReaction = null;
         this.grudge = 0;
@@ -184,6 +188,7 @@ class Npc {
         this.body.velocity.set(0, 0, 0);
         this.target.set(pos.x, WALK_Y, pos.z);
         this.mode = 'cop'; this.speed = 6.2; this.pause = .3;
+        this.health = Config.copHealth; this.down = null; this.lastHurt = 0;
         this.knocked = null; this.reaction = null; this.pendingReaction = null;
         this.arrest = 0; this.shoutIn = .2; this.leaving = 0; this.saidArrest = false;
         this.phase = Math.random() * 10; this.yaw = undefined;
@@ -293,19 +298,27 @@ class Npc {
 
     // ---- reactions -------------------------------------------------------------
     // Kicked or run over: becomes a free physics body and flies off.
-    knock(dir, strength = 1, line = null) {
+    knock(dir, strength = 1, line = null, damage = 0) {
+        if (this.down) {
+            // Already out cold: just shove the body.
+            this.body.velocity.x += dir.x * 4; this.body.velocity.z += dir.z * 4; this.body.velocity.y = Math.max(this.body.velocity.y, 3);
+            return false;
+        }
         if (this.knocked && this.knocked.time < .25) return false;
+        this.health -= damage;
+        this.lastHurt = performance.now();
+        const ko = this.health <= 0;
         const flat = new THREE.Vector3(dir.x, 0, dir.z);
         if (flat.lengthSq() < 1e-4) flat.set(Math.random() - .5, 0, Math.random() - .5);
         flat.normalize();
         const k = THREE.MathUtils.clamp(strength, .6, 3);
         this.setDynamic(true);
         this.body.velocity.set(flat.x * 8 * k, 5 + 3 * k, flat.z * 8 * k);
-        this.knocked = { axis: new THREE.Vector3(flat.z, 0, -flat.x), angle: 0, spin: 10 + 6 * k, time: 0, landed: false, still: 0 };
+        this.knocked = { axis: new THREE.Vector3(flat.z, 0, -flat.x), angle: 0, spin: 10 + 6 * k, time: 0, landed: false, still: 0, ko };
         this.reaction = null; this.pendingReaction = null;
         this.pause = 0;
         const lines = line || OUCH;
-        this.say(lines[Math.floor(Math.random() * lines.length)], false);
+        if (!ko) this.say(lines[Math.floor(Math.random() * lines.length)], false);
         this.system.world.particles?.spawnPunchImpact?.(this.mesh.position, flat);
         return true;
     }
@@ -326,7 +339,8 @@ class Npc {
         const grounded = this.touchingGround();
         if (!k.landed && grounded && k.time > .2) {
             k.landed = true;
-            k.target = Math.ceil(k.angle / (Math.PI * 2)) * Math.PI * 2;
+            // Knocked out: come to rest flat on the back instead of upright.
+            k.target = Math.ceil(k.angle / (Math.PI * 2)) * Math.PI * 2 + (k.ko ? Math.PI / 2 : 0);
             this.system.world.particles?.spawnLandingDust?.(this.mesh.position.clone().setY(this.mesh.position.y - .4), 8, this.color);
             this.system.world.blood?.spray(this.mesh.position, new THREE.Vector3(this.body.velocity.x, 0, this.body.velocity.z), .4);
         }
@@ -338,6 +352,14 @@ class Npc {
             k.angle += k.spin * dt;
             k.dripIn = (k.dripIn ?? 0) - dt;
             if (k.time < .8 && k.dripIn <= 0) { k.dripIn = .06; this.system.world.blood?.drip(this.mesh.position); }
+        }
+        if (k.ko && k.landed && k.still > .4) {
+            // Out cold: stays down, dizzy, then gets cleared away (a fresh
+            // frog appears elsewhere later via recycling).
+            this.knocked = null;
+            this.down = { time: 0, axis: k.axis, angle: k.target };
+            this.say(pick(KO_LINES), false);
+            return;
         }
         if (k.landed && k.still > .9 && Math.abs(k.target - k.angle) < .05) {
             // Get up right here, a bit dazed, then walk on from this spot.
@@ -371,7 +393,7 @@ class Npc {
     // ---- witness reactions (GTA "shocking events") ----------------------------
     // Decide how this frog responds to an event it perceived.
     perceive(ev) {
-        if (this.role === 'cop' || this.knocked || this === ev.victim) return;
+        if (this.role === 'cop' || this.knocked || this.down || this === ev.victim) return;
         if (this.reaction && this.reaction.priority >= ev.priority) return;
         const p = this.body.position;
         const d = Math.hypot(p.x - ev.position.x, p.z - ev.position.z);
@@ -539,7 +561,8 @@ class Npc {
         this.bodyGroup.scale.y = THREE.MathUtils.lerp(this.bodyGroup.scale.y, this.squash ?? 1, Math.min(1, dt * 14));
         if (this.hopAttack > 0) { this.hopAttack -= dt; this.bodyGroup.position.y += Math.sin(this.hopAttack / .25 * Math.PI) * .4; }
         this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw ?? 0);
-        if (tumbling) this.mesh.quaternion.premultiply(_tq.setFromAxisAngle(this.knocked.axis, this.knocked.angle));
+        const lying = this.knocked || this.down;
+        if (tumbling && lying) this.mesh.quaternion.premultiply(_tq.setFromAxisAngle(lying.axis, lying.angle));
         for (const leg of this.legs) leg.mesh.rotation.x = leg.base + (this.moving && !tumbling ? Math.sin(this.phase * 2) * 0.45 * leg.side : 0);
     }
 
@@ -548,11 +571,20 @@ class Npc {
         const dx = player.x - p.x, dz = player.z - p.z;
         const dist2 = dx * dx + dz * dz;
         this.setDynamic(this.role === 'cop' || !!this.knocked || dist2 < Config.npcPhysicsRadius * Config.npcPhysicsRadius);
-        if (this.knocked) { this.moving = false; this.updateKnocked(dt); }
+        if (this.down) {
+            this.moving = false;
+            this.down.time += dt;
+            const v = this.body.velocity; v.x *= .9; v.z *= .9;
+            if (this.down.time > Config.npcDownTime) {
+                if (this.role === 'cop') { this.system.removeCop(this); return; }
+                this.spawn(this.system.pickBlock(player, 50, Config.npcRadius * .85));
+                return;
+            }
+        } else if (this.knocked) { this.moving = false; this.updateKnocked(dt); }
         else if (this.role === 'cop') this.copWalk(dt);
         else this.walk(dt);
         if (!this.active) return; // a cop may have clocked out
-        this.syncMesh(dt, !!this.knocked);
+        this.syncMesh(dt, !!this.knocked || !!this.down);
         if (this.role === 'cop') {
             const draw = Math.min(Config.viewDistance, Config.npcDrawDistance);
             this.mesh.visible = dist2 < draw * draw;
@@ -565,7 +597,9 @@ class Npc {
         // CSS2D labels ignore their parent's visibility, so the bubble needs
         // its own distance check (otherwise it shows from across the city).
         this.chat.visible = this.mesh.visible && dist2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
-        if (this.knocked || this.reaction || this.pendingReaction) return;
+        // Slow recovery for frogs that weren't knocked out.
+        if (!this.down && this.health < (this.role === 'cop' ? Config.copHealth : Config.npcHealth) && performance.now() - this.lastHurt > 10000) this.health += 5 * dt;
+        if (this.knocked || this.down || this.reaction || this.pendingReaction) return;
         // Greet the player when they hop close; complain when bumped.
         const now = performance.now();
         if (dist2 < 1.4 && now - this.greetedAt > 4000) { this.greetedAt = now; this.say(BUMPS[Math.floor(Math.random() * BUMPS.length)]); return; }
@@ -640,18 +674,20 @@ export class NpcSystem {
             if (d < radius + .6) {
                 const away = npc.mesh.position.clone().sub(position).setY(0);
                 const dir = direction.clone().setY(0).normalize().multiplyScalar(.7).add(away.normalize().multiplyScalar(.3));
-                if (npc.knock(dir, 1.2)) { hits.push(npc); this.world.blood?.spray(npc.mesh.position, dir, 1); }
+                if (npc.knock(dir, 1.2, null, 32 + Math.random() * 18)) { hits.push(npc); this.world.blood?.spray(npc.mesh.position, dir, npc.health <= 0 ? 1.8 : 1); }
             }
         }
         // Witnesses: a fight broke out here.
         for (const npc of hits) {
+            const knockedOut = npc.health <= 0;
             if (npc.role === 'cop') {
-                // Assaulting an officer: no witness needed, instant extra star.
-                npc.say(pick(COP_HIT), false);
-                this.world.wanted?.report('cop-' + (++eventCounter), 1);
+                // Assaulting an officer: no witness needed, instant extra star(s).
+                if (!knockedOut) npc.say(pick(COP_HIT), false);
+                this.world.wanted?.report('cop-' + (++eventCounter), knockedOut ? 2 : 1);
                 continue;
             }
-            const ev = this.emitEvent({ type: 'melee', position: npc.body.position.clone(), victim: npc, attacker: 'player', severity: 1 });
+            // Knocking someone out is a bigger crime than a scuffle.
+            const ev = this.emitEvent({ type: 'melee', position: npc.body.position.clone(), victim: npc, attacker: 'player', severity: knockedOut ? 2 : 1 });
             npc.victimOf = ev;
         }
         return hits.length > 0;

@@ -222,6 +222,7 @@ export class Frog {
         this.healthBarFill = this.healthBarContainer.querySelector('.health-bar-fill');
         this.healthBar = new CSS2DObject(this.healthBarContainer);
         this.healthBar.position.set(0, 2.0, 0);
+        this.healthBar.visible = false; // own health lives in the HUD; others' is hidden
         this.mesh.add(this.healthBar);
 
         // Damage Toast Container
@@ -659,6 +660,7 @@ export class Frog {
         if (this.onGround && !this.wasOnGround) {
             // Just landed!
             const impactForce = Math.abs(this.lastVelocityY);
+            if (impactForce > Config.fallDamageSpeed && !this.isUnderwater) this.hurt((impactForce - Config.fallDamageSpeed) * 4, 'fall');
             if (this.particles && impactForce > 3) {
                 const landPos = this.mesh.position.clone();
                 landPos.y += Config.vfxGroundOffset;
@@ -2461,10 +2463,27 @@ export class Frog {
         const pos = this.mesh.position;
         this.particles?.spawnPunchImpact?.(pos, dir);
         this.world?.blood?.spray(pos, dir, .5);
+        this.hurt(10 + strength * .8, 'shove');
         this.world?.triggerScreenShake?.(.18, .18);
         this.audio?.playSpatial?.('punch', pos, { volume: .6 });
         this.audio?.playSpatial?.(Math.random() > .5 ? 'grunt1' : 'grunt2', pos, { volume: .6 });
         this.showHitTint?.();
+    }
+
+    // Damage from the world (vehicles, angry frogs, cops, falls). Local only:
+    // dying reports to the server, which respawns us as usual.
+    hurt(amount, source = 'world') {
+        if (!this.isLocal || this.isDead || amount <= 0) return;
+        if (performance.now() < (this.arrestedUntil || 0)) return;
+        this.lastHurtSource = source;
+        this.takeDamage(Math.round(amount), null, false, amount >= 60, null);
+    }
+
+    // Slow regeneration after a few seconds without taking damage.
+    regenerate(dt) {
+        if (!this.isLocal || this.isDead || this.health >= Config.maxHealth) return;
+        if (performance.now() - (this.lastDamageAt || 0) < Config.healthRegenDelay * 1000) return;
+        this.health = Math.min(Config.maxHealth, this.health + Config.healthRegenRate * dt);
     }
 
     isStunned() {
@@ -2481,6 +2500,8 @@ export class Frog {
         const now = performance.now();
         if (now < (this.vehicleHitUntil || 0)) return false;
         this.vehicleHitUntil = now + 650;
+        this.hurt(12 + impactSpeed * 4.2, 'vehicle');
+        if (this.isDead) return true;
         if (this.isRidingScooter && this.currentScooter) this.currentScooter.dismount();
         if (this.tongue.state !== 'idle') this.finishTongue(true);
         const launch = Math.min(impactSpeed, 32);
@@ -2811,6 +2832,7 @@ export class Frog {
         if (this.isDead) return;
 
         this.health -= amount;
+        this.lastDamageAt = performance.now();
 
         // Track last attacker for kill credit
         if (attackerId) {

@@ -85,7 +85,7 @@ export class PoliceSystem {
         const pp = this.world.localFrog.body.position;
         const blockers = this.world.cameraBlockers || [];
         const eyes = [];
-        for (const cop of this.world.npcs?.cops || []) if (cop.active && !cop.knocked) eyes.push(cop.body.position);
+        for (const cop of this.world.npcs?.cops || []) if (cop.active && !cop.knocked && !cop.down) eyes.push(cop.body.position);
         for (const v of cars) if (v.police.chasing) eyes.push(v.pos);
         const range = Config.policeSightRange;
         for (const e of eyes) {

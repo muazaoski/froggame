@@ -437,7 +437,7 @@ export class TrafficSystem {
                 if (!hit) continue;
                 if (v.speed >= 3) {
                     const dir = v.fwd.clone().multiplyScalar(.75).add(hit.normal.clone().setY(0).multiplyScalar(.25));
-                    if (npc.knock(dir, .8 + v.speed / 10, HIT_BY_CAR)) {
+                    if (npc.knock(dir, .8 + v.speed / 10, HIT_BY_CAR, 25 + v.speed * 4)) {
                         this.world.blood?.spray(p, v.fwd, 1.3 + v.speed / 8);
                         v.stunned = 1.4; v.speed *= .35;
                         this.world.npcs?.emitEvent({ type: 'carHit', position: new THREE.Vector3(p.x, p.y, p.z), victim: npc, severity: 1 });
