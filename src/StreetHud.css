@@ -518,7 +518,7 @@ body:not(:has(#mobile-controls.visible)) #controls-help { display: none !importa
    under the HUD. */
 #settings-overlay { z-index: 3000 !important; }
 #settings-panel {
-    width: min(440px, calc(100vw - 32px)) !important; min-width: 0 !important; max-width: none !important;
+    width: min(470px, calc(100vw - 32px)) !important; min-width: 0 !important; max-width: none !important;
     max-height: min(86vh, 780px) !important; overflow-y: auto !important; overscroll-behavior: contain;
     padding: 0 22px 18px !important;
     scrollbar-width: thin; scrollbar-color: var(--ink) transparent;
@@ -581,3 +581,39 @@ body:not(:has(#mobile-controls.visible)) #controls-help { display: none !importa
 }
 #settings-panel .settings-hint { color: var(--ink) !important; opacity: .55; text-align: center; font: 800 12px var(--hud-font) !important; margin-top: 4px; }
 @media (max-width: 420px) { #settings-panel .settings-controls { grid-template-columns: 1fr !important; } }
+
+/* ---------- settings tabs ---------- */
+#settings-panel {
+    display: flex !important; flex-direction: column !important;
+    height: min(600px, 86vh) !important; max-height: none !important; overflow: hidden !important;
+    padding: 0 !important;
+}
+#settings-panel .settings-header { position: static; margin: 0 !important; padding: 16px 20px 12px !important; border-bottom: 0 !important; }
+#settings-panel .settings-tabs {
+    display: flex; gap: 5px; padding: 0 14px 12px; border-bottom: 3px solid var(--ink);
+    overflow-x: auto; scrollbar-width: none;
+}
+#settings-panel .settings-tabs::-webkit-scrollbar { display: none; }
+#settings-panel .settings-tab {
+    flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    padding: 8px 4px; border-radius: 12px; cursor: pointer;
+    background: var(--paper); color: var(--ink); border: 3px solid var(--ink); box-shadow: 2px 2px 0 var(--ink);
+    font: 900 11px/1 var(--hud-font); letter-spacing: .2px; white-space: nowrap; overflow: hidden;
+    transition: transform .08s, box-shadow .08s, background .12s;
+}
+#settings-panel .settings-tab span { font-size: 14px; }
+#settings-panel .settings-tab:hover { background: var(--paper-2); }
+#settings-panel .settings-tab[aria-selected="true"] { background: var(--sun); transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--ink); }
+#settings-panel .settings-tab:focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
+#settings-panel .settings-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 6px; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
+#settings-panel .settings-tabpanel[hidden] { display: none !important; }
+#settings-panel .settings-tabpanel { animation: settings-tab-in .16s ease-out; }
+@keyframes settings-tab-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+#settings-panel .settings-footer { padding: 12px 20px 12px; border-top: 3px solid var(--ink); background: var(--paper-2); }
+#settings-panel .settings-footer .settings-section { margin-bottom: 8px !important; }
+#settings-panel .settings-footer .settings-btn-action { padding: 10px 14px !important; justify-content: center; }
+#settings-panel .settings-footer .settings-hint { margin: 0; }
+@media (max-width: 420px) {
+    #settings-panel .settings-tab { font-size: 0; gap: 0; padding: 8px; flex: 1 0 auto; }
+    #settings-panel .settings-tab span { font-size: 18px; }
+}

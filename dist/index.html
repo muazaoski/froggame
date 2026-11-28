@@ -3500,8 +3500,8 @@
             display: none;
         }
     </style>
-  <script type="module" crossorigin src="/assets/index-CQataiNd.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-DyfRcMhG.css">
+  <script type="module" crossorigin src="/assets/index-XngXXp6_.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-DbHb9F2q.css">
 </head>
 
 <body class="spectator-mode">
@@ -3605,31 +3605,20 @@
                 <div class="settings-title">⚙️ Settings</div>
                 <button class="settings-close" id="settings-close">✕</button>
             </div>
-
+            <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+                <button type="button" role="tab" class="settings-tab" id="settings-tab-game" aria-controls="settings-panel-game" aria-selected="true" tabindex="0"><span aria-hidden="true">🎮</span>Game</button>
+                <button type="button" role="tab" class="settings-tab" id="settings-tab-world" aria-controls="settings-panel-world" aria-selected="false" tabindex="-1"><span aria-hidden="true">🌤️</span>World</button>
+                <button type="button" role="tab" class="settings-tab" id="settings-tab-video" aria-controls="settings-panel-video" aria-selected="false" tabindex="-1"><span aria-hidden="true">🖥️</span>Video</button>
+                <button type="button" role="tab" class="settings-tab" id="settings-tab-sound" aria-controls="settings-panel-sound" aria-selected="false" tabindex="-1"><span aria-hidden="true">🔊</span>Sound</button>
+                <button type="button" role="tab" class="settings-tab" id="settings-tab-controls" aria-controls="settings-panel-controls" aria-selected="false" tabindex="-1"><span aria-hidden="true">⌨️</span>Controls</button>
+            </div>
+            <div class="settings-body">
+            <div class="settings-tabpanel" role="tabpanel" id="settings-panel-game" aria-labelledby="settings-tab-game">
             <div class="settings-section">
                 <button class="settings-btn-action primary" id="btn-respawn">
                     <span class="settings-btn-icon">🔄</span>
                     Respawn Character
                 </button>
-            </div>
-
-            <div class="settings-section">
-                <div class="settings-section-title">Music</div>
-                <div class="volume-slider-container">
-                    <span class="volume-icon" id="volume-icon">🔊</span>
-                    <input type="range" class="volume-slider" id="volume-slider" min="0" max="100" value="20">
-                    <span class="volume-value" id="volume-value">20%</span>
-                </div>
-            </div>
-
-            <div class="settings-section">
-                <div class="settings-section-title">Render distance</div>
-                <div class="view-distance-options" id="view-distance-options" role="radiogroup" aria-label="Render distance">
-                    <button type="button" data-distance="160" role="radio">Short</button>
-                    <button type="button" data-distance="260" role="radio">Normal</button>
-                    <button type="button" data-distance="420" role="radio">Far</button>
-                    <button type="button" data-distance="700" role="radio">Max</button>
-                </div>
             </div>
 
             <div class="settings-section">
@@ -3639,7 +3628,8 @@
                     <button type="button" data-blood="off" role="radio">Off</button>
                 </div>
             </div>
-
+            </div>
+            <div class="settings-tabpanel" role="tabpanel" id="settings-panel-world" aria-labelledby="settings-tab-world" hidden>
             <div class="settings-section">
                 <div class="settings-section-title">Time of day</div>
                 <div class="view-distance-options sky-options" id="time-options" role="radiogroup" aria-label="Time of day">
@@ -3662,7 +3652,35 @@
                     <button type="button" data-weather="fog" role="radio">Fog</button>
                 </div>
             </div>
+            </div>
+            <div class="settings-tabpanel" role="tabpanel" id="settings-panel-video" aria-labelledby="settings-tab-video" hidden>
+            <div class="settings-section">
+                <div class="settings-section-title">Render distance</div>
+                <div class="view-distance-options" id="view-distance-options" role="radiogroup" aria-label="Render distance">
+                    <button type="button" data-distance="160" role="radio">Short</button>
+                    <button type="button" data-distance="260" role="radio">Normal</button>
+                    <button type="button" data-distance="420" role="radio">Far</button>
+                    <button type="button" data-distance="700" role="radio">Max</button>
+                </div>
+            </div>
 
+            <div class="settings-section">
+                <button class="settings-btn-action" id="btn-dev-config" type="button">
+                    <span class="settings-btn-icon">🛠️</span>Dev Config · Alt+V
+                </button>
+            </div>
+            </div>
+            <div class="settings-tabpanel" role="tabpanel" id="settings-panel-sound" aria-labelledby="settings-tab-sound" hidden>
+            <div class="settings-section">
+                <div class="settings-section-title">Music</div>
+                <div class="volume-slider-container">
+                    <span class="volume-icon" id="volume-icon">🔊</span>
+                    <input type="range" class="volume-slider" id="volume-slider" min="0" max="100" value="20">
+                    <span class="volume-value" id="volume-value">20%</span>
+                </div>
+            </div>
+            </div>
+            <div class="settings-tabpanel" role="tabpanel" id="settings-panel-controls" aria-labelledby="settings-tab-controls" hidden>
             <div class="settings-section">
                 <div class="settings-section-title">Controls</div>
                 <div class="settings-controls">
@@ -3724,13 +3742,9 @@
                     </div>
                 </div>
             </div>
-
-            <div class="settings-section">
-                <button class="settings-btn-action" id="btn-dev-config" type="button">
-                    <span class="settings-btn-icon">🛠️</span>Dev Config · Alt+V
-                </button>
             </div>
-
+            </div>
+            <div class="settings-footer">
             <div class="settings-section">
                 <button class="settings-btn-action" id="btn-logout"
                     style="background: linear-gradient(135deg, #ff6b6b, #ee5a5a); border: none;">
@@ -3738,8 +3752,8 @@
                     Leave Game
                 </button>
             </div>
-
             <div class="settings-hint">Press ESC to close</div>
+            </div>
         </div>
     </div>
 

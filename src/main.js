@@ -593,6 +593,38 @@ function setupViewDistance(world) {
 }
 
 // Blood on/off (Settings). Remembered per browser.
+// Settings tabs (WAI-ARIA tabs pattern): click or arrow keys / Home / End,
+// only the selected tab is in the Tab order; the last tab is remembered.
+function setupSettingsTabs() {
+    const list = document.querySelector('#settings-panel .settings-tabs');
+    if (!list) return;
+    const tabs = [...list.querySelectorAll('[role="tab"]')];
+    const select = (tab, focus = false) => {
+        for (const t of tabs) {
+            const on = t === tab;
+            t.setAttribute('aria-selected', String(on));
+            t.tabIndex = on ? 0 : -1;
+            const panel = document.getElementById(t.getAttribute('aria-controls'));
+            if (panel) panel.hidden = !on;
+        }
+        if (focus) tab.focus();
+        document.querySelector('#settings-panel .settings-body')?.scrollTo?.(0, 0);
+        try { localStorage.setItem('unfrog-settings-tab', tab.id); } catch { /* storage denied */ }
+    };
+    list.addEventListener('click', (e) => { const t = e.target.closest('[role="tab"]'); if (t) select(t); });
+    list.addEventListener('keydown', (e) => {
+        const i = tabs.indexOf(document.activeElement);
+        if (i < 0) return;
+        const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+        if (next === undefined) return;
+        e.preventDefault(); e.stopPropagation();
+        select(tabs[(next + tabs.length) % tabs.length], true);
+    });
+    let saved = null;
+    try { saved = document.getElementById(localStorage.getItem('unfrog-settings-tab')); } catch { /* storage denied */ }
+    if (saved && tabs.includes(saved)) select(saved);
+}
+
 // Settings: pin the time of day / weather, or follow the shared live sky.
 function setupSkyOptions(world) {
     const env = world.environment;
@@ -2210,6 +2242,7 @@ function setupPoseEditor(frog) {
         world.healthHud = new HealthHud(world.minimap.slot);
         setupBloodToggle(world);
         setupSkyOptions(world);
+        setupSettingsTabs();
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);
