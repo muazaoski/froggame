@@ -28,6 +28,11 @@ import { loadOutlineSettings, addOutlineGUI } from './OutlineSettings.js';
 import { addShaderGUI } from './ShaderSettings.js';
 import { installPopupDismiss } from './PopupDismiss.js';
 import { installTooltips } from './Tooltips.js';
+import { setupMobileGate, setupServiceWorker } from './MobileGate.js';
+
+// Phones/tablets: installed app (PWA) + landscape only. Service worker in production.
+setupMobileGate();
+setupServiceWorker();
 
 // Store default config values for comparison
 const DefaultConfig = JSON.parse(JSON.stringify(Config));
@@ -39,42 +44,7 @@ let world, input, network, drawingSystem, noteSystem, gui;
 let gameReady = false;
 
 
-// PWA Installation Logic
-let deferredPrompt;
-const btnInstall = document.getElementById('btn-install');
-
-window.addEventListener('beforeinstallprompt', (e) => {
-    // Prevent the mini-infobar from appearing on mobile
-    e.preventDefault();
-    // Stash the event so it can be triggered later.
-    deferredPrompt = e;
-    // Update UI notify the user they can install the PWA
-    if (input && input.isMobile && btnInstall) {
-        btnInstall.style.display = 'block';
-    }
-});
-
-if (btnInstall) {
-    btnInstall.addEventListener('click', async () => {
-        if (!deferredPrompt) return;
-        // Show the install prompt
-        deferredPrompt.prompt();
-        // Wait for the user to respond to the prompt
-        const { outcome } = await deferredPrompt.userChoice;
-        console.log(`User response to the install prompt: ${outcome}`);
-        // We've used the prompt, and can't use it again, throw it away
-        deferredPrompt = null;
-        // Hide the install button
-        btnInstall.style.display = 'none';
-    });
-}
-
-window.addEventListener('appinstalled', (event) => {
-    console.log('👍', 'appinstalled', event);
-    // Clear the deferredPrompt so it can be garbage collected
-    deferredPrompt = null;
-    if (btnInstall) btnInstall.style.display = 'none';
-});
+// PWA install / landscape handling lives in MobileGate.js.
 
 // Tongue debug toggle (F3 key)
 window.addEventListener('toggle-tongue-debug', () => {

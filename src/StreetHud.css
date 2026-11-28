@@ -617,3 +617,114 @@ body:not(:has(#mobile-controls.visible)) #controls-help { display: none !importa
     #settings-panel .settings-tab { font-size: 0; gap: 0; padding: 8px; flex: 1 0 auto; }
     #settings-panel .settings-tab span { font-size: 18px; }
 }
+
+/* ---------- mobile: install-first card + landscape only ---------- */
+#install-gate {
+    position: fixed; inset: 0; z-index: 100000; display: grid; place-items: center; padding: 18px;
+    background: radial-gradient(circle at 50% 30%, #ffe680 0, #ffd23f 35%, #f7b733 100%);
+    overflow-y: auto; font-family: var(--hud-font); color: var(--ink);
+}
+body.install-gate-open { overflow: hidden; }
+#install-gate .mg-card {
+    box-sizing: border-box; width: min(400px, 100%); background: var(--paper); border: 3px solid var(--ink); border-radius: 24px;
+    box-shadow: 6px 6px 0 var(--ink); padding: 22px 20px 20px; text-align: center;
+}
+#install-gate .mg-logo { width: 84px; height: 84px; border-radius: 20px; border: 3px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); }
+#install-gate h1 {
+    margin: 12px 0 6px; font: 900 32px/1 var(--hud-font); color: #fff;
+    -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 3px 3px 0 var(--ink); letter-spacing: .5px;
+}
+#install-gate .mg-lead { margin: 0 0 16px; font: 700 14px/1.45 var(--hud-font); opacity: .85; }
+#install-gate .mg-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; text-align: left; counter-reset: step; }
+#install-gate .mg-steps li {
+    counter-increment: step; display: flex; align-items: center; gap: 10px;
+    background: var(--paper-2); border: 2px solid var(--ink); border-radius: 14px; padding: 9px 12px; font: 700 14px/1.3 var(--hud-font);
+}
+#install-gate .mg-steps li::before {
+    content: counter(step); flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--sun); border: 2px solid var(--ink); font: 900 12px var(--hud-font);
+}
+#install-gate .mg-ico { width: 24px; height: 24px; flex: none; color: var(--sky); fill: var(--ink); }
+#install-gate svg.mg-ico path, #install-gate svg.mg-ico rect { fill: none; }
+#install-gate svg.mg-ico circle { fill: var(--ink); }
+#install-gate .mg-app { border-radius: 6px; border: 1.5px solid var(--ink); }
+#install-gate .mg-btn {
+    width: 100%; margin: 4px 0 8px; padding: 14px 16px; border-radius: 16px; cursor: pointer;
+    background: var(--teal); color: #fff; border: 3px solid var(--ink); box-shadow: 4px 4px 0 var(--ink);
+    font: 900 18px var(--hud-font); letter-spacing: .3px;
+}
+#install-gate .mg-btn:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink); }
+#install-gate .mg-secondary { background: var(--paper); color: var(--ink); font-size: 15px; }
+#install-gate .mg-note { margin: 4px 0 0; font: 700 12.5px/1.4 var(--hud-font); opacity: .7; }
+#install-gate .mg-done { margin: 6px 0; font: 900 26px var(--hud-font); }
+@media (orientation: landscape) and (max-height: 520px) {
+    #install-gate .mg-card { width: min(640px, 100%); display: grid; grid-template-columns: auto 1fr; column-gap: 18px; text-align: left; align-items: start; }
+    #install-gate .mg-logo { grid-row: span 2; }
+    #install-gate h1 { margin-top: 0; }
+    #install-gate .mg-steps, #install-gate .mg-btn, #install-gate .mg-note, #install-gate .mg-done { grid-column: 1 / -1; }
+}
+
+#rotate-gate { display: none; }
+@media (orientation: portrait) {
+    body.landscape-only #rotate-gate {
+        position: fixed; inset: 0; z-index: 100000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
+        background: radial-gradient(circle at 50% 40%, #3d9bf5 0, #22306b 100%); color: #fff; font: 900 20px var(--hud-font); text-align: center; padding: 24px;
+    }
+    body.landscape-only #rotate-gate p { margin: 0; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 2px 2px 0 var(--ink); }
+}
+#rotate-gate .rg-phone {
+    width: 62px; height: 108px; border: 5px solid #fff; border-radius: 14px; position: relative;
+    box-shadow: 4px 4px 0 var(--ink); animation: rg-turn 2.2s ease-in-out infinite;
+}
+#rotate-gate .rg-phone span { position: absolute; left: 50%; bottom: 7px; width: 12px; height: 4px; margin-left: -6px; border-radius: 4px; background: #fff; }
+@keyframes rg-turn { 0%, 20% { transform: rotate(0); } 50%, 75% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+@media (prefers-reduced-motion: reduce) { #rotate-gate .rg-phone { animation: none; transform: rotate(-90deg); } }
+
+/* ---------- login on a phone held sideways (short screens) ---------- */
+@media (orientation: landscape) and (max-height: 520px) {
+    #login-modal { align-items: center !important; justify-content: center !important; padding: 8px 12px !important; }
+    #login-modal .login-container { flex-direction: row !important; align-items: center !important; justify-content: center !important; max-width: 780px !important; width: 100% !important; gap: 14px !important; }
+    #login-modal .login-logo { flex: 0 1 240px !important; width: auto !important; min-width: 0 !important; transform: scale(.72); transform-origin: center; margin: 0 !important; }
+    #login-modal .login-card { flex: 0 0 auto !important; box-sizing: border-box; width: min(400px, 60vw) !important; max-width: none !important; padding: 10px 16px 12px !important; gap: 0 !important; }
+    #login-modal .auth-tabs { margin-bottom: 8px !important; }
+    #login-modal .auth-tab { padding: 6px !important; font-size: 13px !important; }
+    #login-modal .form-group { margin-bottom: 6px !important; }
+    #login-modal .login-label { font-size: 11px !important; margin-bottom: 2px !important; }
+    #login-modal .login-input, #login-modal .password-container input { height: 32px !important; padding-top: 4px !important; padding-bottom: 4px !important; font-size: 14px !important; }
+    #login-modal .color-picker-container { margin: 2px 0 6px !important; }
+    #login-modal .color-picker-label { font-size: 11px !important; margin-bottom: 4px !important; }
+    #login-modal .color-circles span, #login-modal .color-circle { width: 22px !important; height: 22px !important; }
+    #login-modal .btn-start, #login-modal .btn-guest { padding: 7px 10px !important; font-size: 14px !important; margin: 0 !important; }
+    #login-modal .auth-divider { margin: 5px 0 !important; }
+}
+
+/* ---------- phone held sideways: touch HUD layout ---------- */
+@media (orientation: landscape) and (max-height: 520px) {
+    body.touch-device { --radar: 84px; }
+    body.touch-device #radar { top: 8px !important; left: 8px !important; gap: 8px !important; }
+    body.touch-device #radar .radar-north { width: 16px; height: 16px; font-size: 8px; }
+    body.touch-device #radar .radar-place { font-size: 8px; padding: 1px 5px; border-width: 2px; }
+    body.touch-device #health-hud .hp-badge { width: 24px; height: 24px; margin-right: -10px; border-width: 2px; }
+    body.touch-device #health-hud .hp-badge svg { width: 12px; height: 11px; }
+    body.touch-device #health-hud .hp-track { height: 16px; border-width: 2px; }
+    body.touch-device #health-hud .hp-num { font-size: 11px; -webkit-text-stroke-width: 3px; }
+    body.touch-device #level-display, body.touch-device #controls-hud #controls-help,
+    body.touch-device #settings-btn, body.touch-device #music-btn { display: none !important; }
+    body.touch-device #chat-panel { top: 56px !important; left: calc(var(--radar) + 24px) !important; width: 200px !important; max-height: 70px !important; }
+    body.touch-device #hotbar { top: 6px !important; bottom: auto !important; }
+    body.touch-device #hotbar .slots { gap: 3px; padding: 4px; }
+    body.touch-device #hotbar .slot { width: 34px; height: 34px; border-width: 2px; }
+    body.touch-device #hotbar .slot .icon { font-size: 17px; }
+    body.touch-device #mobile-utils { top: 6px !important; right: 8px !important; gap: 6px !important; }
+    body.touch-device #mobile-utils .m-util-btn { width: 38px !important; height: 38px !important; font-size: 17px !important; }
+    body.touch-device #world-weather { top: 52px !important; right: 8px !important; left: auto !important; transform: none !important; font-size: 11px !important; padding: 5px 9px !important; }
+    body.touch-device #wanted-stars { top: 88px !important; right: 8px !important; transform: scale(.8); transform-origin: top right; }
+    body.touch-device .bottom-left-buttons {
+        display: flex !important; flex-direction: row !important; top: auto !important; bottom: 8px !important;
+        left: 50% !important; right: auto !important; transform: translateX(-50%) !important; gap: 6px !important;
+    }
+    body.touch-device .bottom-left-buttons .bottom-btn { width: 38px !important; height: 38px !important; font-size: 16px !important; }
+    body.touch-device #player-table { top: 52px !important; right: 50% !important; transform: translateX(50%); }
+}
+/* the installed app is already full screen */
+@media (display-mode: fullscreen), (display-mode: standalone) { #m-btn-fullscreen { display: none !important; } }
