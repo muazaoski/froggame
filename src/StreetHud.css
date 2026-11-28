@@ -504,3 +504,10 @@ body:has(#mobile-controls.visible) #chat-panel { top: 124px !important; }
     max-width: 120px !important; border-width: 2px !important; border-radius: 9px !important;
     box-shadow: 2px 2px 0 var(--ink) !important; margin-bottom: 3px !important;
 }
+
+/* Decluttered: the side buttons (profile, friends, emotes, draw) and the
+   Play mode / Controls buttons are gone from the screen. Their keyboard
+   shortcuts still work; touch devices (no keyboard) keep them. */
+body:not(:has(#mobile-controls.visible)) .bottom-left-buttons,
+body:not(:has(#mobile-controls.visible)) #controls-mode,
+body:not(:has(#mobile-controls.visible)) #controls-help { display: none !important; }
