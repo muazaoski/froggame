@@ -531,6 +531,16 @@ export class CityGenerator {
         }
     }
 
+    // Band hugging the outside of a W x D footprint: `out` thick, `h` tall,
+    // centred at height y. Leaves the top face of the block itself alone.
+    edgeRing(f, y, z0, W, D, out, h, color) {
+        const o = out / 2;
+        f.put('detail', 0, y, z0 - D / 2 - o, W + out * 2, h, out, color);
+        f.put('detail', 0, y, z0 + D / 2 + o, W + out * 2, h, out, color);
+        f.put('detail', -W / 2 - o, y, z0, out, h, D, color);
+        f.put('detail', W / 2 + o, y, z0, out, h, D, color);
+    }
+
     buildTower(f, lot, ctx, index, ry) {
         const downtown = ctx.kind === 'downtown';
         const W = lot - this.r(1.5, 3), D = lot - this.r(1.5, 3.5);
@@ -540,7 +550,9 @@ export class CityGenerator {
         f.solid(0, H / 2, z0, W, H, D, color);
         // Floor bands and cornice.
         for (let k = 1; k < floors; k++) f.put('trim', 0, k * fh + .9, z0, W + .25, .3, D + .25, trim);
-        f.put('detail', 0, H - .3, z0, W + .6, .6, D + .6, trim); // cornice: top flush with the walkable roof
+        // Cornice: a ring around the roof edge, top flush with the walkable
+        // roof. (A full slab here would share the roof's plane and z-fight.)
+        this.edgeRing(f, H - .3, z0, W, D, .3, .6, trim);
         // Parapet.
         for (const [x, z, w, d] of [[0, -D / 2, W, .4], [0, D / 2, W, .4], [-W / 2, 0, .4, D], [W / 2, 0, .4, D]]) f.put('detail', x, H + .4, z0 + z, w, .8, d, color);
         // Shopfront.
@@ -587,7 +599,7 @@ export class CityGenerator {
             for (const x of [-bw / 2 + .5, bw / 2 - .5]) f.put('cyl', x, H + 2.2, z0, .25, 4.4, .25, P.ink);
             f.put('detail', 0, H + 5, z0 - .1, bw + .4, 4.4, .2, P.ink);
             const tag = this.pick(tags);
-            f.plane(this.atlas.graffiti(tag, this.graffitiColors(tag)), 0, H + 5, z0 + .02, bw, 4, 0, true);
+            f.plane(this.atlas.graffiti(tag, this.graffitiColors(tag)), 0, H + 5, z0 + .06, bw, 4, 0, true); // in front of the board face (z0 + .02)
             f.put('detail', 0, H + 5, z0 + .01, bw, 4, .02, this.pick([P.sky, P.sun, P.coral]));
         }
         const [dx, dz] = f.to(W * .3, front + 1.4);
@@ -621,7 +633,7 @@ export class CityGenerator {
         const accent = this.pick([P.cobalt, P.teal, P.sky, P.coral, P.sun]);
         f.solid(0, H / 2, z0, W, H, D, P.stucco);
         for (const [x, z, w, d] of [[0, -D / 2, W, .3], [0, D / 2, W, .3], [-W / 2, 0, .3, D], [W / 2, 0, .3, D]]) f.put('detail', x, H + .45, z0 + z, w, .9, d, P.stucco);
-        f.put('detail', 0, H - .08, z0, W + .3, .16, D + .3, accent);
+        this.edgeRing(f, H - .08, z0, W, D, .15, .16, accent);
         // Upper terrace on top of a smaller second volume.
         if (this.chance(.6)) {
             f.solid(-W / 4, H + 1.6, z0 - D / 6, W / 2, 3.2, D / 2, P.stucco);
