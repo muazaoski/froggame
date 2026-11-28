@@ -210,7 +210,7 @@ export class EnvironmentCycle {
         this.warm++;
         const done = this.warm > 4;
         if (done) return; // the regular update sets the real visibility next frame
-        for (const mat of [city.glowMaterial, city.lampPoolMaterial, city.lampBulbMaterial, this.world.traffic?.beamMaterial, this.stars.material, this.moonDisc.material]) {
+        for (const mat of [city.glowMaterial, city.lampBulbMaterial, this.world.traffic?.beamMaterial, this.stars.material, this.moonDisc.material]) {
             if (!mat || mat.visible) continue;
             mat.visible = true;
             if (mat.transparent && mat.opacity < .001) mat.opacity = .001;
@@ -333,14 +333,13 @@ export class EnvironmentCycle {
     updateCityLights(s) {
         const city = this.world.city, L = s.lights;
         if (city?.glowMaterial) {
-            city.glowMaterial.opacity = Math.min(1, L * 1.1);
-            city.glowMaterial.visible = L > .02;
+            // Opaque windows: fade from dark glass to their lit colour.
+            const k = Math.min(1, L * 1.15);
+            city.glowMaterial.color.setRGB(.1 + .9 * k, .11 + .89 * k, .18 + .82 * k);
+            city.glowMaterial.visible = L > .04;
         }
-        if (city?.lampPoolMaterial) {
-            city.lampPoolMaterial.opacity = L * .5;
-            city.lampPoolMaterial.visible = L > .02;
-            city.lampBulbMaterial.visible = L > .25;
-        }
+        if (city?.nightLight) city.nightLight.value = L;
+        if (city?.lampBulbMaterial) city.lampBulbMaterial.visible = L > .25;
         this.world.traffic?.setHeadlights?.(Math.max(L, s.fog * .8));
     }
 

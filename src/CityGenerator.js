@@ -7,6 +7,7 @@
 //   houses. Row j = 4 is the seaside quarter; south of it lie the promenade,
 //   beach and open sea with wind turbines.
 import * as THREE from 'three/webgpu';
+import { texture, positionWorld, uniform, vec2, smoothstep, float } from 'three/tsl';
 import * as CANNON from 'cannon-es';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -82,28 +83,19 @@ function cityHash(x, y, z) {
     return h - Math.floor(h);
 }
 
-// Soft round falloff for lamp light pools.
-function poolTexture() {
-    if (typeof document === 'undefined') return null;
-    const c = document.createElement('canvas'); c.width = c.height = 64;
-    const g = c.getContext('2d');
-    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(.5, 'rgba(255,255,255,.45)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-}
+// World area covered by the baked night light map.
+const LIGHT_X0 = -360, LIGHT_X1 = 360, LIGHT_Z0 = -360, LIGHT_Z1 = 320;
 
 class Batch {
-    constructor(name, geometry, { castShadow = true, solid = false } = {}) {
-        this.name = name; this.geometry = geometry; this.castShadow = castShadow; this.solid = solid;
+    constructor(name, geometry, { castShadow = true, solid = false, single = false } = {}) {
+        this.name = name; this.geometry = geometry; this.castShadow = castShadow; this.solid = solid; this.single = single;
         this.chunks = new Map();
     }
     add(x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0) {
         _o.position.set(x, y, z); _o.rotation.set(rx, ry, rz); _o.scale.set(sx, sy, sz); _o.updateMatrix();
         // Very long pieces (sea walls, promenade, rails) span many chunks:
         // keep them in an always-drawn bucket so distance culling can't drop them.
-        const key = Math.max(sx, sz) > CHUNK * .9 ? 'big' : Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
+        const key = this.single || Math.max(sx, sz) > CHUNK * .9 ? 'big' : Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
         let chunk = this.chunks.get(key);
         if (!chunk) this.chunks.set(key, chunk = { matrices: [], colors: [] });
         chunk.matrices.push(_o.matrix.clone()); chunk.colors.push(color);
@@ -152,7 +144,8 @@ export class CityGenerator {
             ball: new Batch('ball', new THREE.IcosahedronGeometry(.5, 0)),
             cone: new Batch('cone', new THREE.ConeGeometry(.5, 1, 7)),
             // Lit windows at night (unlit material, faded in by EnvironmentCycle).
-            glow: new Batch('glow', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
+            // One opaque mesh = one draw call (no blending, no sorting).
+            glow: new Batch('glow', new THREE.BoxGeometry(1, 1, 1), { castShadow: false, single: true }),
             // Distant skyline/hills: always drawn, never fogged, no collision.
             farBox: new Batch('farBox', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
             farBall: new Batch('farBall', new THREE.IcosahedronGeometry(.5, 1), { castShadow: false }),
@@ -173,10 +166,12 @@ export class CityGenerator {
         this.shops = [];
         this.scooterSpawns = [];
         this.lampSpots = [];          // [x, z] of every street lamp
+        this.lightSpots = [];         // [x, z, radius, css colour, strength] baked into the night light map
+        this.litMaterials = [];       // materials that receive the baked night light
+        this.nightLight = uniform(0); // 0 day .. 1 night (EnvironmentCycle)
         this.cloudSprites = [];
         this.cloudMaterials = [];
         this.glowMaterial = null;     // lit windows
-        this.lampPoolMaterial = null; // light pools under lamps
         this.lampBulbMaterial = null;
         this.solidMeshes = [];
         this.groundMeshes = [];
@@ -307,12 +302,14 @@ export class CityGenerator {
 
         this.buildQuads(this.signQuads, toonMaterial({ map: this.atlas.texture }), 'City signs');
         this.buildQuads(this.decalQuads, toonMaterial({ map: this.atlas.texture, transparent: true, alphaTest: .4, depthWrite: true }), 'City graffiti');
-        const material = toonMaterial();
+        const material = this.lit(toonMaterial());
         const farMaterial = toonMaterial(); farMaterial.fog = false;
         this.stats = {};
-        this.glowMaterial = new THREE.MeshBasicNodeMaterial({ transparent: true, opacity: 0, depthWrite: false });
+        // Lit windows: opaque and unlit; EnvironmentCycle fades its colour in.
+        this.glowMaterial = new THREE.MeshBasicNodeMaterial({ color: 0x000000 });
         this.glowMaterial.visible = false;
         this.buildLampLights();
+        this.applyNightLight();
         for (const [name, batch] of Object.entries(this.batches)) {
             this.stats[name] = batch.count;
             const far = name.startsWith('far');
@@ -333,25 +330,50 @@ export class CityGenerator {
     buildLampLights() {
         const n = this.lampSpots.length;
         if (!n) return;
-        const poolGeo = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
-        this.lampPoolMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xffc46b, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, map: poolTexture() });
-        this.lampPoolMaterial.visible = false;
-        const pools = new THREE.InstancedMesh(poolGeo, this.lampPoolMaterial, n);
         this.lampBulbMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xfff6d0 });
         this.lampBulbMaterial.visible = false;
         const bulbs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.5, 1), this.lampBulbMaterial, n);
         this.lampSpots.forEach(([x, z], i) => {
-            _o.position.set(x, .18, z); _o.rotation.set(0, 0, 0); _o.scale.set(5.5, 1, 5.5); _o.updateMatrix();
-            pools.setMatrixAt(i, _o.matrix);
-            _o.position.set(x, 5.05, z); _o.scale.set(.76, .6, .76); _o.updateMatrix();
+            _o.position.set(x, 5.05, z); _o.rotation.set(0, 0, 0); _o.scale.set(.76, .6, .76); _o.updateMatrix();
             bulbs.setMatrixAt(i, _o.matrix);
         });
-        for (const m of [pools, bulbs]) { m.instanceMatrix.needsUpdate = true; m.castShadow = false; m.receiveShadow = false; m.raycast = () => {}; m.computeBoundingSphere(); this.group.add(m); }
-        pools.renderOrder = 2; pools.name = 'Lamp pools'; bulbs.name = 'Lamp bulbs';
+        bulbs.instanceMatrix.needsUpdate = true; bulbs.castShadow = false; bulbs.receiveShadow = false;
+        bulbs.raycast = () => {}; bulbs.computeBoundingSphere(); bulbs.name = 'Lamp bulbs';
+        this.group.add(bulbs);
+    }
+
+    // Mark a material as receiving the baked night light (see applyNightLight).
+    lit(material) { this.litMaterials.push(material); return material; }
+
+    // Baked night lighting (the cheap way games light cities): every street
+    // lamp and shopfront is painted once into a top-down light map. City
+    // materials add it as emissive, by world XZ, fading out with height.
+    // One texture lookup per pixel: no light loops, no transparent pools.
+    applyNightLight() {
+        if (typeof document === 'undefined') return;
+        const S = 1024, c = document.createElement('canvas'); c.width = c.height = S;
+        const g = c.getContext('2d');
+        g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+        g.globalCompositeOperation = 'lighter';
+        const sx = S / (LIGHT_X1 - LIGHT_X0), sz = S / (LIGHT_Z1 - LIGHT_Z0);
+        for (const [x, z, r, rgb, k] of this.lightSpots) {
+            const px = (x - LIGHT_X0) * sx, pz = (z - LIGHT_Z0) * sz, pr = r * sx;
+            const grad = g.createRadialGradient(px, pz, 0, px, pz, pr);
+            grad.addColorStop(0, `rgba(${rgb},${.85 * k})`); grad.addColorStop(.45, `rgba(${rgb},${.4 * k})`); grad.addColorStop(1, `rgba(${rgb},0)`);
+            g.fillStyle = grad; g.fillRect(px - pr, pz - pr, pr * 2, pr * 2);
+        }
+        const map = new THREE.CanvasTexture(c);
+        map.flipY = false; map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+        this.lightMap = map;
+        const uv = vec2(positionWorld.x.sub(LIGHT_X0).div(LIGHT_X1 - LIGHT_X0), positionWorld.z.sub(LIGHT_Z0).div(LIGHT_Z1 - LIGHT_Z0));
+        const height = float(1).sub(smoothstep(.4, 5.5, positionWorld.y)); // ground and the bottom of walls
+        const glow = texture(map, uv).rgb.mul(height).mul(this.nightLight).mul(1.35);
+        for (const m of this.litMaterials) m.emissiveNode = glow;
     }
 
     buildGround() {
-        const land = toonMaterial({ color: P.asphalt });
+        const land = this.lit(toonMaterial({ color: P.asphalt }));
         const w = CITY.edge * 2, d = CITY.shoreZ + CITY.edge;
         const ground = new THREE.Mesh(new THREE.BoxGeometry(w, 2, d), land);
         ground.position.set(0, -1, (CITY.shoreZ - CITY.edge) / 2);
@@ -623,6 +645,7 @@ export class CityGenerator {
         const [name, signColor] = isFood ? RESTAURANTS[this.restaurantIndex++ % RESTAURANTS.length] : SHOPS[this.shopIndex++ % SHOPS.length];
         f.put('trim', 0, 1.6, front + .05, W - 1.5, 2.8, .12, P.glassLight);
         f.glow(0, 1.6, front + .115, W - 1.6, 2.7, .008, 0, 1); // shops keep the lights on
+        { const [sx, sz] = f.to(0, front + 2.5); this.lightSpots.push([sx, sz, W * .6, '255,214,150', .8]); } // light spilling onto the sidewalk
         for (let x = -W / 2 + 1.5; x < W / 2 - 1; x += 2.6) f.put('trim', x, 1.6, front + .12, .2, 2.8, .1, P.white);
         f.put('trim', W * .3, 1.35, front + .14, 1.4, 2.5, .1, this.pick(DOOR_COLORS));
         // Striped awning.
@@ -727,7 +750,7 @@ export class CityGenerator {
     buildPlaza(ctx) {
         const S = ctx.inner + CITY.sidewalk * 2 - 1;
         const tex = checkerTexture(P.coral, P.cream, 2); tex.repeat.set(11, 11);
-        const floor = new THREE.Mesh(new THREE.PlaneGeometry(S, S), toonMaterial({ map: tex }));
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(S, S), this.lit(toonMaterial({ map: tex })));
         floor.rotation.x = -Math.PI / 2; floor.position.set(ctx.cx, .13, ctx.cz); floor.receiveShadow = true;
         this.group.add(floor);
         // Fountain with a giant delivery-frog statue.
@@ -787,6 +810,7 @@ export class CityGenerator {
         this.batches.detail.add(x, 5.3, z, .9, .28, .9, P.navy);
         this.batches.ball.add(x, 5.05, z, .7, .55, .7, 0xfff3b0);
         this.lampSpots.push([x, z]);
+        this.lightSpots.push([x, z, 9, '255,200,120', 1]);
     }
 
     buildPark(ctx) {
@@ -813,7 +837,7 @@ export class CityGenerator {
     buildSkatePark(ctx) {
         const { cx, cz, inner } = ctx, half = inner / 2;
         const tex = checkerTexture(0xc7c0e8, 0xe6e1f7, 2); tex.repeat.set(10, 10);
-        const floor = new THREE.Mesh(new THREE.PlaneGeometry(inner, inner), toonMaterial({ map: tex }));
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(inner, inner), this.lit(toonMaterial({ map: tex })));
         floor.rotation.x = -Math.PI / 2; floor.position.set(cx, .17, cz); floor.receiveShadow = true;
         this.group.add(floor);
         // Ramps: tilted solid slabs with colliders.
