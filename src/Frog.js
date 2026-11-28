@@ -2450,6 +2450,22 @@ export class Frog {
         v.x -= n.x * into * k; v.y -= n.y * into * k; v.z -= n.z * into * k;
     }
 
+    // Pushed by an angry townsfrog: knocked back, small hop, brief daze.
+    takeShove(dir, strength = 7) {
+        if (!this.body || this.isDead) return;
+        if (this.isRidingScooter && this.currentScooter) this.currentScooter.dismount();
+        if (this.tongue.state !== 'idle') this.finishTongue(true);
+        const v = this.body.velocity;
+        v.x += dir.x * strength; v.z += dir.z * strength;
+        v.y = Math.max(v.y, 4.5);
+        const pos = this.mesh.position;
+        this.particles?.spawnPunchImpact?.(pos, dir);
+        this.world?.triggerScreenShake?.(.18, .18);
+        this.audio?.playSpatial?.('punch', pos, { volume: .6 });
+        this.audio?.playSpatial?.(Math.random() > .5 ? 'grunt1' : 'grunt2', pos, { volume: .6 });
+        this.showHitTint?.();
+    }
+
     isStunned() {
         return !!this.tumble && this.tumble.time < this.tumble.stun;
     }

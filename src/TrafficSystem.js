@@ -272,29 +272,93 @@ export class TrafficSystem {
         return { normal, depth: radius - dist };
     }
 
+    // Swept sphere-vs-box: did the segment a->b enter the vehicle box
+    // (inflated by r) this frame? Catches fast frogs (swings, scooters, low
+    // FPS) that would otherwise jump past the centre line in one frame and
+    // get pushed out of the far side.
+    sweep(v, a, b, r) {
+        const fx = v.fwd.x, fz = v.fwd.z;
+        const local = (q) => {
+            const rx = q.x - v.pos.x, rz = q.z - v.pos.z;
+            return [rx * fz - rz * fx, q.y, rx * fx + rz * fz];
+        };
+        const A = local(a), B = local(b);
+        const hw = v.spec.w / 2 + r, hl = v.spec.l / 2 + r;
+        const min = [-hw, -r, -hl], max = [hw, v.spec.h + r, hl];
+        let t0 = 0, t1 = 1, axis = -1, sign = 0;
+        for (let k = 0; k < 3; k++) {
+            const d = B[k] - A[k];
+            if (Math.abs(d) < 1e-8) { if (A[k] < min[k] || A[k] > max[k]) return null; continue; }
+            let ta = (min[k] - A[k]) / d, tb = (max[k] - A[k]) / d;
+            if (ta > tb) { const t = ta; ta = tb; tb = t; }
+            if (ta > t0) { t0 = ta; axis = k; sign = d > 0 ? -1 : 1; }
+            t1 = Math.min(t1, tb);
+            if (t0 > t1) return null;
+        }
+        if (axis < 0 || t0 > 1) return null; // started inside, or no entry this frame
+        const n = [0, 0, 0]; n[axis] = sign;
+        const normal = new THREE.Vector3(n[0] * fz + n[2] * fx, n[1], -n[0] * fx + n[2] * fz);
+        const point = new THREE.Vector3(a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0, a.z + (b.z - a.z) * t0);
+        return { point, normal };
+    }
+
     collideFrog() {
         const frog = this.world.localFrog;
         if (!frog?.body || frog.isDead) return;
-        const p = frog.body.position;
+        const body = frog.body, p = body.position;
+        const prev = this._prevFrog ||= new THREE.Vector3(p.x, p.y, p.z);
+        const riding = frog.isRidingScooter && frog.currentScooter?.body;
         for (const v of this.vehicles) {
             if (!v.active) continue;
-            if (Math.abs(p.x - v.pos.x) > 8 || Math.abs(p.z - v.pos.z) > 8) continue;
-            const hit = this.contact(v, p, 0.55);
-            if (!hit) continue;
-            const n = hit.normal;
-            // Fast vehicle: launch the frog. Slow / parked: just push it out.
-            const closing = -(frog.body.velocity.x - v.vel.x) * n.x - (frog.body.velocity.z - v.vel.z) * n.z;
+            if (Math.abs(p.x - v.pos.x) > 14 || Math.abs(p.z - v.pos.z) > 14) continue;
+            let n, depth = 0;
+            // (Skip the sweep after a teleport/respawn: that jump isn't motion.)
+            const swept = prev.distanceToSquared(p) < 36 ? this.sweep(v, prev, p, 0.55) : null;
+            if (swept) {
+                n = swept.normal;
+                p.x = swept.point.x + n.x * .02; p.y = swept.point.y + n.y * .02; p.z = swept.point.z + n.z * .02;
+            } else {
+                const hit = this.contact(v, p, 0.55);
+                if (!hit) continue;
+                n = hit.normal; depth = hit.depth;
+            }
+            // Fast vehicle: launch the frog (and knock it off a scooter).
+            const closing = -(body.velocity.x - v.vel.x) * n.x - (body.velocity.z - v.vel.z) * n.z;
             if (v.speed > 3.5 && n.y < 0.7 && frog.hitByVehicle?.(v.vel, n, v.speed + Math.max(0, closing) * .3)) {
                 v.stunned = 1.6; v.speed *= 0.35; // driver slams the brakes
+                this.world.npcs?.emitEvent({ type: 'carHit', position: p.clone(), victim: 'player', severity: 1 });
                 continue;
             }
-            p.x += n.x * hit.depth; p.y += n.y * hit.depth; p.z += n.z * hit.depth;
-            const into = frog.body.velocity.x * n.x + frog.body.velocity.y * n.y + frog.body.velocity.z * n.z;
-            if (into < 0) { frog.body.velocity.x -= n.x * into; frog.body.velocity.y -= n.y * into; frog.body.velocity.z -= n.z * into; }
+            // Slow / stopped: solid. Push out and cancel motion into it.
+            p.x += n.x * depth; p.y += n.y * depth; p.z += n.z * depth;
+            const into = body.velocity.x * n.x + body.velocity.y * n.y + body.velocity.z * n.z;
+            if (into < 0) { body.velocity.x -= n.x * into; body.velocity.y -= n.y * into; body.velocity.z -= n.z * into; }
+            if (riding) { const sb = frog.currentScooter.body; sb.position.x += n.x * depth; sb.position.z += n.z * depth; const si = sb.velocity.x * n.x + sb.velocity.z * n.z; if (si < 0) { sb.velocity.x -= n.x * si; sb.velocity.z -= n.z * si; } }
             if (n.y > 0.7) { // riding on the roof
-                frog.body.velocity.x += (v.vel.x - frog.body.velocity.x) * 0.2;
-                frog.body.velocity.z += (v.vel.z - frog.body.velocity.z) * 0.2;
+                body.velocity.x += (v.vel.x - body.velocity.x) * 0.2;
+                body.velocity.z += (v.vel.z - body.velocity.z) * 0.2;
                 frog.onVehicleRoof = performance.now();
+            }
+        }
+        prev.set(p.x, p.y, p.z);
+        this.collideScooters();
+    }
+
+    // Unridden scooters get shoved by traffic instead of being driven through.
+    collideScooters() {
+        for (const scooter of this.world.scooters || []) {
+            if (scooter.rider || !scooter.body) continue;
+            const sp = scooter.body.position;
+            for (const v of this.vehicles) {
+                if (!v.active || Math.abs(sp.x - v.pos.x) > 8 || Math.abs(sp.z - v.pos.z) > 8) continue;
+                const hit = this.contact(v, sp, .7);
+                if (!hit) continue;
+                sp.x += hit.normal.x * hit.depth; sp.z += hit.normal.z * hit.depth;
+                if (v.speed > 2) {
+                    scooter.body.velocity.x = v.vel.x * 1.1 + hit.normal.x * 4;
+                    scooter.body.velocity.z = v.vel.z * 1.1 + hit.normal.z * 4;
+                    scooter.body.velocity.y = Math.max(scooter.body.velocity.y, 3);
+                }
             }
         }
     }
@@ -319,13 +383,24 @@ export class TrafficSystem {
     collideNpcs() {
         for (const npc of this.world.npcs?.npcs || []) {
             if (!npc.active) continue;
-            const p = npc.mesh.position;
+            const p = npc.body.position;
+            if (!Number.isFinite(p.x + p.z)) continue;
             for (const v of this.vehicles) {
-                if (!v.active || v.speed < 3 || Math.abs(p.x - v.pos.x) > 8 || Math.abs(p.z - v.pos.z) > 8) continue;
+                if (!v.active || Math.abs(p.x - v.pos.x) > 8 || Math.abs(p.z - v.pos.z) > 8) continue;
                 const hit = this.contact(v, p, .5);
                 if (!hit) continue;
-                const dir = v.fwd.clone().multiplyScalar(.75).add(hit.normal.clone().setY(0).multiplyScalar(.25));
-                if (npc.knock(dir, .8 + v.speed / 10, HIT_BY_CAR)) { v.stunned = 1.4; v.speed *= .35; }
+                if (v.speed >= 3) {
+                    const dir = v.fwd.clone().multiplyScalar(.75).add(hit.normal.clone().setY(0).multiplyScalar(.25));
+                    if (npc.knock(dir, .8 + v.speed / 10, HIT_BY_CAR)) {
+                        v.stunned = 1.4; v.speed *= .35;
+                        this.world.npcs?.emitEvent({ type: 'carHit', position: new THREE.Vector3(p.x, p.y, p.z), victim: npc, severity: 1 });
+                        continue;
+                    }
+                }
+                // Slow traffic: NPCs are solid and get nudged aside.
+                p.x += hit.normal.x * hit.depth; p.z += hit.normal.z * hit.depth;
+                const into = npc.body.velocity.x * hit.normal.x + npc.body.velocity.z * hit.normal.z;
+                if (into < 0) { npc.body.velocity.x -= hit.normal.x * into; npc.body.velocity.z -= hit.normal.z * into; }
             }
         }
     }

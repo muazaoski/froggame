@@ -14,6 +14,7 @@ import './StreetHud.css';
 import { Hotbar } from './Hotbar.js';
 import { NpcSystem } from './NpcSystem.js';
 import { TrafficSystem } from './TrafficSystem.js';
+import { WantedSystem } from './WantedSystem.js';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -2158,6 +2159,7 @@ function setupPoseEditor(frog) {
         // Living city: walking frogs and road traffic around the player.
         world.npcs = new NpcSystem(world);
         world.traffic = new TrafficSystem(world);
+        world.wanted = new WantedSystem();
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);

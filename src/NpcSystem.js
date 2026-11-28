@@ -24,8 +24,19 @@ const GREETINGS = ['Hey, delivery frog!', 'Got my food?', 'Nice tongue!', 'Hi th
 const BUMPS = ['Oi! Watch it!', 'Hey!', 'Ouch, my toes', 'Excuse YOU', 'Rude!'];
 const OUCH = ['OWW!', 'Hey!! What was that for?!', 'Aduh!', 'My spine!', 'I\'m telling my mum!', 'Not cool, frog!', 'WAAAH', 'Ribbit... ow'];
 const HIT_BY_CAR = ['WATCH THE ROAD!', 'Ouchhh!', 'Who taught you to drive?!', 'AAAAH'];
+const FLEE = ['AAAAH!', 'Psycho frog!', 'Run!!', 'Somebody help!', 'Not today!', 'Lari!!', 'Mama!'];
+const PANIC = ['What happened?!', 'Everybody run!', 'Eek!'];
+const COWER = ['Please don\'t hurt me!', 'I have tadpoles!', 'Okay okay okay...'];
+const FILM = ['📱 Recording!', 'This is going viral', 'Oh snap!', 'Worldfrog Star!', 'Did you see THAT?!'];
+const REPORT = ['📞 Hello, police?!', '📞 A crazy frog is kicking people!', '📞 Yes, officer, right here!'];
+const AMBULANCE = ['📞 Ambulance, please!', 'Call 999!', 'Is he okay?!', 'Oh no!!'];
+const FIGHT = ['Pick on someone your size!', 'Oh, you want some?!', 'You\'re done, frog!', 'Come here!', 'That\'s my friend!'];
+const SHOVE = ['Take that!', 'Hah!', 'How you like it?!', 'Hiyaa!'];
+const CALM = ['...okay, he\'s gone.', 'Phew.', 'Crazy day.', 'Nobody saw nothing.'];
 const DAZED = ['...ow.', 'Where am I?', 'Seeing stars...', 'Ugh, my head', 'Okay. Okay. I\'m fine.'];
 const _yAxis = new THREE.Vector3(0, 1, 0), _tq = new THREE.Quaternion();
+const pick = list => list[Math.floor(Math.random() * list.length)];
+let eventCounter = 0;
 
 const LOOP_HALF = 19.6;     // sidewalk ring half-size around a block centre
 const WALK_Y = 0.5;         // body centre height on the ground
@@ -67,6 +78,10 @@ class Npc {
         });
         this.dynamic = false;
         this.target = new THREE.Vector3();
+        // Personality (GTA-style): bravery decides fight vs flight, nosiness
+        // decides whether they stop and film.
+        this.bravery = Math.random();
+        this.nosiness = Math.random();
         this.active = false;
     }
 
@@ -125,6 +140,10 @@ class Npc {
         this.chatIn = 3 + Math.random() * 18;
         this.greetedAt = -Infinity;
         this.knocked = null;
+        this.reaction = null;
+        this.pendingReaction = null;
+        this.grudge = 0;
+        this.bravery = Math.random(); this.nosiness = Math.random();
         this.phase = Math.random() * 10;
         this.stuckTimer = 0; this.stuckFrom = start.clone();
         this.yaw = undefined;
@@ -207,6 +226,7 @@ class Npc {
         this.setDynamic(true);
         this.body.velocity.set(flat.x * 8 * k, 5 + 3 * k, flat.z * 8 * k);
         this.knocked = { axis: new THREE.Vector3(flat.z, 0, -flat.x), angle: 0, spin: 10 + 6 * k, time: 0, landed: false, still: 0 };
+        this.reaction = null; this.pendingReaction = null;
         this.pause = 0;
         const lines = line || OUCH;
         this.say(lines[Math.floor(Math.random() * lines.length)], false);
@@ -242,8 +262,15 @@ class Npc {
             // Get up right here, a bit dazed, then walk on from this spot.
             this.knocked = null;
             this.pause = 1 + Math.random() * 1.5;
-            if (Math.random() < .5) this.say(DAZED[Math.floor(Math.random() * DAZED.length)], false);
             this.headBackToSidewalk();
+            // Victims respond once back on their feet: brave (or already
+            // grudging) frogs fight back, the rest run away.
+            if (this.victimOf) {
+                const ev = this.victimOf; this.victimOf = null;
+                if (ev.attacker === 'player' && (this.bravery + this.grudge * .3 > .55)) this.startReaction('fight', ev);
+                else if (ev.attacker === 'player') this.startReaction('flee', ev);
+                else if (Math.random() < .5) this.say(pick(DAZED), false);
+            } else if (Math.random() < .5) this.say(pick(DAZED), false);
             this.stuckTimer = 0; this.stuckFrom.copy(this.body.position);
         }
     }
@@ -259,8 +286,122 @@ class Npc {
     }
 
     // ---- per frame -------------------------------------------------------------
+    // ---- witness reactions (GTA "shocking events") ----------------------------
+    // Decide how this frog responds to an event it perceived.
+    perceive(ev) {
+        if (this.knocked || this === ev.victim) return;
+        if (this.reaction && this.reaction.priority >= ev.priority) return;
+        const p = this.body.position;
+        const d = Math.hypot(p.x - ev.position.x, p.z - ev.position.z);
+        let type;
+        if (ev.type === 'panic') type = Math.random() < .45 ? 'flee' : null;
+        else if (ev.type === 'carHit') {
+            const r = Math.random();
+            type = r < .35 ? 'report' : r < .35 + this.nosiness * .5 ? 'film' : r < .85 ? 'gasp' : 'flee';
+        } else {
+            // Melee / vandalism by the player.
+            const friend = ev.victim && ev.victim !== 'player' && ev.victim.body && Math.hypot(p.x - ev.victimStart.x, p.z - ev.victimStart.z) < 7;
+            const r = Math.random();
+            if (this.grudge > 0 || (friend && this.bravery > .4) || (this.bravery > .82 && d < 12 && r < .55)) type = 'fight';
+            else if (d < 7 && this.bravery < .3 && r < .5) type = 'cower';
+            else if (r < .22 + (1 - this.bravery) * .15) type = 'report';
+            else if (r < .45 + this.nosiness * .3) type = 'film';
+            else type = 'flee';
+        }
+        if (!type) return;
+        // Human reaction time before responding.
+        this.pendingReaction = { type, ev, delay: .15 + Math.random() * .6 };
+    }
+
+    startReaction(type, ev) {
+        const durations = { flee: 5 + Math.random() * 3, cower: 2.5, film: 6 + Math.random() * 4, report: 3.2, gasp: 2.5, fight: 12 };
+        this.reaction = { type, ev, time: 0, duration: durations[type], priority: ev.priority, attacks: 0, cooldown: 0, said: false };
+        this.pause = 0;
+        if (type === 'flee') { this.say(pick(FLEE), false); this.system.emitEvent({ type: 'panic', position: this.body.position.clone(), severity: 0, radius: 10, priority: 0, source: this }); }
+        else if (type === 'cower') this.say(pick(COWER), false);
+        else if (type === 'film') this.say(pick(FILM), false);
+        else if (type === 'report') this.say(pick(ev.type === 'carHit' ? AMBULANCE : REPORT), false);
+        else if (type === 'gasp') this.say(pick(AMBULANCE.slice(2)), false);
+        else if (type === 'fight') { this.grudge = Math.min(3, this.grudge + 1); this.say(pick(FIGHT), false); }
+    }
+
+    // Returns the desired walking velocity while reacting (or null when done).
+    react(dt, out) {
+        const r = this.reaction, p = this.body.position;
+        r.time += dt;
+        const threat = r.ev.attacker === 'player' ? this.system.playerPosition() : r.ev.position;
+        const awayX = p.x - threat.x, awayZ = p.z - threat.z, dist = Math.hypot(awayX, awayZ) || 1;
+        out.set(0, 0, 0);
+        this.squash = 1;
+        switch (r.type) {
+        case 'flee': // sprint away from the threat
+            out.set(awayX / dist * 6.5, 0, awayZ / dist * 6.5);
+            if (r.time > r.duration || dist > 45) { this.reaction = null; if (Math.random() < .3) this.say(pick(CALM), false); }
+            break;
+        case 'cower': // duck and shiver, then bolt
+            this.squash = .72 + Math.sin(r.time * 40) * .02;
+            if (r.time > r.duration) this.startReaction('flee', r.ev);
+            break;
+        case 'film': // keep a filming distance and face the action
+        case 'gasp': {
+            const want = r.type === 'film' ? 9 : 6;
+            if (dist < want - 2) out.set(awayX / dist * 2.5, 0, awayZ / dist * 2.5);
+            else if (dist > want + 4 && r.type === 'film') out.set(-awayX / dist * 2.2, 0, -awayZ / dist * 2.2);
+            this.faceTowards(Math.atan2(-awayX, -awayZ), dt);
+            if (r.time > r.duration) this.reaction = null;
+            break;
+        }
+        case 'report': // on the phone to the police
+            this.faceTowards(Math.atan2(-awayX, -awayZ), dt);
+            if (r.time > r.duration) {
+                if (r.ev.attacker === 'player') this.system.world.wanted?.report(r.ev.id, r.ev.severity);
+                this.startReaction(Math.random() < .5 ? 'film' : 'flee', r.ev);
+            }
+            break;
+        case 'fight': { // chase the attacker and shove them
+            const player = this.system.world.localFrog;
+            r.cooldown -= dt;
+            if (dist > 1.25) out.set(-awayX / dist * 5.2, 0, -awayZ / dist * 5.2);
+            if (dist < 1.6 && r.cooldown <= 0 && player && !player.isDead) {
+                // Push the player away from this frog.
+                player.takeShove?.(new THREE.Vector3(-awayX / dist, 0, -awayZ / dist), 7 + this.bravery * 3);
+                this.say(pick(SHOVE), false);
+                r.cooldown = 1.1; r.attacks++;
+                this.hopAttack = .25;
+            }
+            if (r.attacks >= 3 || r.time > r.duration || dist > 30) {
+                this.reaction = null;
+                this.say(r.attacks ? 'And stay down!' : 'Yeah, run!', false);
+            }
+            break;
+        }
+        }
+        return this.reaction;
+    }
+
     walk(dt) {
         const b = this.body, p = b.position;
+        if (this.pendingReaction) {
+            this.pendingReaction.delay -= dt;
+            if (this.pendingReaction.delay <= 0) { const pr = this.pendingReaction; this.pendingReaction = null; this.startReaction(pr.type, pr.ev); }
+        }
+        if (this.reaction) {
+            const want = this._react ||= new THREE.Vector3();
+            if (this.react(dt, want)) {
+                if (this.dynamic) {
+                    const k = Math.min(1, dt * 10);
+                    b.velocity.x += (want.x - b.velocity.x) * k;
+                    b.velocity.z += (want.z - b.velocity.z) * k;
+                } else { p.x += want.x * dt; p.z += want.z * dt; p.y = WALK_Y; }
+                this.moving = want.lengthSq() > .01;
+                if (this.moving && this.reaction?.type !== 'film' && this.reaction?.type !== 'gasp') this.faceTowards(Math.atan2(want.x, want.z), dt);
+                this.speedNow = want.length();
+                return;
+            }
+            this.headBackToSidewalk();
+        }
+        this.squash = 1;
+        this.speedNow = this.speed;
         const toX = this.target.x - p.x, toZ = this.target.z - p.z;
         const dist = Math.hypot(toX, toZ);
         let vx = 0, vz = 0;
@@ -310,9 +451,11 @@ class Npc {
         const lx = Math.abs(p.x - this.block.x), lz = Math.abs(p.z - this.block.z);
         const onBlock = lx < CITY.block / 2 && lz < CITY.block / 2 && p.y < WALK_Y + .3;
         this.mesh.position.set(p.x, p.y + (onBlock ? .12 : 0), p.z);
-        if (this.moving && !tumbling) this.phase += dt * this.speed * 4.5;
+        if (this.moving && !tumbling) this.phase += dt * (this.speedNow || this.speed) * 4.5;
         const hop = this.moving && !tumbling ? Math.abs(Math.sin(this.phase)) * 0.18 : 0;
         this.bodyGroup.position.y = THREE.MathUtils.lerp(this.bodyGroup.position.y, hop, Math.min(1, dt * 12));
+        this.bodyGroup.scale.y = THREE.MathUtils.lerp(this.bodyGroup.scale.y, this.squash ?? 1, Math.min(1, dt * 14));
+        if (this.hopAttack > 0) { this.hopAttack -= dt; this.bodyGroup.position.y += Math.sin(this.hopAttack / .25 * Math.PI) * .4; }
         this.mesh.quaternion.setFromAxisAngle(_yAxis, this.yaw ?? 0);
         if (tumbling) this.mesh.quaternion.premultiply(_tq.setFromAxisAngle(this.knocked.axis, this.knocked.angle));
         for (const leg of this.legs) leg.mesh.rotation.x = leg.base + (this.moving && !tumbling ? Math.sin(this.phase * 2) * 0.45 * leg.side : 0);
@@ -332,7 +475,7 @@ class Npc {
         // CSS2D labels ignore their parent's visibility, so the bubble needs
         // its own distance check (otherwise it shows from across the city).
         this.chat.visible = this.mesh.visible && dist2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
-        if (this.knocked) return;
+        if (this.knocked || this.reaction || this.pendingReaction) return;
         // Greet the player when they hop close; complain when bumped.
         const now = performance.now();
         if (dist2 < 1.4 && now - this.greetedAt > 4000) { this.greetedAt = now; this.say(BUMPS[Math.floor(Math.random() * BUMPS.length)]); return; }
@@ -379,17 +522,61 @@ export class NpcSystem {
 
     // Called from the player's kick. Returns true if any NPC was hit.
     kick(position, direction, radius) {
-        let hit = false;
+        const hits = [];
         for (const npc of this.npcs) {
             if (!npc.active || !npc.mesh.visible) continue;
             const d = npc.mesh.position.distanceTo(position);
             if (d < radius + .6) {
                 const away = npc.mesh.position.clone().sub(position).setY(0);
                 const dir = direction.clone().setY(0).normalize().multiplyScalar(.7).add(away.normalize().multiplyScalar(.3));
-                hit = npc.knock(dir, 1.2) || hit;
+                if (npc.knock(dir, 1.2)) hits.push(npc);
             }
         }
-        return hit;
+        // Witnesses: a fight broke out here.
+        for (const npc of hits) {
+            const ev = this.emitEvent({ type: 'melee', position: npc.body.position.clone(), victim: npc, attacker: 'player', severity: 1 });
+            npc.victimOf = ev;
+        }
+        return hits.length > 0;
+    }
+
+    playerPosition() {
+        return this.world.localFrog?.body?.position || this.world.camera.position;
+    }
+
+    /**
+     * Broadcast a "shocking event" (GTA-style). Every NPC in range that can
+     * see it (line of sight, not behind a building) reacts after a short,
+     * human reaction delay according to its personality.
+     *   type: 'melee' | 'vandal' | 'carHit' | 'panic'
+     */
+    emitEvent({ type, position, victim = null, attacker = null, severity = 1, radius = null, priority = null, source = null }) {
+        if (!position || !Number.isFinite(position.x + position.y + position.z)) return null;
+        const ev = {
+            id: ++eventCounter, type, position: position.clone ? position.clone() : new THREE.Vector3(position.x, position.y, position.z),
+            victim, attacker, severity, priority: priority ?? (type === 'panic' ? 0 : type === 'carHit' ? 1 : 2),
+            radius: radius ?? (type === 'carHit' ? 30 : type === 'vandal' ? 18 : 26),
+            victimStart: victim?.body?.position ? victim.body.position.clone() : position,
+        };
+        const blockers = this.world.cameraBlockers || [];
+        const ray = this._ray ||= new THREE.Raycaster();
+        const from = new THREE.Vector3(), dir = new THREE.Vector3();
+        for (const npc of this.npcs) {
+            if (!npc.active || npc === source || npc === victim) continue;
+            const p = npc.body.position;
+            const d = Math.hypot(p.x - ev.position.x, p.z - ev.position.z);
+            if (d > ev.radius) continue;
+            // Can they see it? (cheap: only for frogs in range)
+            if (type !== 'panic' && d > 4 && blockers.length) {
+                from.set(p.x, p.y + .6, p.z);
+                dir.set(ev.position.x - from.x, ev.position.y + .6 - from.y, ev.position.z - from.z);
+                const len = dir.length(); dir.divideScalar(len);
+                ray.set(from, dir); ray.far = len - .5;
+                if (ray.intersectObjects(blockers, false).length) continue;
+            }
+            npc.perceive(ev);
+        }
+        return ev;
     }
 
     update(dt) {
@@ -403,6 +590,10 @@ export class NpcSystem {
         for (const npc of this.npcs) {
             npc.buildModel();
             if (!npc.active) { npc.spawn(this.pickBlock(player, 0, keep * 0.8)); continue; }
+            // Safety net: a non-finite physics state would poison every
+            // distance check (and broadcast bogus events). Respawn instead.
+            const bp = npc.body.position, bv = npc.body.velocity;
+            if (!Number.isFinite(bp.x + bp.y + bp.z + bv.x + bv.y + bv.z)) { npc.spawn(this.pickBlock(player, 30, keep * 0.85)); continue; }
             if (recycle && !npc.knocked) {
                 const d = Math.hypot(npc.body.position.x - player.x, npc.body.position.z - player.z);
                 if (d > keep || npc.body.position.y < -20) npc.spawn(this.pickBlock(player, 50, keep * 0.85));

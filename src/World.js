@@ -1099,6 +1099,7 @@ this.ppUniforms = {
                 if (this.network) {
                     this.network.sendHit(id, damage, knockback, isCritical);
                 }
+                this.npcs?.emitEvent({ type: 'melee', position: targetFrog.mesh.position.clone(), victim: 'player-frog', attacker: 'player', severity: 1 });
 
                 // Spawn impact VFX immediately for feedback
                 if (this.particles) {
@@ -1117,7 +1118,10 @@ this.ppUniforms = {
 
         // Townsfolk, traffic and parked scooters react to kicks too.
         if (this.npcs?.kick(position, direction, radius)) hit = true;
-        if (this.traffic?.kick(position, direction, radius)) hit = true;
+        if (this.traffic?.kick(position, direction, radius)) {
+            hit = true;
+            this.npcs?.emitEvent({ type: 'vandal', position: position.clone(), attacker: 'player', severity: .5 });
+        }
         for (const scooter of this.scooters) {
             if (scooter.rider || !scooter.body || !scooter.mesh) continue;
             if (scooter.mesh.position.distanceTo(position) > radius + 1) continue;
@@ -1383,6 +1387,7 @@ transform - origin: right center;
         this.environment?.update();
         this.city?.update(dt);
         this.npcs?.update(dt);
+        this.wanted?.update();
         this.traffic?.update(dt);
         this.updateColliderStreaming();
         this.updateChunkVisibility();

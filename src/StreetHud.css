@@ -313,3 +313,18 @@ body:has(#mobile-controls.visible) #hotbar { bottom: auto; top: 64px; }
 @media (max-width: 1180px) {
     .bottom-left-buttons { flex-direction: column !important; bottom: 90px !important; }
 }
+
+/* ---------- wanted stars (GTA-style heat) ---------- */
+#wanted-stars {
+    position: fixed; top: 64px; right: 16px; z-index: 1150; display: flex; gap: 2px;
+    pointer-events: none; opacity: 0; transform: translateY(-6px); transition: opacity .3s, transform .3s;
+}
+#wanted-stars.active { opacity: 1; transform: none; }
+#wanted-stars .star {
+    font: 900 26px var(--hud-font); color: rgba(255, 255, 255, .55);
+    -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 2px 2px 0 var(--ink);
+}
+#wanted-stars .star.on { color: var(--sun); }
+#wanted-stars.flash .star.on { animation: wanted-flash .9s steps(2) 3; }
+@keyframes wanted-flash { 50% { color: var(--coral); transform: scale(1.15); } }
+body.spectator-mode #wanted-stars { display: none; }
