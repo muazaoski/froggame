@@ -724,3 +724,119 @@ body.install-gate-open { overflow: hidden; }
 }
 /* the installed app is already full screen */
 @media (display-mode: fullscreen), (display-mode: standalone) { #m-btn-fullscreen { display: none !important; } }
+
+/* ---------- money (GTA-style green cash) ---------- */
+#money-hud {
+    position: fixed; top: 70px; right: 18px; z-index: 1150; pointer-events: none;
+    font: 900 26px/1 var(--hud-font); color: #7ff08f; letter-spacing: .5px;
+    -webkit-text-stroke: 5px var(--ink); paint-order: stroke fill; text-shadow: 3px 3px 0 var(--ink);
+}
+body.spectator-mode #money-hud { display: none; }
+#money-hud.bump .mh-amount { display: inline-block; animation: mh-bump .35s ease; }
+@keyframes mh-bump { 40% { transform: scale(1.18); } }
+#money-hud .mh-pop { position: absolute; right: 0; top: 30px; font-size: 20px; white-space: nowrap; animation: mh-pop 1.6s ease-out forwards; }
+#money-hud .mh-pop.loss { color: #ff6b6b; }
+@keyframes mh-pop { 0% { opacity: 0; transform: translateY(-6px); } 15% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(14px); } }
+#wanted-stars { top: 104px !important; }
+#player-table { top: 108px !important; }
+
+/* ---------- current mission card (under the health bar) ---------- */
+#mission-hud { width: max(calc(var(--radar) + 10px), 196px); pointer-events: none; font-family: var(--hud-font); color: var(--ink); }
+#mission-hud .ms-idle {
+    display: inline-block; font: 800 11px var(--hud-font); background: var(--paper); border: 2px solid var(--ink);
+    border-radius: 10px; padding: 4px 8px; box-shadow: 2px 2px 0 var(--ink); opacity: .9;
+}
+#mission-hud.active {
+    background: var(--paper); border: 3px solid var(--ink); border-radius: 14px; box-shadow: 3px 3px 0 var(--ink); padding: 7px 9px 8px;
+}
+#mission-hud .ms-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+#mission-hud .ms-app { background: var(--teal); color: #fff; border: 2px solid var(--ink); border-radius: 7px; padding: 1px 6px; font: 900 10px var(--hud-font); }
+#mission-hud .ms-item { font: 800 11px var(--hud-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mission-hud .ms-step { font: 700 13px/1.25 var(--hud-font); padding-left: 8px; border-left: 4px solid var(--coral); }
+#mission-hud .ms-step.dropoff { border-left-color: var(--teal); }
+#mission-hud .ms-meta { display: flex; gap: 8px; margin-top: 5px; font: 800 11px var(--hud-font); }
+#mission-hud .ms-timer.hot { color: #e0283a; animation: hearts-low .5s ease-in-out infinite alternate; }
+
+/* ---------- phone ---------- */
+#phone {
+    position: fixed; right: 26px; bottom: 22px; z-index: 2500; width: 272px; height: min(540px, calc(100vh - 44px));
+    transform: translateY(calc(100% + 40px)) rotate(6deg); transition: transform .28s cubic-bezier(.2, .9, .3, 1.15); pointer-events: none;
+}
+#phone.open { transform: none; pointer-events: auto; }
+#phone .ph-body {
+    box-sizing: border-box; height: 100%; display: flex; flex-direction: column; background: var(--ink);
+    border-radius: 36px; padding: 10px 10px 8px; box-shadow: 6px 6px 0 rgba(21, 19, 28, .5), inset 0 0 0 2px #3a3548;
+}
+#phone .ph-status { display: flex; align-items: center; justify-content: space-between; color: #fff; font: 800 11px var(--hud-font); padding: 2px 12px 6px; }
+#phone .ph-notch { width: 70px; height: 16px; border-radius: 10px; background: #000; }
+#phone .ph-screen {
+    flex: 1; min-height: 0; border-radius: 26px; overflow: hidden; position: relative;
+    background: linear-gradient(170deg, #3d9bf5 0%, #7cc6ff 45%, #ffd23f 100%);
+}
+#phone .ph-homebar { width: 90px; height: 5px; margin: 7px auto 0; border-radius: 5px; background: #fff; border: 0; opacity: .8; cursor: pointer; }
+#phone .ph-home { height: 100%; display: flex; flex-direction: column; padding: 18px 14px; box-sizing: border-box; overflow-y: auto; scrollbar-width: none; }
+#phone .ph-clock {
+    text-align: center; color: #fff; font: 900 46px/1 var(--hud-font); -webkit-text-stroke: 4px var(--ink); paint-order: stroke fill;
+    text-shadow: 3px 3px 0 var(--ink); margin: 6px 0 22px;
+}
+#phone .ph-clock small { display: block; margin-top: 8px; font-size: 18px; color: #7ff08f; }
+#phone .ph-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 8px; }
+#phone .ph-icon {
+    display: flex; flex-direction: column; align-items: center; gap: 5px; background: none; border: 0; cursor: pointer; padding: 2px;
+    color: #fff; font: 800 11px var(--hud-font); -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; border-radius: 14px;
+}
+#phone .ph-icon span {
+    width: 54px; height: 54px; display: grid; place-items: center; font-size: 27px; border-radius: 16px;
+    border: 3px solid var(--ink); box-shadow: 2px 3px 0 var(--ink); -webkit-text-stroke: 0; transition: transform .1s;
+}
+#phone .ph-icon:hover span, #phone .ph-icon.kb-focus span { transform: translateY(-3px) rotate(-3deg); }
+#phone .kb-focus { outline: 3px solid var(--sun); outline-offset: 2px; }
+#phone .ph-app { height: 100%; display: flex; flex-direction: column; background: var(--paper); }
+#phone .ph-bar {
+    display: flex; align-items: center; gap: 6px; padding: 12px 10px 10px; background: var(--app); color: #fff;
+    font: 900 17px var(--hud-font); -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; border-bottom: 3px solid var(--ink);
+}
+#phone .ph-back {
+    width: 30px; height: 30px; border-radius: 10px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink);
+    font: 900 20px/1 var(--hud-font); cursor: pointer; -webkit-text-stroke: 0; padding: 0 0 3px;
+}
+#phone .ph-content { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; scrollbar-width: none; }
+#phone .ph-card { background: #fff; border: 2px solid var(--ink); border-radius: 14px; padding: 9px 10px; box-shadow: 2px 2px 0 var(--ink); font: 700 12px/1.35 var(--hud-font); color: var(--ink); }
+#phone .ph-card.current { border-width: 3px; background: var(--paper-2); }
+#phone .ph-tag { display: inline-block; font: 900 9.5px var(--hud-font); letter-spacing: .8px; background: var(--sun); border: 2px solid var(--ink); border-radius: 6px; padding: 1px 6px; margin-bottom: 5px; }
+#phone .ph-order { font: 900 14px/1.25 var(--hud-font); margin: 2px 0 4px; }
+#phone .ph-row { display: flex; flex-wrap: wrap; gap: 4px 10px; font: 800 11px var(--hud-font); margin: 4px 0; }
+#phone .ph-row.top { justify-content: space-between; font-size: 13px; }
+#phone .ph-pay { color: #1f9a3a; font-weight: 900; }
+#phone .ph-note { margin: 4px 0 6px; font: 700 12px/1.35 var(--hud-font); opacity: .8; }
+#phone .ph-btn {
+    width: 100%; margin-top: 6px; padding: 8px; border-radius: 12px; cursor: pointer; background: var(--app, var(--teal)); color: #fff;
+    border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--ink); font: 900 13px var(--hud-font);
+}
+#phone .ph-btn.ghost { background: var(--paper); color: var(--ink); }
+#phone .ph-btn:disabled { opacity: .45; cursor: default; }
+#phone .ph-stats { display: flex; justify-content: space-between; font: 800 11px var(--hud-font); opacity: .75; margin-top: auto; padding-top: 4px; }
+#phone .ph-empty { font: 700 12px var(--hud-font); opacity: .7; text-align: center; }
+#phone .ph-balance { text-align: center; font: 900 34px var(--hud-font); color: #1f9a3a; margin: 6px 0; }
+#phone .ph-balance small { display: block; font-size: 12px; color: var(--ink); opacity: .6; }
+#phone .ph-list { list-style: none; margin: 0; padding: 0; font: 700 12px var(--hud-font); }
+#phone .ph-list li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 2px; border-bottom: 2px dashed #e8dfca; }
+#phone .ph-list .in { color: #1f9a3a; }
+#phone .ph-list .out { color: #e0283a; }
+#phone .ph-weather { display: flex; flex-direction: column; align-items: center; font: 900 16px var(--hud-font); margin: 6px 0; }
+#phone .ph-weather .ph-wicon { font-size: 54px; }
+#phone .ph-weather b { font-size: 40px; }
+#teleport-flash { position: fixed; inset: 0; z-index: 99990; background: #fff; pointer-events: none; animation: tp-flash .55s ease-out forwards; }
+@keyframes tp-flash { from { opacity: .95; } to { opacity: 0; } }
+
+@media (orientation: landscape) and (max-height: 520px) {
+    body.touch-device #money-hud { top: 88px; right: 10px; font-size: 18px; -webkit-text-stroke-width: 4px; }
+    body.touch-device #wanted-stars { top: 112px !important; }
+    body.touch-device #mission-hud { width: 170px; }
+    body.touch-device #mission-hud.active { padding: 5px 7px; }
+    body.touch-device #mission-hud .ms-step { font-size: 11px; }
+    #phone { right: 50%; bottom: 6px; height: calc(100vh - 12px); width: 220px; transform: translate(50%, calc(100% + 40px)); }
+    #phone.open { transform: translate(50%, 0); }
+    #phone .ph-clock { font-size: 34px; margin-bottom: 12px; }
+    #phone .ph-icon span { width: 44px; height: 44px; font-size: 22px; }
+}

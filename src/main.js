@@ -19,6 +19,8 @@ import { PoliceSystem } from './PoliceSystem.js';
 import { BloodSystem } from './BloodSystem.js';
 import { HealthHud } from './HealthHud.js';
 import { Minimap } from './Minimap.js';
+import { Wallet, Deliveries } from './Deliveries.js';
+import { Phone } from './Phone.js';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -1159,6 +1161,7 @@ function toggleMusic() {
         }
     }
     updateVolumeIcon();
+    musicBtn.dataset.playing = String(musicStarted && !musicMuted); // read by the phone's Music app
 }
 
 // Music button click
@@ -1206,17 +1209,7 @@ if (volumeIcon) {
     });
 }
 
-// M key to toggle music
-window.addEventListener('keydown', (e) => {
-    if (e.key === 'm' || e.key === 'M') {
-        // Don't toggle if chat input is focused
-        const chatInput = document.getElementById('chat-input');
-        if (chatInput && document.activeElement === chatInput) {
-            return;
-        }
-        toggleMusic();
-    }
-});
+// (M opens the phone now; music lives in the phone's Music app and Settings > Sound.)
 
 // Start music when joining game (after user interaction)
 // Note: network may not be initialized yet due to async WebGPU init
@@ -1927,10 +1920,6 @@ window.addEventListener('keydown', (e) => {
         if (emoteWheel) emoteWheel.classList.toggle('active');
     }
 
-    // M key to toggle Mute
-    if (e.key === 'm' || e.key === 'M') {
-        toggleMusic();
-    }
 
     // P key to open drawing
     if (e.key === 'p' || e.key === 'P') {
@@ -2210,6 +2199,10 @@ function setupPoseEditor(frog) {
         world.blood = new BloodSystem(world);
         world.minimap = new Minimap(world);
         world.healthHud = new HealthHud(world.minimap.slot);
+        // Money, HopEats delivery jobs and the phone (M).
+        world.wallet = new Wallet();
+        world.deliveries = new Deliveries(world, world.wallet);
+        world.phone = new Phone(world, input, world.deliveries, world.wallet);
         setupBloodToggle(world);
         setupSkyOptions(world);
         setupSettingsTabs();

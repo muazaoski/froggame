@@ -1392,6 +1392,7 @@ transform - origin: right center;
         this.blood?.update(dt);
         this.updateHealth(dt);
         this.minimap?.update(dt);
+        this.deliveries?.update(dt);
         this.wanted?.update();
         this.traffic?.update(dt);
         this.updateColliderStreaming();

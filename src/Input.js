@@ -598,7 +598,7 @@ export class Input {
         }
 
         // Check if clicking on UI elements - don't trigger game actions
-        const isUIClick = e.target.closest('button, input, textarea, .panel, .panel-overlay, .bottom-left-buttons, #profile-modal, #dm-chat-panel, #emote-wheel, #friend-list-overlay, #profile-editor-overlay, #art-edit-ui, #drawing-modal, #note-creator-modal, #note-viewer-modal');
+        const isUIClick = e.target.closest('button, input, textarea, #phone, .panel, .panel-overlay, .bottom-left-buttons, #profile-modal, #dm-chat-panel, #emote-wheel, #friend-list-overlay, #profile-editor-overlay, #art-edit-ui, #drawing-modal, #note-creator-modal, #note-viewer-modal');
 
         // Left click uses the selected hotbar item (tongue by default);
         // cursor-mode clicks are still delivered for placing art/notes.

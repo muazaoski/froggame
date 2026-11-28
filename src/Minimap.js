@@ -190,6 +190,30 @@ export class Minimap {
             dot(other.mesh.position.x, other.mesh.position.z, 3.4, '#ffd23f');
         }
 
+        // Delivery target: a pin on the map, or an arrow on the rim when it's
+        // off the map (pointing the way to go).
+        const target = this.world.deliveries?.target;
+        if (target) {
+            const dx = target.x - pp.x, dz = target.z - pp.z;
+            let sx = (dx * Math.cos(a) - dz * Math.sin(a)) * s, sy = (dx * Math.sin(a) + dz * Math.cos(a)) * s;
+            const rim = W / 2 - 11 * dpr, len = Math.hypot(sx, sy);
+            const color = target.kind === 'pickup' ? '#ff7a6b' : '#23b5a5';
+            g.save();
+            g.translate(W / 2, W / 2);
+            if (len > rim) {
+                sx *= rim / len; sy *= rim / len;
+                g.translate(sx, sy);
+                g.rotate(Math.atan2(sy, sx));
+                g.beginPath(); g.moveTo(9 * dpr, 0); g.lineTo(-6 * dpr, -7 * dpr); g.lineTo(-6 * dpr, 7 * dpr); g.closePath();
+            } else {
+                g.translate(sx, sy);
+                g.beginPath(); g.arc(0, 0, 7 * dpr, 0, Math.PI * 2);
+            }
+            g.fillStyle = color; g.fill(); g.lineWidth = 2.5 * dpr; g.strokeStyle = INK; g.stroke();
+            if (len <= rim) { g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 2.4 * dpr, 0, Math.PI * 2); g.fill(); }
+            g.restore();
+        }
+
         // You: a chunky coral arrow pointing where the frog faces.
         const face = frog.facingAngle ?? 0;
         g.save();
