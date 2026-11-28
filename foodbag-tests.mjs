@@ -1,0 +1,130 @@
+// Headless checks for the HopEats bag (src/FoodBag.js): grading rules and the
+// cost of stepping a full bag while riding. Run: node foodbag-tests.mjs
+import assert from 'node:assert/strict';
+import Matter from 'matter-js';
+import { FoodBag, makeOrder } from './src/FoodBag.js';
+
+const { Body } = Matter;
+let pass = 0;
+const test = (name, fn) => { fn(); pass++; console.log('ok -', name); };
+const settle = (bag, s = 2) => { for (let i = 0; i < s * 60; i++) bag.step(1 / 60); };
+const fx = (o = {}) => ({ suspension: 1, wrap: 1, cupholder: false, divider: false, bagScale: 1, ...o });
+
+// Put item `it` straight into the bag at (x, bottom-aligned on y) and let it settle.
+const place = (bag, it, x, yBottom, angle = 0) => {
+    Body.setPosition(it.body, { x, y: yBottom - it.def.h / 2 });
+    Body.setAngle(it.body, angle);
+    Body.setVelocity(it.body, { x: 0, y: 0 });
+    Body.setAngularVelocity(it.body, 0);
+};
+
+const defsByName = (names) => {
+    const pool = Array.from({ length: 40 }, () => ['PIZZA', 'BURGER', 'BOBA', 'SUSHI', 'BAKERY', 'CURRY', 'KEBAB', 'WAFFLES'].flatMap(c => makeOrder(c, 5))).flat();
+    return names.map(n => { const d = pool.find(p => p.name === n); assert.ok(d, 'missing ' + n); return d; });
+};
+
+test('makeOrder gives n items, first is the restaurant dish', () => {
+    for (let n = 1; n <= 5; n++) {
+        const o = makeOrder('PIZZA', n);
+        assert.equal(o.length, n);
+        assert.equal(o[0].name, 'Pizza box');
+    }
+});
+
+test('upright drink on a flat box: grade A', () => {
+    const bag = new FoodBag(fx());
+    bag.load(defsByName(['Waffle box', 'Boba']));
+    const [pizza, boba] = bag.items, b = bag.bag;
+    place(bag, pizza, (b.x0 + b.x1) / 2, b.floor - 1);
+    place(bag, boba, b.x0 + 30, b.floor - pizza.def.h - 2);
+    settle(bag);
+    assert.ok(bag.allPacked());
+    assert.equal(bag.grade().grade, 'A', JSON.stringify(bag.grade()));
+});
+
+test('tipped drink is flagged', () => {
+    const bag = new FoodBag(fx());
+    bag.load(defsByName(['Boba']));
+    const [boba] = bag.items, b = bag.bag;
+    place(bag, boba, (b.x0 + b.x1) / 2, b.floor - 1 - (boba.def.h - boba.def.w) / 2, Math.PI / 2);
+    settle(bag);
+    assert.ok(bag.grade().issues.includes('liquid-tilted'));
+});
+
+test('hot stacked on cold counts as touching (no centre-distance loophole)', () => {
+    const bag = new FoodBag(fx());
+    bag.load(defsByName(['Boba', 'Fries']));
+    const [boba, fries] = bag.items, b = bag.bag;
+    const x = b.x1 - 30;
+    place(bag, boba, x, b.floor - 1);
+    place(bag, fries, x, b.floor - boba.def.h - 2);
+    settle(bag);
+    assert.ok(bag.grade().issues.includes('hot-cold'), JSON.stringify(bag.grade()));
+});
+
+test('hot and cold on opposite ends are fine; divider separates neighbours', () => {
+    const bag = new FoodBag(fx());
+    bag.load(defsByName(['Boba', 'Fries']));
+    const [boba, fries] = bag.items, b = bag.bag;
+    place(bag, boba, b.x1 - 25, b.floor - 1);
+    place(bag, fries, b.x0 + 25, b.floor - 1);
+    settle(bag);
+    assert.ok(!bag.grade().issues.includes('hot-cold'));
+
+    const div = new FoodBag(fx({ divider: true }));
+    div.load(defsByName(['Boba', 'Fries']));
+    const [b2, f2] = div.items, m = (div.bag.x0 + div.bag.x1) / 2;
+    place(div, b2, m + 26, div.bag.floor - 1);
+    place(div, f2, m - 26, div.bag.floor - 1);
+    settle(div);
+    assert.ok(!div.grade().issues.includes('hot-cold'), JSON.stringify(div.grade()));
+});
+
+test('heavy on fragile is flagged', () => {
+    const bag = new FoodBag(fx());
+    bag.load(defsByName(['Sushi tray', 'Pizza box']));
+    const [sushi, pizza] = bag.items, b = bag.bag, x = (b.x0 + b.x1) / 2;
+    place(bag, sushi, x, b.floor - 1);
+    place(bag, pizza, x, b.floor - sushi.def.h - 2);
+    settle(bag);
+    assert.ok(bag.grade().issues.includes('fragile-under-heavy'), JSON.stringify(bag.grade()));
+});
+
+test('riding: braking hard damages, suspension + bubble wrap soften it', () => {
+    const run = (effects, names = ['Cake box', 'Croissants']) => {
+        const bag = new FoodBag(fx(effects));
+        bag.load(defsByName(names));
+        const b = bag.bag;
+        bag.items.forEach((it, i) => place(bag, it, b.x0 + 40 + i * 90, b.floor - 1));
+        settle(bag);
+        bag.zip();
+        // Ten emergency stops / launches.
+        for (let k = 0; k < 10; k++) {
+            for (let i = 0; i < 12; i++) bag.step(1 / 60, { fwd: k % 2 ? 160 : -160, up: 0 });
+            for (let i = 0; i < 30; i++) bag.step(1 / 60);
+        }
+        return bag.quality;
+    };
+    const raw = run({}), soft = run({ suspension: .35, wrap: .35 });
+    const snug = run({}, ['Cake box', 'Croissants', 'Burger box']); // fills the bag wall to wall
+    console.log(`   quality after 10 hard stops: loose ${raw.toFixed(1)}%, loose + max upgrades ${soft.toFixed(1)}%, snug ${snug.toFixed(1)}%`);
+    assert.ok(raw < 100, 'hard braking should cost something');
+    assert.ok(soft > raw, 'upgrades should protect the food');
+    assert.ok(snug > raw, 'a snug bag should protect the food');
+});
+
+test('worst case cost: 5 items + big bag, 600 ride steps', () => {
+    const bag = new FoodBag(fx({ bagScale: 1.4 }));
+    bag.load(makeOrder('PIZZA', 5));
+    const b = bag.bag;
+    bag.items.forEach((it, i) => place(bag, it, b.x0 + 30 + (i % 3) * 60, b.floor - 1 - Math.floor(i / 3) * 60));
+    settle(bag);
+    bag.zip();
+    const t0 = performance.now();
+    for (let i = 0; i < 600; i++) bag.step(1 / 60, { fwd: Math.sin(i / 7) * 120, up: Math.cos(i / 5) * 60 }, i % 120 === 0 ? 8 : 0);
+    const per = (performance.now() - t0) / 600;
+    console.log(`   ${per.toFixed(3)} ms per 60 Hz step`);
+    assert.ok(per < 1, 'bag physics should stay well under 1 ms per frame');
+});
+
+console.log(`\n${pass} passed`);

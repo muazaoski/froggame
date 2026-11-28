@@ -12,7 +12,11 @@
 
 const SHOP = {
     scooter: { name: 'Turbo Scooter', icon: '🛴', desc: 'Faster scooter: +12% speed per level.', prices: [150, 400, 900] },
-    bag:     { name: 'Insulated Bag', icon: '🎒', desc: 'Food takes less damage: −35% per level.', prices: [120, 350] },
+    bigbag:  { name: 'Bigger Bag',    icon: '🎒', desc: 'More room to pack: +20% bag size per level.', prices: [180, 450] },
+    suspension: { name: 'Suspension', icon: '🛞', desc: 'Softer ride: the food feels 30% fewer jolts per level.', prices: [140, 380, 800] },
+    wrap:    { name: 'Bubble Wrap',   icon: '🫧', desc: 'Packaging takes less damage per hit: −35% per level.', prices: [120, 350] },
+    cupholder: { name: 'Cup Holder',  icon: '🥤', desc: 'Drinks stay upright and never spill.', prices: [160] },
+    divider: { name: 'Insulated Divider', icon: '🧊', desc: 'Keeps hot and cold apart: no more melting.', prices: [220] },
     legs:    { name: 'Spring Legs',   icon: '🦵', desc: 'Jump higher: +10% per level.', prices: [200, 600] },
     charm:   { name: 'Lucky Charm',   icon: '🍀', desc: '+20% tips on every delivery.', prices: [300] },
     snack:   { name: 'Fly Smoothie',  icon: '🥤', desc: 'Heal to full right now.', prices: [25], consumable: true },
@@ -54,9 +58,9 @@ function setup(db) {
         setGuest: db.prepare('UPDATE guest_wallets SET money = ?, deliveries = ?, earned = ?, upgrades = ?, updated_at = CURRENT_TIMESTAMP WHERE token = ?'),
         log: db.prepare('INSERT INTO economy_log (owner, user_id, amount, label, kind) VALUES (?, ?, ?, ?, ?)'),
         history: db.prepare('SELECT amount, label, created_at FROM economy_log WHERE owner = ? ORDER BY id DESC LIMIT 12'),
-        topAll: db.prepare('SELECT username AS name, earned, deliveries FROM users WHERE earned > 0 ORDER BY earned DESC, deliveries DESC LIMIT 10'),
+        topAll: db.prepare(`SELECT username AS name, earned, deliveries, (upgrades LIKE '%"_smooth":1%') AS smooth FROM users WHERE earned > 0 ORDER BY earned DESC, deliveries DESC LIMIT 10`),
         rankAll: db.prepare('SELECT COUNT(*) + 1 AS rank FROM users WHERE earned > ?'),
-        topWeek: db.prepare(`SELECT u.username AS name, SUM(l.amount) AS earned, COUNT(*) AS deliveries FROM economy_log l JOIN users u ON u.id = l.user_id
+        topWeek: db.prepare(`SELECT u.username AS name, SUM(l.amount) AS earned, COUNT(*) AS deliveries, (u.upgrades LIKE '%"_smooth":1%') AS smooth FROM economy_log l JOIN users u ON u.id = l.user_id
             WHERE l.kind = 'delivery' AND l.user_id IS NOT NULL AND l.created_at >= ? GROUP BY l.user_id ORDER BY earned DESC LIMIT 10`),
         weekOf: db.prepare(`SELECT COALESCE(SUM(amount), 0) AS earned FROM economy_log WHERE kind = 'delivery' AND user_id = ? AND created_at >= ?`),
         rankWeek: db.prepare(`SELECT COUNT(*) + 1 AS rank FROM (SELECT user_id, SUM(amount) AS e FROM economy_log WHERE kind = 'delivery' AND user_id IS NOT NULL AND created_at >= ? GROUP BY user_id) WHERE e > ?`),
@@ -137,20 +141,26 @@ function attach(io, db, { auth, players }) {
             const { base, tipMax, timeLimit } = tripPay(j.trip);
             const late = elapsed > timeLimit;
             const charm = w.upgrades.charm ? 1.2 : 1;
-            const tip = late ? 0 : Math.round(tipMax * ((timeLimit - elapsed) / timeLimit + .25) * quality * charm);
+            // Pro Packer: a well-packed bag earns a bigger tip (grade from the packing screen).
+            const packing = { A: 1.25, B: 1.1 }[d.grade] || 1;
+            const tip = late ? 0 : Math.round(tipMax * ((timeLimit - elapsed) / timeLimit + .25) * quality * charm * packing);
             const pay = Math.round((late ? base * .5 : base) * (.6 + .4 * quality));
             const total = pay + tip;
             w.money += total; w.deliveries += 1; w.earned += total;
+            // Smooth Operator: 10 deliveries in a row with zero damage.
+            w.upgrades._streak = quality >= .99 && !late ? (w.upgrades._streak || 0) + 1 : 0;
+            const badge = w.upgrades._streak >= 10 && !w.upgrades._smooth;
+            if (badge) w.upgrades._smooth = 1;
             save(s, w);
             q.log.run(s.owner, s.userId, total, `HopEats · ${j.restaurant}`, 'delivery');
             s.job = null; s.lastDelivery = now;
-            socket.emit('econ:paid', { total, tip, late, quality: Math.round(quality * 100), elapsed: Math.round(elapsed) });
+            socket.emit('econ:paid', { total, tip, late, quality: Math.round(quality * 100), elapsed: Math.round(elapsed), proPacker: packing > 1.2 && !late, streak: w.upgrades._streak, badge });
             socket.emit('econ:state', state(s));
         });
 
         // Shop: the server knows the prices and what you own.
         socket.on('econ:buy', (itemId, cb) => {
-            const s = session(), item = SHOP[itemId];
+            const s = session(), item = Object.prototype.hasOwnProperty.call(SHOP, itemId) ? SHOP[itemId] : null;
             const reply = typeof cb === 'function' ? cb : () => {};
             if (!s || !item) return reply({ ok: false, error: 'Unknown item' });
             const w = load(s), level = w.upgrades[itemId] || 0;

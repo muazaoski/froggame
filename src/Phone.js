@@ -3,7 +3,7 @@
 // (teleport home / set home), Scooter (call one to you), Weather, Music,
 // Bank, Settings. Arrow keys + Enter navigate, Backspace goes back, Esc or
 // M closes. You can keep walking while it's open; the mouse is freed.
-import { APP_NAME, money } from './Deliveries.js';
+import { APP_NAME, money, orderLabel } from './Deliveries.js';
 import { WEATHER } from './EnvironmentCycle.js';
 
 const APPS = [
@@ -153,7 +153,7 @@ export class Phone {
             const t = Math.ceil(j.timeLeft);
             body = `<div class="ph-card current">
                 <div class="ph-tag">${j.stage === 'pickup' ? '1 · PICK UP' : '2 · DELIVER'}</div>
-                <div class="ph-order">${j.qty}× ${esc(j.item)}</div>
+                <div class="ph-order">${esc(orderLabel(j))}</div>
                 <div>${stage}</div>
                 <div class="ph-row"><span>💵 ${money(j.pay)} + tip</span><span>${j.stage === 'dropoff' ? `⏱ ${t >= 0 ? t + 's' : 'LATE'}` : `⏱ ${j.timeLimit}s`}</span><span>🥡 ${Math.round(j.quality)}%</span></div>
                 <button type="button" class="ph-btn ghost" data-act="cancel">Cancel order</button></div>`;
@@ -161,13 +161,16 @@ export class Phone {
             const offers = d.getOffers();
             body = offers.length ? offers.map((o, i) => `<div class="ph-card">
                 <div class="ph-row top"><b>${esc(o.restaurant.name)}</b><span class="ph-pay">${money(o.pay)}</span></div>
-                <div class="ph-order">${o.qty}× ${esc(o.item)}</div>
+                <div class="ph-order">${o.items ? o.items.map(i => i.emoji).join(' ') : esc(o.item)} <small>${o.qty} item${o.qty > 1 ? 's' : ''}</small></div>
                 <div class="ph-row"><span>📍 ${Math.round(o.toShop)} m away</span><span>🛵 ${Math.round(o.trip)} m trip</span><span>⏱ ${o.timeLimit}s</span></div>
                 <button type="button" class="ph-btn" data-act="accept" data-arg="${i}">Accept</button></div>`).join('')
                 : '<p class="ph-empty">No orders nearby right now.</p>';
             body += `<button type="button" class="ph-btn ghost" data-act="refresh">↻ New orders</button>`;
         }
-        body += `<div class="ph-stats"><span>🧾 ${d.stats.done} deliveries</span><span>💰 ${money(d.stats.earned)} earned</span></div>`;
+        const rating = d.rating;
+        body += `<div class="ph-stats"><span>🧾 ${d.stats.done} deliveries</span><span>${rating ? `⭐ ${rating.toFixed(1)}` : '⭐ —'}</span><span>🔥 ${d.streak}/10</span></div>`;
+        if (d.smooth) body += `<p class="ph-note center">🏅 Smooth Operator</p>`;
+        if (d.reviews.length) body += `<div class="ph-tag">REVIEWS</div>` + d.reviews.slice(0, 5).map(r => `<div class="ph-card review"><div class="ph-row top"><b>${esc(r.customer)}</b><span>${'⭐'.repeat(r.stars)}</span></div><p class="ph-note">“${esc(r.text)}”</p></div>`).join('');
         return this.page(`🛵 ${APP_NAME}`, '#23b5a5', body);
     }
 
@@ -234,7 +237,7 @@ export class Phone {
         if (!b) return this.page('🏆 Leaders', '#ff8a3d', '<p class="ph-empty">Loading the leaderboard…</p>');
         const list = this.boardTab === 'weekly' ? b.weekly : b.allTime;
         const medal = (i) => ['🥇', '🥈', '🥉'][i] || `#${i + 1}`;
-        const rows = list.length ? `<ol class="ph-board">${list.map((r, i) => `<li class="${b.you && r.name === b.you.name ? 'me' : ''}"><span class="rk">${medal(i)}</span><span class="nm">${esc(r.name)}</span><b>${esc(money(r.earned))}</b></li>`).join('')}</ol>`
+        const rows = list.length ? `<ol class="ph-board">${list.map((r, i) => `<li class="${b.you && r.name === b.you.name ? 'me' : ''}"><span class="rk">${medal(i)}</span><span class="nm">${esc(r.name)}${r.smooth ? ' 🏅' : ''}</span><b>${esc(money(r.earned))}</b></li>`).join('')}</ol>`
             : '<p class="ph-empty">No deliveries yet. Be the first! 🛵</p>';
         const you = b.you
             ? `<div class="ph-card current"><div class="ph-tag">YOU</div><div class="ph-row"><span>This week: <b>${b.you.rankWeek ? '#' + b.you.rankWeek : '—'}</b> · ${money(b.you.weekEarned)}</span><span>All time: <b>${b.you.rankAll ? '#' + b.you.rankAll : '—'}</b> · ${money(b.you.earned)}</span></div></div>`

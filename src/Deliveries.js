@@ -8,6 +8,8 @@
 // Markers: a beacon in the world, a pin on the minimap (an arrow on its rim
 // when the target is off the map) and a mission card under the health bar.
 import * as THREE from 'three/webgpu';
+import { FoodBag, makeOrder } from './FoodBag.js';
+import { PackingPanel, BagHud } from './PackingUI.js';
 
 export const APP_NAME = 'HopEats';
 
@@ -28,6 +30,13 @@ export const money = fmt;
 
 // ---------------------------------------------------------------- wallet
 // Pay preview (the server computes the real pay with the same formula).
+// What the order is, for cards and toasts: "🍕 Pizza box" or "4 items 🍕🥤🥚🍕".
+export function orderLabel(j) {
+    const it = j.items;
+    if (!it?.length) return `${j.qty}× ${j.item}`;
+    return it.length === 1 ? `${it[0].emoji} ${it[0].name}` : `${it.length} items ${it.map(i => i.emoji).join('')}`;
+}
+
 export const tripPay = (trip) => ({ base: Math.round(10 + trip * .12), tipMax: Math.round(4 + trip * .05), timeLimit: Math.round(trip / 6.5 + 22) });
 
 // The wallet only displays what the server says (money, history).
@@ -84,6 +93,9 @@ export class Deliveries {
         this.upgrades = {};
         this.shop = {};
         this.registered = false;
+        this.streak = 0;
+        try { this.reviews = JSON.parse(localStorage.getItem('unfrog-reviews') || '[]'); } catch { this.reviews = []; }
+        if (typeof document !== 'undefined') { this.packer = new PackingPanel(); this.bagHud = new BagHud(); }
         this.buildBeacon();
         this.buildHud();
         this.connect();
@@ -106,6 +118,8 @@ export class Deliveries {
             this.wallet.setState(st);
             this.stats = { done: st.deliveries || 0, earned: st.earned || 0 };
             this.upgrades = st.upgrades || {};
+            this.streak = st.upgrades?._streak || 0;
+            this.smooth = !!st.upgrades?._smooth;
             this.shop = st.shop || {};
             this.registered = !!st.registered;
             this.changed();
@@ -114,7 +128,7 @@ export class Deliveries {
         socket.on('econ:reject', (why) => {
             const j = this.job;
             // Position not synced yet: step back and retry in a moment.
-            if (j && why === 'Not at the restaurant') { j.stage = 'pickup'; j.retryAt = performance.now() + 800; return; }
+            if (j && why === 'Not at the restaurant') { j.stage = 'packed'; j.retryAt = performance.now() + 800; return; }
             if (j && why === 'Not at the customer') { j.stage = 'dropoff'; j.retryAt = performance.now() + 800; return; }
             if (j?.stage === 'delivering') j.stage = 'dropoff';
             if (why === 'Too fast' || why === 'No active order' || /voided/.test(why)) { this.job = null; this.beacon.visible = false; this.changed(); }
@@ -125,7 +139,13 @@ export class Deliveries {
     // Upgrade effects (levels come from the server).
     get effects() {
         const u = this.upgrades || {};
-        return { scooter: 1 + .12 * (u.scooter || 0), bag: Math.max(.3, 1 - .35 * (u.bag || 0)), jump: 1 + .1 * (u.legs || 0) };
+        return {
+            scooter: 1 + .12 * (u.scooter || 0), jump: 1 + .1 * (u.legs || 0),
+            bagScale: 1 + .2 * (u.bigbag || 0),                 // Bigger Bag
+            suspension: [1, .7, .5, .35][u.suspension || 0],     // softer jolts
+            wrap: [1, .65, .35][u.wrap || 0],                    // Bubble Wrap: less damage per hit
+            cupholder: !!u.cupholder, divider: !!u.divider,
+        };
     }
 
     buy(itemId) {
@@ -172,10 +192,12 @@ export class Deliveries {
             used.add(r);
             const toShop = dist(p, r.door), trip = dist(r.door, h.door);
             const menu = MENUS[r.name] || ['🥡 Takeaway'];
-            const qty = 1 + Math.floor(Math.random() * 3);
+            // Orders grow as you gain experience: 1-2 items at first, up to 5.
+            const qty = Math.max(1, Math.min(5, 1 + Math.floor(this.stats.done / 4) + (Math.random() < .4 ? 1 : 0)));
+            const items = makeOrder(r.name, qty);
             offers.push({
                 id: Math.random().toString(36).slice(2), restaurant: r, house: h,
-                item: menu[Math.floor(Math.random() * menu.length)], qty,
+                item: menu[Math.floor(Math.random() * menu.length)], qty, items,
                 customer: CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)],
                 toShop, trip,
                 ...tripPay(trip), // same formula as the server
@@ -191,7 +213,7 @@ export class Deliveries {
         if (this.job) return false;
         this.job = { ...offer, stage: 'pickup', timeLeft: offer.timeLimit, quality: 100, lastHealth: this.world.localFrog?.health ?? 0 };
         this.offers = this.offers.filter(o => o !== offer);
-        this.world.showToast?.(`${APP_NAME}: pick up ${offer.qty}× ${offer.item} at ${offer.restaurant.name}`);
+        this.world.showToast?.(`${APP_NAME}: pick up ${orderLabel(offer)} at ${offer.restaurant.name}`);
         this.changed();
         return true;
     }
@@ -201,6 +223,9 @@ export class Deliveries {
         const msg = reason === 'timeout' ? 'Order cancelled — the customer gave up 😤' : 'Order cancelled.';
         this.job = null;
         this.beacon.visible = false;
+        this.packing = false;
+        this.packer?.close(false);
+        this.bagHud?.hide(); this.bag = null;
         this.socket?.emit('econ:cancel');
         this.world.showToast?.(msg);
         this.changed();
@@ -222,21 +247,35 @@ export class Deliveries {
         if (hudDue) this.hudTimer = .2; // the card refreshes 5x a second, not every frame
         if (!j || !p) { if (hudDue) this.renderHud(); return; }
         const frog = this.world.localFrog;
-        // Food gets damaged when you do.
-        if (frog) {
-            if (frog.health < j.lastHealth && !frog.isDead) j.quality = Math.max(0, j.quality - (j.lastHealth - frog.health) * .45 * this.effects.bag);
+        // The bag rides with you: it feels your acceleration, crashes shake it.
+        if (frog && this.bag && j.stage !== 'pickup') {
+            let kick = 0;
+            if (frog.health < j.lastHealth) kick = (j.lastHealth - frog.health) * .25;
+            if (frog.isDead) kick = 40;
             j.lastHealth = frog.health;
-            if (frog.isDead && j.stage === 'dropoff') { j.quality = 0; }
+            const v = frog.body.velocity, prev = this._prevVel || { x: v.x, y: v.y, z: v.z };
+            const h = Math.max(dt, 1 / 240);
+            let ax = (v.x - prev.x) / h, ay = (v.y - prev.y) / h, az = (v.z - prev.z) / h;
+            if (Math.hypot(v.x - prev.x, v.y - prev.y, v.z - prev.z) > 60) ax = ay = az = 0; // teleport/respawn, not a bump
+            this._prevVel = { x: v.x, y: v.y, z: v.z };
+            const fa = frog.facingAngle || 0, fwd = ax * Math.sin(fa) + az * Math.cos(fa);
+            const sm = this._acc ||= { fwd: 0, up: 0 };
+            sm.fwd += (fwd - sm.fwd) * .5; sm.up += (ay - sm.up) * .5; // light smoothing
+            this.bag.step(dt, sm, kick);
+            j.quality = this.bag.quality;
+            this.bagHud?.draw();
         }
         const waiting = performance.now() < (j.retryAt || 0);
         if (j.stage === 'pickup') {
-            if (!waiting && Math.hypot(p.x - j.restaurant.door.x, p.z - j.restaurant.door.z) < PICKUP_RADIUS && Math.abs(p.y - 1) < 4) {
+            if (!waiting && !this.packing && Math.hypot(p.x - j.restaurant.door.x, p.z - j.restaurant.door.z) < PICKUP_RADIUS && Math.abs(p.y - 1) < 4) this.startPacking();
+        } else if (j.stage === 'packed') {
+            // After the packing screen: tell the server and start the clock.
+            if (!waiting) {
                 j.stage = 'dropoff';
-                j.timeLeft = j.timeLimit;
+                if (!j.clockStarted) { j.timeLeft = j.timeLimit; j.clockStarted = true; }
                 this.socket?.emit('econ:pickup', { id: j.id, restaurant: j.restaurant.name, rx: j.restaurant.door.x, rz: j.restaurant.door.z, hx: j.house.door.x, hz: j.house.door.z });
-                if (!j.toldPickup) this.world.showToast?.(`Picked up ${j.qty}× ${j.item}! Deliver to ${j.customer}, ${j.house.address}`);
+                if (!j.toldPickup) this.world.audio?.playSpatial?.('respawn', frog.mesh.position, { volume: .5, playbackRate: 1.6 });
                 j.toldPickup = true;
-                this.world.audio?.playSpatial?.('respawn', frog.mesh.position, { volume: .5, playbackRate: 1.6 });
                 this.changed();
             }
         } else if (j.stage === 'dropoff') {
@@ -252,18 +291,78 @@ export class Deliveries {
         const j = this.job;
         j.stage = 'delivering';
         if (!this.socket?.connected) { this.world.showToast?.(`${APP_NAME}: offline - can't get paid`); j.stage = 'dropoff'; return; }
-        this.socket.emit('econ:deliver', { id: j.id, quality: Math.round(j.quality) });
+        this.socket.emit('econ:deliver', { id: j.id, quality: Math.round(j.quality), grade: j.packGrade?.grade || 'C' });
     }
 
     onPaid(r) {
         const j = this.job;
-        const rating = r.late ? '⭐⭐' : r.quality > 80 && r.tip > 0 ? '⭐⭐⭐⭐⭐' : r.quality > 50 ? '⭐⭐⭐⭐' : '⭐⭐⭐';
+        const review = this.review(j, r);
+        const rating = '⭐'.repeat(review.stars);
         this.wallet.pop(r.total);
-        this.world.showToast?.(`Delivered! ${rating} +${money(r.total)}${r.tip ? ` (tip ${money(r.tip)})` : r.late ? ' (late)' : ''}`);
+        this.world.showToast?.(`Delivered! ${rating} +${money(r.total)}${r.tip ? ` (tip ${money(r.tip)})` : r.late ? ' (late)' : ''}${r.proPacker ? ' · Pro Packer!' : ''}`);
+        setTimeout(() => this.world.showToast?.(`${review.customer}: “${review.text}”`), 1800);
+        if (r.badge) setTimeout(() => this.world.showToast?.('🏅 Smooth Operator! 10 perfect deliveries in a row'), 3600);
+        this.bagHud?.hide(); this.bag = null;
         if (this.world.localFrog?.mesh) this.world.audio?.playSpatial?.('respawn', this.world.localFrog.mesh.position, { volume: .7, playbackRate: 1.25 });
         if (j) { this.job = null; this.beacon.visible = false; }
         this.offersAt = 0; // fresh orders
         this.changed();
+    }
+
+    // ---- packing at the restaurant -------------------------------------------
+    startPacking() {
+        const j = this.job;
+        if (!j || !this.packer) { if (j) j.stage = 'packed'; return; }
+        this.packing = true;
+        const frog = this.world.localFrog;
+        if (frog?.body) frog.body.velocity.set(0, frog.body.velocity.y, 0);
+        if (frog?.isRidingScooter && frog.currentScooter) frog.currentScooter.dismount();
+        this.world.phone?.toggle(false);
+        this.bag = new FoodBag(this.effects);
+        this.bag.load(j.items || makeOrder(j.restaurant.name, j.qty));
+        this.packer.open(this.bag, j, {
+            onDone: (grade) => {
+                this.packing = false;
+                if (this.job !== j) return;
+                j.packGrade = grade;
+                j.stage = 'packed';
+                j.lastHealth = frog?.health ?? 0;
+                this._prevVel = null;
+                this.bagHud?.show(this.bag);
+                this.world.showToast?.(`Packed! Grade ${grade.grade}${grade.grade === 'A' ? ' 🏆' : ''} — deliver to ${j.customer}, ${j.house.address}`);
+            },
+            onCancel: () => { this.packing = false; this.cancel(); },
+        });
+    }
+
+    // ---- customer reviews --------------------------------------------------------
+    review(j, r) {
+        const q = r.quality, sum = this.bag?.summary() || {}, grade = j?.packGrade?.grade || 'C';
+        let stars = r.late ? 2 : q >= 95 ? 5 : q >= 80 ? 4 : q >= 55 ? 3 : q >= 30 ? 2 : 1;
+        if (!r.late && grade === 'A' && stars < 5 && q >= 85) stars++;
+        const worst = Object.entries(sum).sort((a, b) => b[1] - a[1])[0]?.[0];
+        const pick = (l) => l[Math.floor(Math.random() * l.length)];
+        const LINES = {
+            perfect: ['Perfect, still hot! Tipping extra 🐸', 'Fastest frog in the city!', 'Packed like art. 10/10', 'Not a single drop spilled. Hero.'],
+            late: ['Took forever... food is cold 😒', 'I almost ordered from another app.', 'Late again, frog.'],
+            spilled: ['My drink was SIDEWAYS 😡', 'Everything is soaked in boba.', 'Who packs soup upside down?!'],
+            crushed: ['Why is my cake flat?!', 'Something heavy sat on my sushi.', 'Crushed. Literally.'],
+            melted: ['My gelato is soup now 🫠', 'Ice cream next to curry? Really?'],
+            soggy: ['Everything is soggy...', 'My fries drowned.'],
+            bumped: ['Did you ride through a war zone?', 'The box looks like it fought a car.', 'Food was... shaken. Not stirred.'],
+            ok: ['Thanks, frog!', 'Good enough. Ribbit.', 'Food arrived. That\'s the job.'],
+        };
+        const text = r.late ? pick(LINES.late) : q >= 95 ? pick(LINES.perfect) : worst && sum[worst] > 8 ? pick(LINES[worst] || LINES.ok) : pick(LINES.ok);
+        const review = { stars, text, customer: j?.customer || 'Customer', restaurant: j?.restaurant?.name || '', at: Date.now() };
+        this.reviews.unshift(review);
+        this.reviews.length = Math.min(this.reviews.length, 20);
+        try { localStorage.setItem('unfrog-reviews', JSON.stringify(this.reviews)); } catch { /* storage denied */ }
+        return review;
+    }
+
+    get rating() {
+        if (!this.reviews.length) return null;
+        return this.reviews.reduce((s, r) => s + r.stars, 0) / this.reviews.length;
     }
 
     // ---- world beacon: a tall light column + bobbing arrow over the target
@@ -322,7 +421,7 @@ export class Deliveries {
             const step = j.stage === 'pickup' ? `Pick up · <b>${j.restaurant.name}</b>` : `Deliver · <b>${j.customer}</b>`;
             const timer = j.stage === 'dropoff' ? Math.ceil(j.timeLeft) : null;
             const timeTxt = timer === null ? '' : timer >= 0 ? `${Math.floor(timer / 60)}:${String(timer % 60).padStart(2, '0')}` : 'LATE';
-            html = `<div class="ms-head"><span class="ms-app">${APP_NAME}</span><span class="ms-item">${j.qty}× ${j.item}</span></div>
+            html = `<div class="ms-head"><span class="ms-app">${APP_NAME}</span><span class="ms-item">${orderLabel(j)}</span></div>
                 <div class="ms-step ${j.stage}">${step}</div>
                 <div class="ms-meta"><span>📍 ${dist} m</span>${timeTxt ? `<span class="ms-timer ${timer < 10 ? 'hot' : ''}">⏱ ${timeTxt}</span>` : `<span>💵 ${money(j.pay)}</span>`}
                 <span class="ms-food" title="Food condition">🥡 ${Math.round(j.quality)}%</span></div>`;
