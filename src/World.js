@@ -1105,6 +1105,7 @@ this.ppUniforms = {
                 if (this.particles) {
                     this.particles.spawnPunchImpact(targetFrog.mesh.position, direction);
                 }
+                this.blood?.spray(targetFrog.mesh.position, direction, isCritical ? 1.6 : 1);
 
 
                 hit = true;
@@ -1388,6 +1389,7 @@ transform - origin: right center;
         this.city?.update(dt);
         this.npcs?.update(dt);
         this.police?.update(dt);
+        this.blood?.update(dt);
         this.wanted?.update();
         this.traffic?.update(dt);
         this.updateColliderStreaming();

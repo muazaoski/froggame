@@ -371,6 +371,7 @@ export class TrafficSystem {
             const closing = -(body.velocity.x - v.vel.x) * n.x - (body.velocity.z - v.vel.z) * n.z;
             if (v.speed > 3.5 && n.y < 0.7 && frog.hitByVehicle?.(v.vel, n, v.speed + Math.max(0, closing) * .3)) {
                 v.stunned = 1.6; v.speed *= 0.35; // driver slams the brakes
+                this.world.blood?.spray(p, v.fwd, 1.5 + v.speed / 8);
                 this.world.npcs?.emitEvent({ type: 'carHit', position: p.clone(), victim: 'player', severity: 1 });
                 continue;
             }
@@ -437,6 +438,7 @@ export class TrafficSystem {
                 if (v.speed >= 3) {
                     const dir = v.fwd.clone().multiplyScalar(.75).add(hit.normal.clone().setY(0).multiplyScalar(.25));
                     if (npc.knock(dir, .8 + v.speed / 10, HIT_BY_CAR)) {
+                        this.world.blood?.spray(p, v.fwd, 1.3 + v.speed / 8);
                         v.stunned = 1.4; v.speed *= .35;
                         this.world.npcs?.emitEvent({ type: 'carHit', position: new THREE.Vector3(p.x, p.y, p.z), victim: npc, severity: 1 });
                         continue;

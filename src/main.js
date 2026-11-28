@@ -16,6 +16,7 @@ import { NpcSystem } from './NpcSystem.js';
 import { TrafficSystem } from './TrafficSystem.js';
 import { WantedSystem } from './WantedSystem.js';
 import { PoliceSystem } from './PoliceSystem.js';
+import { BloodSystem } from './BloodSystem.js';
 
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -587,6 +588,25 @@ function setupViewDistance(world) {
     });
     sync();
     world.updateChunkVisibility(true);
+}
+
+// Blood on/off (Settings). Remembered per browser.
+function setupBloodToggle(world) {
+    try {
+        const saved = localStorage.getItem('unfrog-blood');
+        if (saved === 'off') Config.bloodEnabled = false;
+    } catch { /* storage denied */ }
+    const group = document.getElementById('blood-options');
+    if (!group) return;
+    const sync = () => group.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', String((b.dataset.blood === 'on') === Config.bloodEnabled)));
+    group.addEventListener('click', (e) => {
+        const button = e.target.closest('button[data-blood]');
+        if (!button) return;
+        Config.bloodEnabled = button.dataset.blood === 'on';
+        try { localStorage.setItem('unfrog-blood', Config.bloodEnabled ? 'on' : 'off'); } catch { /* storage denied */ }
+        sync();
+    });
+    sync();
 }
 
 // --- LOGIN / AUTH LOGIC ---
@@ -2162,6 +2182,8 @@ function setupPoseEditor(frog) {
         world.traffic = new TrafficSystem(world);
         world.wanted = new WantedSystem();
         world.police = new PoliceSystem(world);
+        world.blood = new BloodSystem(world);
+        setupBloodToggle(world);
 
         // Initialize Drawing System
         drawingSystem = new DrawingSystem(world, network);

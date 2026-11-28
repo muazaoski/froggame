@@ -328,12 +328,17 @@ class Npc {
             k.landed = true;
             k.target = Math.ceil(k.angle / (Math.PI * 2)) * Math.PI * 2;
             this.system.world.particles?.spawnLandingDust?.(this.mesh.position.clone().setY(this.mesh.position.y - .4), 8, this.color);
+            this.system.world.blood?.spray(this.mesh.position, new THREE.Vector3(this.body.velocity.x, 0, this.body.velocity.z), .4);
         }
         if (k.landed) {
             k.angle += (k.target - k.angle) * Math.min(1, dt * 8);
             if (grounded) { v.x *= Math.max(0, 1 - dt * 5); v.z *= Math.max(0, 1 - dt * 5); }
             k.still += Math.hypot(v.x, v.z) < 1 ? dt : 0;
-        } else k.angle += k.spin * dt;
+        } else {
+            k.angle += k.spin * dt;
+            k.dripIn = (k.dripIn ?? 0) - dt;
+            if (k.time < .8 && k.dripIn <= 0) { k.dripIn = .06; this.system.world.blood?.drip(this.mesh.position); }
+        }
         if (k.landed && k.still > .9 && Math.abs(k.target - k.angle) < .05) {
             // Get up right here, a bit dazed, then walk on from this spot.
             this.knocked = null;
@@ -635,7 +640,7 @@ export class NpcSystem {
             if (d < radius + .6) {
                 const away = npc.mesh.position.clone().sub(position).setY(0);
                 const dir = direction.clone().setY(0).normalize().multiplyScalar(.7).add(away.normalize().multiplyScalar(.3));
-                if (npc.knock(dir, 1.2)) hits.push(npc);
+                if (npc.knock(dir, 1.2)) { hits.push(npc); this.world.blood?.spray(npc.mesh.position, dir, 1); }
             }
         }
         // Witnesses: a fight broke out here.

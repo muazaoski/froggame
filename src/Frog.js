@@ -2460,6 +2460,7 @@ export class Frog {
         v.y = Math.max(v.y, 4.5);
         const pos = this.mesh.position;
         this.particles?.spawnPunchImpact?.(pos, dir);
+        this.world?.blood?.spray(pos, dir, .5);
         this.world?.triggerScreenShake?.(.18, .18);
         this.audio?.playSpatial?.('punch', pos, { volume: .6 });
         this.audio?.playSpatial?.(Math.random() > .5 ? 'grunt1' : 'grunt2', pos, { volume: .6 });
@@ -2517,6 +2518,8 @@ export class Frog {
             // Finish the roll on the nearest upright angle.
             t.target = Math.ceil(t.angle / (Math.PI * 2)) * Math.PI * 2;
             const impact = Math.abs(this.lastVelocityY || 0);
+            // Thud: a stain where we land.
+            this.world?.blood?.spray(this.mesh.position, new THREE.Vector3(this.body.velocity.x, 0, this.body.velocity.z), .4);
             this.particles?.spawnLandingDust?.(this.mesh.position.clone().setY(this.mesh.position.y - .4), Math.max(6, impact), this.color);
         }
         if (t.landed) {
@@ -2527,6 +2530,8 @@ export class Frog {
             if (Math.abs(t.target - t.angle) < .03 && t.time >= t.stun) { this.tumble = null; return; }
         } else {
             t.angle += t.spin * dt;
+            t.dripIn = (t.dripIn ?? 0) - dt;
+            if (t.time < .9 && t.dripIn <= 0) { t.dripIn = .06; this.world?.blood?.drip(this.mesh.position); }
         }
         const wobble = Math.sin(t.time * 11) * (t.landed ? 0 : .35);
         t.q.setFromAxisAngle(t.axis, t.angle);

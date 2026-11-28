@@ -252,6 +252,7 @@ body #zoom-controls button {
 
 /* ---------- render distance picker ---------- */
 .view-distance-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.blood-options { grid-template-columns: repeat(2, 1fr); }
 .view-distance-options button {
     padding: 8px 4px; border: 3px solid var(--ink); border-radius: 12px; background: var(--paper);
     color: var(--ink); font: 900 12px var(--hud-font); box-shadow: 2px 2px 0 var(--ink); cursor: pointer;

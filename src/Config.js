@@ -51,6 +51,8 @@ export const Config = {
     trafficCount: 26,         // vehicles driving around the player
     trafficRadius: 190,
 
+    bloodEnabled: true,       // cartoon blood (Settings toggle, remembered per browser)
+
     // Police (GTA-style wanted system)
     policeMaxCars: 5,         // one cruiser per wanted star
     policeMaxCops: 10,
