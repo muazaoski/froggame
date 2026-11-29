@@ -5,6 +5,8 @@ Ambience beds, CC0 from OpenGameArt (no attribution required, credited anyway):
   birds.mp3                       "Ambient Bird Sounds" by isaiah658    https://opengameart.org/content/ambient-bird-sounds
   crickets.mp3                    "Crickets Ambient Noise - loopable"   https://opengameart.org/content/crickets-ambient-noise-loopable
   Each has an equal-power crossfade baked into its loop point.
+  frog1.mp3 .. frog4.mp3           "frog croaks" (CC0)                https://opengameart.org/content/frog-croaks
+    (trimmed, mono, loudness-normalised; played as a scattered night/rain chorus)
 
 Everything else is from the project's own SFX library (trimmed, mono, loudness-normalised):
   doorbell, order_up, cash, coins, fail, notify, phone_open, phone_close, tap,
@@ -12,4 +14,4 @@ Everything else is from the project's own SFX library (trimmed, mono, loudness-n
   car_hit, crash, splash_step, cuffs, cell_door, shutter, drip, garage_door,
   shop_door, shop_chime, rustle, thunder_near, thunder_far (boom + rumble mix).
 
-Generated in code (Soundscape.js): city hum, wind, indoor room tone, traffic engines.
+Generated in code (Soundscape.js): city hum, wind, indoor room tone, traffic engines, koel, cicak.

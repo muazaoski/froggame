@@ -106,6 +106,7 @@ export class AudioManager {
             'rain_heavy': C + 'rain_heavy.mp3',
             'birds': C + 'birds.mp3',
             'crickets': C + 'crickets.mp3',
+            'frog1': C + 'frog1.mp3', 'frog2': C + 'frog2.mp3', 'frog3': C + 'frog3.mp3', 'frog4': C + 'frog4.mp3', // CC0 croaks
             'far_honk': C + 'far_honk.mp3',
             'far_horn': C + 'far_horn.mp3',
             'car_by': C + 'car_by.mp3',

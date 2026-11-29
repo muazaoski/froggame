@@ -162,9 +162,9 @@ export class Soundscape {
     }
 
     // ---- the tropics, by time of day ---------------------------------------------
-    // Cicadas buzz in the heat of the day (loudest near trees and gardens),
-    // koels call at dawn, cicak geckos chirp "chak-chak" at night, and frogs
-    // croak in chorus after the rain and through the night.
+    // Koels call at dawn, cicak geckos chirp "chak-chak" at night, and frogs
+    // (real recordings) croak after the rain and through the night. (The
+    // synthesized cicada drone is gone: it buzzed.)
     tropics(s, mix, out, night, day, muffle) {
         const w = this.world, p = w.localFrog?.body?.position, hour = (s.hour ?? 12) + (s.minute ?? 0) / 60;
         const wet = mix.rain || 0;
@@ -176,8 +176,6 @@ export class Soundscape {
             const bi = Math.round(p.x / 60), bj = Math.round(p.z / 60), area = w.city.areaAt?.(p.x, p.z), kind = area === 'cemetery' ? 'cemetery' : area === 'kampung' ? 'kampung' : area === 'highway' ? 'midtown' : w.city.blockKind(bi, bj);
             green = { kampung: 1.2, park: 1, cemetery: 1, houses: .85, seaside: .7, skate: .5, midtown: .4, downtown: .25, plaza: .35 }[kind] ?? .3;
         }
-        const heat = smooth(.55, .9, day) * (1 - smooth(.1, .4, wet));
-        this.set('cicadas', (c) => this.cicadas(c), out * heat * green * .5, muffle);
         if (!out) return;
         const T = .15;
         // Koel at dawn (05:30 to 07:30): "ko-el, ko-el", climbing.
@@ -189,21 +187,7 @@ export class Soundscape {
         // Frog chorus: after rain, or any night in the green parts of town.
         const chorus = Math.max(smooth(.1, .5, this.wetness) * (1 - smooth(.5, .9, wet) * .5), night * green * .6);
         this.croakIn = (this.croakIn ?? 1) - T;
-        if (chorus > .15 && this.croakIn <= 0) { this.croakIn = .15 + Math.random() * (1.1 - chorus * .8); this.croak(chorus); }
-    }
-
-    // White noise, band-passed high, gated fast and swelling slowly.
-    cicadas(ctx) {
-        const src = ctx.createBufferSource(); src.buffer = this.noise(3, false); src.loop = true;
-        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 5200; bp.Q.value = 6;
-        const gate = ctx.createGain(); gate.gain.value = .6;
-        const fast = ctx.createOscillator(); fast.frequency.value = 46; const fd = ctx.createGain(); fd.gain.value = .4;
-        fast.connect(fd).connect(gate.gain); fast.start();
-        const swell = ctx.createGain(); swell.gain.value = .7;
-        const slow = ctx.createOscillator(); slow.frequency.value = .09; const sd = ctx.createGain(); sd.gain.value = .3;
-        slow.connect(sd).connect(swell.gain); slow.start();
-        src.connect(bp).connect(gate).connect(swell);
-        return { src, chainEnd: swell };
+        if (chorus > .15 && this.croakIn <= 0) { this.croakIn = .7 + Math.random() * (2.6 - chorus * 1.6); this.croak(chorus); }
     }
 
     // One-shot synth voices into the ambience bus, panned somewhere around you.
@@ -239,17 +223,10 @@ export class Soundscape {
             }
         });
     }
+    // A real frog somewhere nearby (CC0 recordings, OpenGameArt "frog croaks"),
+    // each one a little different in pitch.
     croak(level) {
-        this.chirp((ctx, out, t) => {
-            const o = ctx.createOscillator(), am = ctx.createOscillator(), amg = ctx.createGain(), g = ctx.createGain(), f = ctx.createBiquadFilter();
-            const base = 110 + Math.random() * 160, len = .18 + Math.random() * .2;
-            o.type = 'sawtooth'; o.frequency.setValueAtTime(base, t); o.frequency.linearRampToValueAtTime(base * .85, t + len);
-            am.frequency.value = 22 + Math.random() * 18; amg.gain.value = .5;
-            f.type = 'lowpass'; f.frequency.value = 900;
-            g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.03 * level, t + .02); g.gain.linearRampToValueAtTime(0, t + len);
-            am.connect(amg).connect(g.gain);
-            o.connect(f).connect(g).connect(out); o.start(t); am.start(t); o.stop(t + len + .02); am.stop(t + len + .02);
-        });
+        this.spot('frog' + (1 + Math.floor(Math.random() * 4)), .05 + .1 * level, { rate: .85 + Math.random() * .35, muffle: 3200 });
     }
 
     // Thunder from the storm system: a sample, delayed by distance.
