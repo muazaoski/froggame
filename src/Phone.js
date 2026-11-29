@@ -75,6 +75,7 @@ export class Phone {
             if (this.relock) this.input.releaseControls();
             this.go('home');
         } else {
+            if (this.fullMap?.classList.contains('open')) this.closeFullMap();
             this.el.querySelector(':focus')?.blur();
             if (this.relock && this.input?.playing && !this.input.blocked) this.input.togglePlayMode();
             this.relock = false;
@@ -82,6 +83,8 @@ export class Phone {
     }
 
     onKey(e) {
+        // Esc closes the full-screen map first (before the phone).
+        if (e.code === 'Escape' && this.fullMap?.classList.contains('open')) { e.preventDefault(); e.stopImmediatePropagation(); this.closeFullMap(); return; }
         const typing = document.activeElement?.matches('input, textarea, select, [contenteditable="true"]');
         if (typing || this.input?.chatOpen) return;
         if (e.code === 'KeyM' && !e.repeat) {
