@@ -161,6 +161,9 @@ export class TrafficSystem {
             g.fillStyle = grad;
             g.beginPath(); g.moveTo(22, 128); g.lineTo(42, 128); g.lineTo(64, 0); g.lineTo(0, 0); g.closePath(); g.fill();
             map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+            // No flip: the canvas bottom (narrow, bright) must land at the lamp end of
+            // the plane (local -z after rotateX), the faded wide end out in front.
+            map.flipY = false;
         }
         this.beamMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xfff1c4, map, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
         this.beamMaterial.visible = false;
