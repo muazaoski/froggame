@@ -6,16 +6,16 @@
 import { CITY } from './CityGenerator.js';
 
 const PX = 1.5;                 // offscreen pixels per world unit
-const X0 = -380, X1 = 380;      // painted world bounds
+const X0 = -1020, X1 = 380;     // painted world bounds (city + countryside to the west)
 const Z0 = -380, Z1 = 440;
 
 const KIND = {
     plaza: '#ff9d8f', park: '#8fd16a', skate: '#ffd23f', seaside: '#fde3b5',
-    downtown: '#c8bcf6', midtown: '#a8d4f8', houses: '#f8cdb6',
+    downtown: '#c8bcf6', midtown: '#a8d4f8', houses: '#f8cdb6', cemetery: '#9fc98a',
 };
 const DISTRICT = {
     plaza: 'Hop Plaza', park: 'Lily Park', skate: 'Skate Park', seaside: 'Seafront',
-    downtown: 'Downtown', midtown: 'Midtown', houses: 'Suburbs',
+    downtown: 'Downtown', midtown: 'Midtown', houses: 'Suburbs', cemetery: 'Tanah Perkuburan',
 };
 const ROAD = '#3b3548', INK = '#15131c', CREAM = '#fff3d6';
 
@@ -116,9 +116,30 @@ export class Minimap {
             g.fillStyle = '#ff5a4a'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = INK; g.stroke();
             g.beginPath(); g.arc(r.door.x, r.door.z, 1.2, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill();
         }
-        // City wall.
-        g.lineWidth = 2.5; g.strokeStyle = INK; g.strokeRect(-E, -E, E * 2, CITY.shoreZ + E);
+        // City wall (open to the west).
+        g.lineWidth = 2.5; g.strokeStyle = INK;
+        g.beginPath(); g.moveTo(-E, -E); g.lineTo(E, -E); g.lineTo(E, CITY.shoreZ); g.lineTo(-E, CITY.shoreZ); g.stroke();
+        this.paintCountryside(g);
         return c;
+    }
+
+    // West of the city: fields, the E99 expressway and the kampung roads.
+    paintCountryside(g) {
+        const L = { x0: -1010, x1: -338, z0: -338, z1: 290 };
+        g.fillStyle = '#7fbf5a'; g.fillRect(L.x0, L.z0, L.x1 - L.x0, L.z1 - L.z0);
+        g.fillStyle = '#4f9a3f'; g.fillRect(L.x0, L.z0, 105, L.z1 - L.z0);                 // jungle
+        g.fillStyle = '#5fae4a'; g.fillRect(-836, -300, 276, 245);                           // oil palm
+        g.fillStyle = '#9fe08a'; g.fillRect(-860, 56, 240, 196);                             // paddy
+        g.fillStyle = '#5aa846'; g.fillRect(-550, 92, 146, 182);                             // rubber
+        const roads = this.world.city?.kampungRoads || [];
+        g.lineCap = 'round'; g.lineJoin = 'round';
+        for (const r of roads) { g.beginPath(); r.pts.forEach(([x, z], i) => i ? g.lineTo(x, z) : g.moveTo(x, z)); g.strokeStyle = INK; g.lineWidth = 8; g.stroke(); g.strokeStyle = '#8a8c96'; g.lineWidth = 5; g.stroke(); }
+        // The expressway: wide, with a yellow centre.
+        g.fillStyle = INK; g.fillRect(-884, -43, 546, 26);
+        g.fillStyle = '#5a5d68'; g.fillRect(-882, -41, 544, 22);
+        g.fillStyle = '#ffc83a'; g.fillRect(-882, -30.6, 544, 1.2);
+        g.fillStyle = '#e8202a'; g.fillRect(-436, -42, 12, 24); // toll plaza
+        for (const h of (this.world.city?.houses || []).filter(h => h.kampung)) { g.fillStyle = 'rgba(21,19,28,.35)'; g.fillRect(h.door.x - 3, h.door.z - 3, 6, 6); }
     }
 
     // ---- per frame ----------------------------------------------------------
@@ -252,7 +273,8 @@ export class Minimap {
 
         // District name + wanted flashing rim.
         const i = Math.round(pp.x / CITY.pitch), j = Math.round(pp.z / CITY.pitch);
-        let name = pp.z > CITY.shoreZ ? 'Beach' : DISTRICT[this.world.city?.blockKind?.(i, j)] || '';
+        const area = this.world.city?.areaAt?.(pp.x, pp.z);
+        let name = area === 'highway' ? 'Lebuhraya E99' : area === 'kampung' ? 'Kampung Hijau' : pp.z > CITY.shoreZ ? 'Beach' : DISTRICT[this.world.city?.blockKind?.(i, j)] || '';
         if (pp.z > CITY.beachEndZ + 6) name = 'Open Water';
         if (name !== this.district) { this.district = name; this.place.textContent = name; }
         const wanted = Math.ceil(this.world.wanted?.level || 0) > 0;

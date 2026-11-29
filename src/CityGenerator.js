@@ -13,6 +13,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
     PALETTE as P, toonMaterial, checkerTexture, cloudTexture, SignAtlas
 } from './ToonStyle.js';
+import { buildCountryside, areaAt } from './Countryside.js';
 
 export const CITY = {
     seed: 20261128,
@@ -301,6 +302,9 @@ export class CityGenerator {
         this.buildRoads();
         this.buildSeaside();
         this.buildBackdrop();
+        // West of the wall: the E99 expressway and Kampung Hijau (Countryside.js).
+        this.countryside = buildCountryside(this);
+        this.areaAt = areaAt;
         this.buildSky();
 
         this.buildQuads(this.signQuads, toonMaterial({ map: this.atlas.texture }), 'City signs');
@@ -421,14 +425,13 @@ export class CityGenerator {
 
         // Invisible boundary walls.
         const H = 80;
-        this.boxBody(-CITY.edge - 2, H / 2 - 7, 200, 4, H, 1100, 0, true);
+        // (no west wall: the countryside carries on past it)
         this.boxBody(CITY.edge + 2, H / 2 - 7, 200, 4, H, 1100, 0, true);
         this.boxBody(0, H / 2 - 7, -CITY.edge - 2, w + 8, H, 4, 0, true);
         this.boxBody(0, H / 2 - 7, 720, w + 8, H, 4, 0, true);
         // Low sea walls along the city edges so you can see out.
-        for (const sx of [-1, 1]) {
-            this.batches.solid.add(sx * (CITY.edge - .6), 1.2, (CITY.shoreZ - CITY.edge) / 2, 1.2, 2.4, CITY.shoreZ + CITY.edge, P.stucco);
-        }
+        // East side only: the west side opens onto the countryside.
+        this.batches.solid.add(CITY.edge - .6, 1.2, (CITY.shoreZ - CITY.edge) / 2, 1.2, 2.4, CITY.shoreZ + CITY.edge, P.stucco);
         this.batches.solid.add(0, 1.2, -CITY.edge + .6, w, 2.4, 1.2, P.stucco);
     }
 
@@ -1173,6 +1176,7 @@ export class CityGenerator {
         }
         // Green hills on the far sides.
         for (const sx of [-1, 1]) for (let k = 0; k < 6; k++) {
+            if (sx < 0) { this.r(); this.r(); this.r(); this.r(); this.rng(); continue; } // west: countryside now (keeps the RNG in step)
             this.batches.farBall.add(sx * (CITY.edge + 90 + this.r(0, 120)), -10, -260 + k * 100, this.r(160, 240), this.r(60, 100), this.r(120, 180), this.pick([0x9ed98a, 0x86cf78, 0xa9e095]));
         }
     }

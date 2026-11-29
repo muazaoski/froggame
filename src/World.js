@@ -48,6 +48,7 @@ import { Soundscape } from './Soundscape.js';
 import { Flood } from './Flood.js';
 import { Market } from './Market.js';
 import { Wildlife } from './Wildlife.js';
+import { RouteTraffic } from './RouteTraffic.js';
 import { CemeteryNight } from './CemeteryNight.js';
 import { AudioManager } from './AudioManager.js';
 import { CityGenerator, CITY, CHUNK } from './CityGenerator.js';
@@ -218,6 +219,7 @@ export class World {
         this.flood = new Flood(this);
         this.market = new Market(this);
         this.wildlife = new Wildlife(this);
+        this.routeTraffic = new RouteTraffic(this);
         this.cemeteryNight = new CemeteryNight(this);
         this.ball.audio = this.audio;
     }
@@ -1435,6 +1437,7 @@ transform - origin: right center;
         this.flood?.update(dt);
         this.market?.update(dt);
         this.wildlife?.update(dt);
+        if (!this.inGarage) this.routeTraffic?.update(dt);
         this.cemeteryNight?.update(dt);
         this.blood?.update(dt);
         this.updateHealth(dt);

@@ -32,13 +32,13 @@ const HONK_LINES = ['Come ON!', 'Move it!', 'Any day now!', 'Ugh, traffic...', '
 
 const LANE = 3.8;          // lane centre offset from road centre line
 const STOP_BACK = 9;       // lane segment ends this far before the crossing centre
-const MAX_PARTS = 14, MAX_WHEELS = 6;
+export const MAX_PARTS = 14, MAX_WHEELS = 6;
 
 const GLASS = P.glass, LIGHT = 0xfff3b0, TAIL = 0xff4d4d, INK = P.ink, RIDER = 0x58c25a;
 const CAR_COLORS = [P.tomato, P.sky, P.teal, P.pink, P.white, P.grape, P.mint, P.cobalt, P.coral, 0x9ad7ff];
 
 // Local space: +z forward, y up, origin at road level centre.
-const TYPES = {
+export const TYPES = {
     car: {
         w: 2.2, l: 4.4, h: 2.05, cruise: [11, 15], weight: 5,
         parts: c => [[0, .85, 0, 2.2, 1, 4.4, c], [0, 1.65, -.2, 1.9, .8, 2.3, c], [0, 1.65, .97, 1.7, .62, .06, GLASS], [0, 1.65, -1.37, 1.7, .62, .06, GLASS],
