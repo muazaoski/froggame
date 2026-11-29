@@ -11,6 +11,7 @@ import { toonFromStandard, toonMaterial } from './ToonStyle.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CITY } from './CityGenerator.js';
 import { groundY, landmarkAt } from './CityTerrain.js';
+import { makeHelmet } from './RiderModel.js';
 import { Config } from './Config.js';
 import { Chatter, pickArchetype, ARCHETYPES, BUMPS as BUMP_LINES, WINDOW, PHONE, BENCH, CROSSING, pickConversation } from './NpcChatter.js';
 
@@ -24,6 +25,7 @@ const FILM = ['📱 Recording!', 'This is going viral', 'Oh snap!', 'Worldfrog S
 const REPORT = ['📞 Hello, police?!', '📞 A crazy frog is kicking people!', '📞 Yes, officer, right here!'];
 const AMBULANCE = ['📞 Ambulance, please!', 'Call 999!', 'Is he okay?!', 'Oh no!!'];
 const FIGHT = ['Pick on someone your size!', 'Oh, you want some?!', 'You\'re done, frog!', 'Come here!', 'That\'s my friend!'];
+const HELMET_THROW = ['Nah, ambik helmet ni!', 'Kau kacau aku eh?!', 'Rasakan!', 'Jaga sikit, katak!', 'Kurang ajar punya katak!'];
 const SHOVE = ['Take that!', 'Hah!', 'How you like it?!', 'Hiyaa!'];
 const THUNDER_LINES = ['WAH!', 'Eek! Thunder!', 'That was close!', 'Mama!!', '*hides*'];
 const DRIVER_SHOUT = ['Come back here!', 'Pay for the dent!', 'You owe me a paint job!', 'I\'m gonna flatten you!', 'Do you know what that car cost?!', 'Vandal!!'];
@@ -332,6 +334,8 @@ class Npc {
                     const dx = t.x - p.x, dz = t.z - p.z;
                     if (dist > 1.25) { vx = dx / dist * this.speed; vz = dz / dist * this.speed; }
                     this.faceTowards(Math.atan2(dx, dz), dt);
+                    // A rider who got off throws the helmet at you first.
+                    if (this.helmetMesh && this.driverTime > .5 && dist > 3 && dist < 18 && Math.abs(t.y - p.y) < 6) this.throwHelmet(frog);
                     this.cooldown -= dt;
                     if (dist < 1.6 && this.cooldown <= 0 && Math.abs(t.y - p.y) < 1.6) {
                         frog.takeShove?.(new THREE.Vector3(dx / dist, 0, dz / dist), 7 + this.rage * 2 + this.bravery * 2);
@@ -396,8 +400,44 @@ class Npc {
         for (const m of this.shadowParts) m.castShadow = on;
     }
 
+    // A bike rider who got off still has the helmet on (until it's thrown).
+    giveHelmet(color) {
+        this.helmetMesh?.removeFromParent(); this.helmetMesh = null;
+        if (color == null) return;
+        this.helmetMesh = makeHelmet(color);
+        this.bodyGroup.add(this.helmetMesh);
+    }
+    throwHelmet(frog) {
+        const h = this.helmetMesh;
+        if (!h) return;
+        const from = h.getWorldPosition(new THREE.Vector3()); from.y += .9;
+        h.removeFromParent(); this.helmetMesh = null;
+        this.system.world.helmets?.throw(from, frog, h.userData.color, this);
+        this.say(pick(HELMET_THROW), false);
+        this.hopAttack = .25;
+    }
+    // Same colour as the frog riding the bike.
+    recolor(color) {
+        const want = new THREE.Color(color), have = new THREE.Color(this.color);
+        if (want.equals(have)) return;
+        const wantDark = want.clone().multiplyScalar(.55), haveDark = have.clone().multiplyScalar(.55);
+        this.color = '#' + want.getHexString();
+        if (!this.modelReady) return;
+        const near = (attr, i, c) => Math.abs(attr.getX(i) - c.r) + Math.abs(attr.getY(i) - c.g) + Math.abs(attr.getZ(i) - c.b) < .03;
+        this.bodyGroup.traverse(o => {
+            const attr = o.isMesh && o.material === Npc.bodyMaterial ? o.geometry.attributes.color : null;
+            if (!attr) return;
+            for (let i = 0; i < attr.count; i++) {
+                if (near(attr, i, have)) attr.setXYZ(i, want.r, want.g, want.b);
+                else if (near(attr, i, haveDark)) attr.setXYZ(i, wantDark.r, wantDark.g, wantDark.b);
+            }
+            attr.needsUpdate = true;
+        });
+    }
+
     despawn() {
         if (!this.active) return;
+        this.helmetMesh?.removeFromParent(); this.helmetMesh = null;
         this.system.world.scene.remove(this.mesh);
         this.system.world.physics.world.removeBody(this.body);
         this.chatDiv.replaceChildren();
@@ -975,6 +1015,7 @@ export class NpcSystem {
             this.drivers.push(d);
         }
         d.buildModel();
+        if (car.spec?.rider && car.riderColor != null) d.recolor(car.riderColor);
         d.spawnAt(position, this.nearestBlock(position) || this.blocks[0]);
         d.mode = 'driver'; d.speed = 5.4 + Math.random() * .8;
         d.health = Config.npcHealth;

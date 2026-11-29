@@ -39,6 +39,32 @@ function legOnGrip(g, side) {
     g.applyMatrix4(m);
 }
 
+// Half-shell helmets, in the frog model's own space: on top of the head,
+// behind the eyes (which poke out the front), with a rim.
+export const HELMET_COLORS = [0xffffff, 0xd94848, 0x222b4a, 0xf2c14e, 0x2f6fd0, 0xff8ac0, 0x1b1b1f, 0x2fa36b];
+let helmetGeo = null, helmetMat = null;
+const helmetMats = new Map();
+export function helmetGeometry() {
+    if (helmetGeo) return helmetGeo;
+    const shell = new THREE.SphereGeometry(.6, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+    shell.scale(1.02, .8, 1.08);
+    const rim = new THREE.CylinderGeometry(.64, .64, .07, 16);
+    rim.scale(1, 1, 1.06); rim.translate(0, .02, 0);
+    helmetGeo = mergeGeometries([shell, rim]);
+    helmetGeo.translate(0, .5, -.45);
+    return helmetGeo;
+}
+// A single helmet mesh (worn by a frog who got off, or flying at you).
+let helmetCentered = null;
+export function makeHelmet(color, centered = false) {
+    if (!helmetMats.has(color)) helmetMats.set(color, toonMaterial({ color }));
+    const geo = centered ? (helmetCentered ||= helmetGeometry().clone().translate(0, -.5, .45)) : helmetGeometry();
+    const mesh = new THREE.Mesh(geo, helmetMats.get(color));
+    mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'Helmet';
+    mesh.userData.color = color;
+    return mesh;
+}
+
 let geometries = null, material = null;
 function riderGeometries() {
     if (geometries) return geometries;
@@ -81,9 +107,10 @@ export class RiderInstances {
         if (this.ready) return true;
         const g = riderGeometries();
         if (!g) return false;
-        this.meshes = [g.skin, g.eyes].map((geo, k) => {
-            const mesh = new THREE.InstancedMesh(geo, material, this.capacity);
-            mesh.name = k ? 'Bike riders (eyes)' : 'Bike riders';
+        helmetMat ||= toonMaterial({ color: 0xffffff });
+        this.meshes = [g.skin, g.eyes, helmetGeometry()].map((geo, k) => {
+            const mesh = new THREE.InstancedMesh(geo, k === 2 ? helmetMat : material, this.capacity);
+            mesh.name = ['Bike riders', 'Bike riders (eyes)', 'Bike riders (helmets)'][k];
             mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = true;
             mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
             for (let i = 0; i < this.capacity; i++) mesh.setMatrixAt(i, this.zero);
@@ -94,16 +121,19 @@ export class RiderInstances {
         this.ready = true;
         return true;
     }
-    // Put rider `slot` on a bike whose world matrix is `bike`.
-    set(slot, bike, color) {
+    // Put rider `slot` on a bike whose world matrix is `bike`, in a helmet
+    // of `helmet` colour (or bare-headed if null: it was thrown at someone).
+    set(slot, bike, color, helmet = null) {
         if (!this.ensure()) return;
         this.m.multiplyMatrices(bike, SEAT);
-        const [skin, eyes] = this.meshes;
+        const [skin, eyes, helmets] = this.meshes;
         skin.setMatrixAt(slot, this.m); eyes.setMatrixAt(slot, this.m);
-        if (!this.shown.has(slot) || skin.userData['c' + slot] !== color) {
+        helmets.setMatrixAt(slot, helmet == null ? this.zero : this.m);
+        if (!this.shown.has(slot) || skin.userData['c' + slot] !== color || helmets.userData['c' + slot] !== helmet) {
             skin.setColorAt(slot, this.c.setHex(color)); eyes.setColorAt(slot, this.c.setHex(0xffffff));
-            skin.instanceColor.needsUpdate = eyes.instanceColor.needsUpdate = true;
-            skin.userData['c' + slot] = color;
+            if (helmet != null) helmets.setColorAt(slot, this.c.setHex(helmet));
+            skin.instanceColor.needsUpdate = eyes.instanceColor.needsUpdate = helmets.instanceColor.needsUpdate = true;
+            skin.userData['c' + slot] = color; helmets.userData['c' + slot] = helmet;
         }
         this.shown.add(slot); this.dirty = true;
     }

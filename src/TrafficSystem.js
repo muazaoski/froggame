@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { CITY } from './CityGenerator.js';
 import { roadY, slopeAlong, RIVER, mergedAt } from './CityTerrain.js';
-import { RiderInstances, RIDER_COLORS } from './RiderModel.js';
+import { RiderInstances, RIDER_COLORS, HELMET_COLORS } from './RiderModel.js';
 import { PALETTE as P, toonMaterial } from './ToonStyle.js';
 import { Config } from './Config.js';
 import { HIT_BY_CAR } from './NpcSystem.js';
@@ -28,6 +28,7 @@ const LATE_SEE = ['WHOA!', 'Where did YOU come from?!', "I can't see a thing!", 
 const DIDNT_SEE = ["I DIDN'T SEE YOU!", 'Oh no oh no oh no', "It's so dark!", 'You came out of nowhere!', 'Sorry!! Sorry!!'];
 const DRIVER_SCARED = ['AAAH! Psycho frog!', 'Nope nope nope!', 'Not today!', 'Floor it!!'];
 const DRIVER_HONK = ['HEY! Watch it!', 'Do you mind?!', 'Kick your own car!', 'Unbelievable!', 'I\'m calling my lawyer!'];
+const RIDER_EXIT = ['Woi! Kau tendang motor aku?!', 'Eh eh eh! Siap kau!', 'Turun aku ni!', 'Apa masalah kau, katak?!', 'Kurang asam betul!'];
 const COP_CAR = ['That\'s police property!', 'Kicking a cruiser, huh?', 'Big mistake, frog.'];
 const MOVE_FROG = ['MOVE IT, FROG!', 'Out of the road!', 'Hop along!', 'Get off the street!'];
 const HONK_LINES = ['Come ON!', 'Move it!', 'Any day now!', 'Ugh, traffic...', 'Drive or park!'];
@@ -400,6 +401,7 @@ export class TrafficSystem {
             v.nextTurn = null; v.stuckFor = 0; v.stuckTotal = 0; v.triedReroute = false; v.atRed = false; v.parkOffset = 0;
             v.color = spec.color ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
             v.riderColor = RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)];
+            v.helmetColor = HELMET_COLORS[Math.floor(Math.random() * HELMET_COLORS.length)]; v.helmet = true;
             v.active = true;
             this.place(v);
             this.paint(v);
@@ -924,6 +926,13 @@ export class TrafficSystem {
         const out = v.driverOut;
         if (out?.active) { out.driverProvoked?.('car'); return; } // already outside: now it's personal
         if (v.exitIn > 0) return;
+        // Kacau a rider and they always get off (and the helmet comes with them).
+        if (v.spec.rider) {
+            v.stunned = 1e9; v.exitIn = .45;
+            this.honk(v, .3);
+            this.shout(v, pickOne(RIDER_EXIT));
+            return;
+        }
         let temper = v.temper;
         if (v.kicks >= 3 || (v.kicks >= 2 && temper === 'honker')) temper = 'hothead';
         if (temper === 'coward') {
@@ -955,6 +964,7 @@ export class TrafficSystem {
         const driver = this.world.npcs?.spawnDriver?.(door, v);
         if (!driver) { v.stunned = 2.5; this.honk(v, 1); return; } // can't get out: just honks
         v.driverOut = driver;
+        if (v.spec.rider) { driver.giveHelmet?.(v.helmet ? v.helmetColor : null); v.helmet = false; }
         this.leaveCrossing(v);
     }
 
@@ -962,6 +972,7 @@ export class TrafficSystem {
     driverBoarded(v, driver) {
         if (v.driverOut !== driver) return;
         v.driverOut = null;
+        if (v.spec.rider && driver.helmetMesh) v.helmet = true; // didn't throw it: back on the head
         if (!v.active) return;
         v.stunned = .4;
         if (driver.health < 50) v.panicUntil = performance.now() + 6000; // roughed up: gets out of here
@@ -1161,7 +1172,7 @@ export class TrafficSystem {
                 if (v.rock.t > 1.2) v.rock = null;
             }
             _m.compose(v.pos, _q, _s.set(1, 1, 1));
-            if (v.spec.rider && !v.driverOut && !v.abandoned) this.riders.set(v.slot, _m, v.riderColor); else this.riders.hide(v.slot);
+            if (v.spec.rider && !v.driverOut && !v.abandoned) this.riders.set(v.slot, _m, v.riderColor, v.helmet ? v.helmetColor : null); else this.riders.hide(v.slot);
             if (this.beamMaterial?.visible) {
                 // Beam: flat on the road, starting at the front bumper. (Parked
                 // / abandoned cars and stopped drivers-out cars keep lights off.)
