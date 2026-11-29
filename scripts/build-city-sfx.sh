@@ -65,3 +65,8 @@ shot rustle      "$(lib 'Cape Flutter')" 0.8
 ffmpeg -v error -y -i "$(lib 'Deep Boom')" -i "$(lib 'Earth Tremor')" -filter_complex "[0]aformat=channel_layouts=mono,aresample=44100[a];[1]aformat=channel_layouts=mono,aresample=44100,adelay=60[b];[a][b]amix=inputs=2:duration=longest:normalize=0,lowpass=f=1100,loudnorm=I=-14:TP=-1:LRA=15,afade=t=out:st=3.4:d=0.5[o]" -map "[o]" -t 3.9 -c:a libmp3lame -b:a 96k "$OUT/thunder_near.mp3"
 ffmpeg -v error -y -i "$(lib 'Earth Tremor')" -af "aformat=channel_layouts=mono,aresample=44100,lowpass=f=320,afade=t=in:st=0:d=0.5,loudnorm=I=-16:TP=-1:LRA=15,afade=t=out:st=3.4:d=0.5" -t 3.9 -c:a libmp3lame -b:a 96k "$OUT/thunder_far.mp3"
 ls -la "$OUT" | awk '{s+=$5} END{print "total bytes", s}'
+# cemetery scares
+shot heartbeat  "$(lib 'Heart Beat')" 1.3 "lowpass=f=900"
+shot stinger    "$(lib 'Fear Six')" 2.4
+shot gate_creak "$(lib 'Giant Door Squeak')" 1.7
+loopbed eerie "$(lib 'Hallucinate')" 3 "lowpass=f=3200"

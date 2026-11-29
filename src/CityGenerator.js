@@ -654,21 +654,49 @@ export class CityGenerator {
         f.plane(this.atlas.sign('TANAH PERKUBURAN', cap, P.white, 'Kawasan Tenang'), 0, 3.15, half - .05, 4.8, 1.2);
         f.put('detail', 0, 2.6, half - .2, 4.9, .14, .3, cap);
         // Graves in the four quarters: a kerb, pebbles, and plain headstones
-        // (a pair, head and foot, or a single rounded stone).
-        const stones = [0xf6f4ee, 0xe4e2da, 0xcfd2d6, 0x5a5e66];
+        // (a pair, head and foot, or a single rounded stone). The older ones
+        // lean, are dark with moss, a few have broken, and the grass has grown
+        // up round them; some stones still have a strip of white cloth tied on.
+        const stones = [0xf6f4ee, 0xe4e2da, 0xcfd2d6, 0x5a5e66], mossy = [0x6f7a62, 0x5c664f, 0x7d8470, 0x4a5246];
+        const B = this.batches, tilt = (x, y, z, sx, sy, sz, color, rx, rz, kind = 'detail') => { const [wx, wz] = f.to(x, z); B[kind].add(wx, y, wz, sx, sy, sz, color, 0, rx, rz); };
+        this.openGrave = null;
         for (const qx of [-1, 1]) for (const qz of [-1, 1]) {
             for (let gx = 2.6; gx < half - 1.6; gx += 2.3) for (let gz = 2.8; gz < half - 1.8; gz += 3.3) {
                 if (!this.chance(.82)) continue;
-                const x = qx * gx + this.r(-.12, .12), z = qz * gz + this.r(-.15, .15), stone = this.pick(stones);
-                f.put('detail', x, .24, z, 1, .16, 2, this.chance(.5) ? P.white : 0xd9d5cc);
-                f.put('flat', x, .3, z, .8, .05, 1.8, this.chance(.5) ? 0xe9e4d6 : 0x9c8b72);
-                if (this.chance(.6)) {
-                    for (const end of [-.82, .82]) { f.put('detail', x, .62, z + end, .3, .62, .12, stone); f.put('ball', x, .95, z + end, .3, .16, .12, stone); }
-                } else {
-                    f.put('detail', x, .72, z - .82, .62, .8, .14, stone);
-                    f.put('ball', x, 1.12, z - .82, .62, .3, .14, stone);
+                const x = qx * gx + this.r(-.12, .12), z = qz * gz + this.r(-.15, .15);
+                const old = this.chance(.4), stone = old ? this.pick(mossy) : this.pick(stones);
+                // One freshly dug grave, open, with the soil heaped beside it.
+                if (!this.openGrave && qx < 0 && qz < 0 && gx > 7 && gz > 6) {
+                    f.put('flat', x, .17, z, 1, .02, 2.1, 0x2a2018);
+                    f.put('ball', x + 1.2, .35, z, 1, .6, 2, 0x6b4a30);
+                    tilt(x + 1.1, .9, z + .9, .06, 1.4, .06, P.wood, .3, -.3);          // spade handle
+                    tilt(x + 1.1, .25, z + 1.15, .28, .3, .04, 0x8a9199, .3, -.3);
+                    const [wx, wz] = f.to(x, z); this.openGrave = { x: wx, z: wz };
+                    continue;
                 }
+                f.put('detail', x, .24, z, 1, .16, 2, old ? 0xb9b5aa : this.chance(.5) ? P.white : 0xd9d5cc);
+                f.put('flat', x, .3, z, .8, .05, 1.8, old ? 0x5f7048 : this.chance(.5) ? 0xe9e4d6 : 0x9c8b72);
+                const lean = old ? this.r(-.28, .28) : 0, lean2 = old ? this.r(-.18, .18) : 0;
+                if (this.chance(.6)) {
+                    for (const end of [-.82, .82]) {
+                        if (old && this.chance(.25)) { tilt(x, .4, z + end, .3, .3, .12, stone, lean * 2, lean2); continue; } // snapped off
+                        tilt(x, .62, z + end, .3, .62, .12, stone, lean, lean2);
+                        tilt(x, .95, z + end, .3, .16, .12, stone, lean, lean2, 'ball');
+                        if (!old && this.chance(.3)) tilt(x, .78, z + end, .32, .07, .14, 0xfbfaf6, 0, 0); // kain putih
+                    }
+                } else {
+                    tilt(x, .72, z - .82, .62, .8, .14, stone, lean, lean2);
+                    tilt(x, 1.12, z - .82, .62, .3, .14, stone, lean, lean2, 'ball');
+                }
+                // long grass round the neglected ones
+                if (old) for (let k = 0; k < 3; k++) f.put('cone', x + this.r(-.6, .6), .45, z + this.r(-1, 1), .25, .7, .25, this.pick([0x3f6b33, 0x4d7a3a]));
             }
+        }
+        // A dead tree in the far corner: bare grey branches, nothing growing.
+        {
+            const tx = half - 3.5, tz = -half + 7;
+            f.put('cyl', tx, 2, tz, .5, 4, .5, 0x5b5652);
+            for (const [a, l, h] of [[.6, 2.6, 3.4], [2.4, 2.2, 3.8], [3.9, 2.8, 3.1], [5.2, 1.8, 4.2]]) tilt(tx + Math.cos(a) * l * .45, h, tz + Math.sin(a) * l * .45, .16, l, .16, 0x5b5652, Math.sin(a) * .9, -Math.cos(a) * .9, 'cyl');
         }
         // Frangipani along the paths and in the corners.
         for (const [x, z] of [[-3.2, -6], [3.2, 6], [-3.2, 9], [3.2, -9], [-half + 2.5, -half + 2.5], [half - 2.5, -half + 2.5], [-half + 2.5, half - 3], [half - 2.5, half - 3], [-9, 3.2], [9, -3.2]]) this.frangipani(f, x, z, this.r(.9, 1.2));
@@ -678,7 +706,7 @@ export class CityGenerator {
         f.put('cone', wx, 2.85, wz, 4.6, 1.2, 3.8, 0x9c4a2f, Math.PI / 4);
         f.put('detail', wx, .55, wz, 2.4, .12, .7, P.wood);
         this.lamp(cx + 4, cz + half - 2.5);
-        this.cemetery = { cx, cz, half, gate: { x: cx, z: cz + half } };
+        this.cemetery = { cx, cz, half, gate: { x: cx, z: cz + half - .2, w: gate * 2 }, lamp: { x: cx + 4, z: cz + half - 2.5 }, openGrave: this.openGrave };
     }
 
     palm(x, z, s = 1) {

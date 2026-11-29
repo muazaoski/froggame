@@ -90,6 +90,10 @@ export class AudioManager {
             'gunshot': C + 'gunshot.mp3',
             'gun_cock': C + 'gun_cock.mp3',
             'sizzle': C + 'sizzle.mp3',
+            'heartbeat': C + 'heartbeat.mp3',
+            'stinger': C + 'stinger.mp3',
+            'gate_creak': C + 'gate_creak.mp3',
+            'eerie': C + 'eerie.mp3',
 
             // Garage + UNIHOP
             'garage_door': C + 'garage_door.mp3',

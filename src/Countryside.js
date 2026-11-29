@@ -188,7 +188,7 @@ export function buildCountryside(city) {
         const f = city.frame(x, z, ry), wall = pick(houseColors), roof = pick(zinc), Wd = r(6.5, 8), Dp = r(5.5, 6.5), lift = 1.7;
         for (const sx of [-1, 0, 1]) for (const sz of [-1, 1]) f.put('cyl', sx * (Wd / 2 - .4), lift / 2, sz * (Dp / 2 - .4), .26, lift, .26, 0x6b4f35);
         f.solid(0, lift + 1.4, 0, Wd, 2.8, Dp, wall);
-        f.roof(0, lift + 2.8 + 1, 0, Wd + 1.4, 2, Dp + 1.2, roof);
+        f.roof(0, lift + 2.8, 0, Wd + 1.4, 2, Dp + 1.2, roof); // prism base sits on the walls
         f.put('detail', 0, lift + 1.5, Dp / 2 + .03, 1.1, 2, .06, 0x5a3d26);              // door
         for (const sx of [-1, 1]) f.put('detail', sx * Wd * .3, lift + 1.7, Dp / 2 + .03, 1.2, 1, .06, 0x2f2a2a); // windows
         f.solid(0, lift, Dp / 2 + 1.2, Wd * .8, .2, 2.4, 0x8b6a47);                         // verandah
@@ -225,7 +225,7 @@ export function buildCountryside(city) {
     const shed = (x, z, ry, name, sign, color, cuisine) => {
         const f = city.frame(x, z, ry);
         for (const [px, pz] of [[-4, -3], [4, -3], [-4, 3], [4, 3]]) f.put('cyl', px, 1.5, pz, .2, 3, .2, P.wood);
-        f.roof(0, 3.6, 0, 10, 1.4, 8, pick(zinc));
+        f.roof(0, 3, 0, 10, 1.4, 8, pick(zinc)); // on top of the 3 m posts
         f.solid(0, 1.4, -2.6, 8, 2.8, 2, P.stucco);
         f.plane(city.atlas.sign(name, color, P.white, sign), 0, 2.2, -1.55, 6, 1.5);
         for (let k = 0; k < 4; k++) {
