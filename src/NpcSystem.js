@@ -10,6 +10,7 @@ import { Frog } from './Frog.js';
 import { toonFromStandard, toonMaterial } from './ToonStyle.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CITY } from './CityGenerator.js';
+import { groundY } from './CityTerrain.js';
 import { Config } from './Config.js';
 import { Chatter, pickArchetype, ARCHETYPES, BUMPS as BUMP_LINES, WINDOW, PHONE, BENCH, CROSSING, pickConversation } from './NpcChatter.js';
 
@@ -179,7 +180,7 @@ class Npc {
         this.dynamic = on;
         const b = this.body;
         if (on) { b.type = CANNON.Body.DYNAMIC; b.mass = 1; }
-        else { b.type = CANNON.Body.KINEMATIC; b.mass = 0; b.velocity.set(0, 0, 0); b.position.y = Math.max(b.position.y, WALK_Y); }
+        else { b.type = CANNON.Body.KINEMATIC; b.mass = 0; b.velocity.set(0, 0, 0); b.position.y = Math.max(b.position.y, WALK_Y + groundY(b.position.x, b.position.z)); }
         b.updateMassProperties();
         b.wakeUp?.();
     }
@@ -190,7 +191,8 @@ class Npc {
     corner(block, k) {
         const [sx, sz] = CORNERS[(k + 4) % 4];
         const lane = this.laneFor ? this.laneFor() : LOOP_HALF;
-        return new THREE.Vector3(block.x + sx * lane, WALK_Y, block.z + sz * lane);
+        const x = block.x + sx * lane, z = block.z + sz * lane;
+        return new THREE.Vector3(x, WALK_Y + groundY(x, z), z);
     }
     laneFor() { return (this.dir === 1 ? 19.45 : 20.15) + (this.laneJitter || 0); }
 
@@ -201,7 +203,7 @@ class Npc {
         // Start somewhere along the side leading to that corner.
         const from = this.corner(block, this.cornerIndex - this.dir), to = this.corner(block, this.cornerIndex);
         const start = from.lerp(to, Math.random());
-        this.body.position.set(start.x, WALK_Y, start.z);
+        this.body.position.set(start.x, WALK_Y + groundY(start.x, start.z), start.z);
         this.body.velocity.set(0, 0, 0);
         this.target.copy(to);
         this.mode = 'loop';
@@ -236,9 +238,9 @@ class Npc {
     // Cops appear next to their cruiser.
     spawnAt(pos, block) {
         this.block = block;
-        this.body.position.set(pos.x, WALK_Y, pos.z);
+        this.body.position.set(pos.x, WALK_Y + groundY(pos.x, pos.z), pos.z);
         this.body.velocity.set(0, 0, 0);
-        this.target.set(pos.x, WALK_Y, pos.z);
+        this.target.set(pos.x, WALK_Y + groundY(pos.x, pos.z), pos.z);
         this.mode = 'cop'; this.speed = 6.2; this.pause = .3;
         this.health = Config.copHealth; this.down = null; this.lastHurt = 0;
         this.knocked = null; this.reaction = null; this.pendingReaction = null;
@@ -414,7 +416,12 @@ class Npc {
             const [sx, sz] = CORNERS[this.cornerIndex];
             const horizontal = Math.random() < 0.5;
             const di = horizontal ? sx : 0, dj = horizontal ? 0 : sz;
-            const next = this.system.blockAt(this.block.i + di, this.block.j + dj);
+            let next = this.system.blockAt(this.block.i + di, this.block.j + dj);
+            if (next) {
+                const kk = CORNERS.findIndex(([cx, cz]) => cx === (horizontal ? -sx : sx) && cz === (horizontal ? sz : -sz));
+                const a = this.corner(this.block, this.cornerIndex), b = this.corner(next, kk);
+                if (Math.abs(a.y - b.y) > .05 || Math.abs(groundY((a.x + b.x) / 2, (a.z + b.z) / 2) + WALK_Y - a.y) > .05) next = null;
+            }
             if (next) {
                 const k = CORNERS.findIndex(([cx, cz]) => cx === (horizontal ? -sx : sx) && cz === (horizontal ? sz : -sz));
                 const here = this.corner(this.block, this.cornerIndex);
@@ -464,6 +471,7 @@ class Npc {
         const p = this.body.position;
         let best = null, bestD = 18 * 18;
         for (const b of this.system.world.city?.benchSpots || []) {
+            if (Math.abs((b.y || 0) - groundY(this.body.position.x, this.body.position.z)) > .1) continue; // a bench down in Taman Lembah
             if (b.taken) continue;
             const d = (b.x - p.x) ** 2 + (b.z - p.z) ** 2;
             if (d < bestD) { bestD = d; best = b; }
@@ -554,7 +562,7 @@ class Npc {
 
     touchingGround() {
         const b = this.body;
-        if (b.position.y < WALK_Y + 0.08) return true;
+        if (b.position.y < WALK_Y + groundY(b.position.x, b.position.z) + 0.08) return true;
         for (const c of this.system.world.physics.world.contacts) {
             if (c.bi === b && -c.ni.y > .5) return true;
             if (c.bj === b && c.ni.y > .5) return true;
@@ -726,7 +734,7 @@ class Npc {
                     const k = Math.min(1, dt * 10);
                     b.velocity.x += (want.x - b.velocity.x) * k;
                     b.velocity.z += (want.z - b.velocity.z) * k;
-                } else { p.x += want.x * dt; p.z += want.z * dt; p.y = WALK_Y; }
+                } else { p.x += want.x * dt; p.z += want.z * dt; p.y = WALK_Y + groundY(p.x, p.z); }
                 this.moving = want.lengthSq() > .01;
                 if (this.moving && this.reaction?.type !== 'film' && this.reaction?.type !== 'gasp') this.faceTowards(Math.atan2(want.x, want.z), dt);
                 this.speedNow = want.length();
@@ -815,7 +823,7 @@ class Npc {
             b.velocity.x += (vx - b.velocity.x) * k;
             b.velocity.z += (vz - b.velocity.z) * k;
         } else {
-            p.x += vx * dt; p.z += vz * dt; p.y = WALK_Y;
+            p.x += vx * dt; p.z += vz * dt; p.y = WALK_Y + groundY(p.x, p.z);
         }
         this.moving = vx !== 0 || vz !== 0;
         if (this.moving) this.faceTowards(Math.atan2(vx, vz), dt);
@@ -850,7 +858,7 @@ class Npc {
         // Sidewalks are visual only (no collider); lift the model onto them.
         const lx = Math.abs(p.x - this.block.x), lz = Math.abs(p.z - this.block.z);
         // (Dynamic NPCs stand on the sidewalk collider already.)
-        const onBlock = !this.dynamic && lx < CITY.block / 2 && lz < CITY.block / 2 && p.y < WALK_Y + .3;
+        const onBlock = !this.dynamic && lx < CITY.block / 2 && lz < CITY.block / 2 && p.y < WALK_Y + groundY(p.x, p.z) + .3;
         this.mesh.position.set(p.x, p.y + (onBlock ? .12 : 0), p.z);
         if (this.moving && !tumbling) this.phase += dt * (this.speedNow || this.speed) * 4.5;
         const hop = this.moving && !tumbling ? Math.abs(Math.sin(this.phase)) * 0.18 : 0;

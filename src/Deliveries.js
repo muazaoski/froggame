@@ -305,7 +305,7 @@ export class Deliveries {
         this.extras.update(dt, j, p);
         const waiting = performance.now() < (j.retryAt || 0);
         if (j.stage === 'pickup') {
-            if (!waiting && !this.packing && Math.hypot(p.x - j.restaurant.door.x, p.z - j.restaurant.door.z) < PICKUP_RADIUS && Math.abs(p.y - 1) < 4) this.startPacking();
+            if (!waiting && !this.packing && Math.hypot(p.x - j.restaurant.door.x, p.z - j.restaurant.door.z) < PICKUP_RADIUS && Math.abs(p.y - 1 - (j.restaurant.door.y || 0)) < 4) this.startPacking();
         } else if (j.stage === 'packed') {
             // After the packing screen: tell the server and start the clock.
             if (!waiting) {
@@ -317,7 +317,7 @@ export class Deliveries {
             }
         } else if (j.stage === 'dropoff') {
             j.timeLeft -= dt;
-            const near = Math.hypot(p.x - j.house.door.x, p.z - j.house.door.z) < DROP_RADIUS && Math.abs(p.y - 1) < 4;
+            const near = Math.hypot(p.x - j.house.door.x, p.z - j.house.door.z) < DROP_RADIUS && Math.abs(p.y - 1 - (j.house.door.y || 0)) < 4;
             if (!waiting && this.extras.ready(j, p, near)) this.complete();
             else if (j.timeLeft < -45) this.cancel('timeout');
         }

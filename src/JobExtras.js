@@ -137,6 +137,7 @@ export class JobExtras {
     buildBalcony(house) {
         this.removeBalcony();
         const door = house.door, [bi, bj] = house.block || [Math.round(door.x / CITY.pitch), Math.round(door.z / CITY.pitch)];
+        const Y = door.y || 0; // houses up on Bukit Katak
         const cx = bi * CITY.pitch, cz = bj * CITY.pitch, dx = door.x - cx, dz = door.z - cz;
         // Outward from the building: the door's dominant side of its block.
         const out = Math.abs(dx) > Math.abs(dz) ? new THREE.Vector3(Math.sign(dx), 0, 0) : new THREE.Vector3(0, 0, Math.sign(dz));
@@ -148,8 +149,8 @@ export class JobExtras {
             const along = Math.abs(out.x) > 0; // box dims in world axes
             const sx = along ? d : w, sz = along ? w : d;
             const m = new THREE.Mesh(new THREE.BoxGeometry(sx, h, sz), mat);
-            m.position.set(at.x, y, at.z); m.castShadow = true; m.receiveShadow = true; group.add(m);
-            if (collide) { const b = new CANNON.Body({ mass: 0, material: phys.groundMaterial, shape: new CANNON.Box(new CANNON.Vec3(sx / 2, h / 2, sz / 2)) }); b.position.set(at.x, y, at.z); phys.world.addBody(b); bodies.push(b); }
+            m.position.set(at.x, y + Y, at.z); m.castShadow = true; m.receiveShadow = true; group.add(m);
+            if (collide) { const b = new CANNON.Body({ mass: 0, material: phys.groundMaterial, shape: new CANNON.Box(new CANNON.Vec3(sx / 2, h / 2, sz / 2)) }); b.position.set(at.x, y + Y, at.z); phys.world.addBody(b); bodies.push(b); }
             return m;
         };
         const at = (o, s) => new THREE.Vector3(door.x + out.x * o + side.x * s, 0, door.z + out.z * o + side.z * s);
@@ -162,7 +163,7 @@ export class JobExtras {
         put(1.1, .8, 1.1, crate, at(.9, 3.2), .4);            // short crate, the first step
         // A little parcel mat to aim for.
         const mat = new THREE.Mesh(new THREE.BoxGeometry(.9, .03, .9), toonMaterial({ color: 0x23b5a5 }));
-        mat.position.set(deck.x, 2.32, deck.z); group.add(mat);
+        mat.position.set(deck.x, 2.32 + Y, deck.z); group.add(mat);
         this.world.scene.add(group);
         this.balcony = { group, bodies, spot: { x: deck.x, z: deck.z } };
     }

@@ -15,6 +15,7 @@ import {
 } from './ToonStyle.js';
 import { buildCountryside, areaAt } from './Countryside.js';
 import { buildElevated } from './Elevated.js';
+import { blockLevel, nodeLevel, nodeX, nodeZ, roadY, groundY, LEMBAH } from './CityTerrain.js';
 
 export const CITY = {
     seed: 20261128,
@@ -96,7 +97,7 @@ class Batch {
         this.chunks = new Map();
     }
     add(x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0) {
-        _o.position.set(x, y, z); _o.rotation.set(rx, ry, rz); _o.scale.set(sx, sy, sz); _o.updateMatrix();
+        _o.position.set(x, y + Batch.yOff, z); _o.rotation.set(rx, ry, rz); _o.scale.set(sx, sy, sz); _o.updateMatrix();
         // Very long pieces (sea walls, promenade, rails) span many chunks:
         // keep them in an always-drawn bucket so distance culling can't drop them.
         const key = this.single || Math.max(sx, sz) > CHUNK * .9 ? 'big' : Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
@@ -130,6 +131,18 @@ class Batch {
         return meshes;
     }
 }
+Batch.yOff = 0; // ground level of the block being built (CityTerrain.js)
+
+// A ramp: a wedge rising from y 0 at local z -.5 to y 1 at z +.5.
+function wedgeGeometry() {
+    const A = [-.5, 0, -.5], B = [.5, 0, -.5], C = [.5, 0, .5], D = [-.5, 0, .5], E = [-.5, 1, .5], F = [.5, 1, .5];
+    const tris = [A, F, B, A, E, F, D, C, F, D, F, E, A, B, C, A, C, D, A, D, E, B, F, C];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(), 3));
+    g.computeVertexNormals();
+    return g;
+}
+const HILL_WALL = 0xcfc6b2, HILL_COPING = 0xe9e2d0, HILL_RAIL = 0xf2efe6, MOSS = 0x6f9a4a;
 
 export class CityGenerator {
     constructor(world) {
@@ -141,6 +154,7 @@ export class CityGenerator {
         this.batches = {
             solid: new Batch('solid', new THREE.BoxGeometry(1, 1, 1), { solid: true }),
             roof: new Batch('roof', prismGeometry(), { solid: true }),
+            wedge: new Batch('wedge', wedgeGeometry(), { solid: true }),
             detail: new Batch('detail', new THREE.BoxGeometry(1, 1, 1)),
             trim: new Batch('trim', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
             flat: new Batch('flat', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
@@ -182,6 +196,7 @@ export class CityGenerator {
         this.groundMeshes = [];
         this.restaurantIndex = 0;
         this.shopIndex = 0;
+        this.yOff = 0;               // ground level of the block being built
     }
 
     r(min = 0, max = 1) { return min + (max - min) * this.rng(); }
@@ -193,7 +208,7 @@ export class CityGenerator {
     body(shape, x, y, z, ry = 0, always = false) {
         const body = new CANNON.Body({ mass: 0, material: this.physics.groundMaterial, collisionFilterGroup: this.physics.FILTER_TERRAIN });
         body.addShape(shape);
-        body.position.set(x, y, z);
+        body.position.set(x, y + this.yOff, z);
         if (ry) body.quaternion.setFromEuler(0, ry, 0);
         if (always) { this.physics.world.addBody(body); this.alwaysBodies.push(body); return body; }
         const key = this.cellKey(x, z);
@@ -263,7 +278,7 @@ export class CityGenerator {
         if (!rect) return;
         const list = decal ? this.decalQuads : this.signQuads;
         const c = Math.cos(ry), s = Math.sin(ry);
-        const corner = (u, v) => [x + u * c, y + v, z - u * s];
+        const corner = (u, v) => [x + u * c, y + v + this.yOff, z - u * s];
         list.push({ p: [corner(-w / 2, -h / 2), corner(w / 2, -h / 2), corner(w / 2, h / 2), corner(-w / 2, h / 2)], n: [s, 0, c], rect });
     }
 
@@ -343,8 +358,8 @@ export class CityGenerator {
         this.lampBulbMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xfff6d0 });
         this.lampBulbMaterial.visible = false;
         const bulbs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.5, 1), this.lampBulbMaterial, n);
-        this.lampSpots.forEach(([x, z], i) => {
-            _o.position.set(x, 5.05, z); _o.rotation.set(0, 0, 0); _o.scale.set(.76, .6, .76); _o.updateMatrix();
+        this.lampSpots.forEach(([x, z, y = 0], i) => {
+            _o.position.set(x, 5.05 + y, z); _o.rotation.set(0, 0, 0); _o.scale.set(.76, .6, .76); _o.updateMatrix();
             bulbs.setMatrixAt(i, _o.matrix);
         });
         bulbs.instanceMatrix.needsUpdate = true; bulbs.castShadow = false; bulbs.receiveShadow = false;
@@ -385,7 +400,18 @@ export class CityGenerator {
         map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
         this.lightMap = map;
         const uv = vec2(positionWorld.x.sub(LIGHT_X0).div(LIGHT_X1 - LIGHT_X0), positionWorld.z.sub(LIGHT_Z0).div(LIGHT_Z1 - LIGHT_Z0));
-        const height = float(1).sub(smoothstep(.4, 5.5, positionWorld.y)); // ground and the bottom of walls
+        // Ground height under each point (Bukit Katak, Taman Lembah), baked the same way.
+        const HS = 256, hc = document.createElement('canvas'); hc.width = hc.height = HS;
+        const hg = hc.getContext('2d'), img = hg.createImageData(HS, HS);
+        for (let v = 0; v < HS; v++) for (let u = 0; u < HS; u++) {
+            const gx = LIGHT_X0 + (u + .5) / HS * (LIGHT_X1 - LIGHT_X0), gz = LIGHT_Z0 + (v + .5) / HS * (LIGHT_Z1 - LIGHT_Z0);
+            const val = Math.max(0, Math.min(255, Math.round((groundY(gx, gz) + 8) / 16 * 255))), k = (v * HS + u) * 4;
+            img.data[k] = img.data[k + 1] = img.data[k + 2] = val; img.data[k + 3] = 255;
+        }
+        hg.putImageData(img, 0, 0);
+        const hmap = new THREE.CanvasTexture(hc); hmap.flipY = false; hmap.wrapS = hmap.wrapT = THREE.ClampToEdgeWrapping;
+        const base = texture(hmap, uv).r.mul(16).sub(8);
+        const height = float(1).sub(smoothstep(.4, 5.5, positionWorld.y.sub(base))); // ground and the bottom of walls
         const glow = texture(map, uv).rgb.mul(height).mul(this.nightLight).mul(1.35);
         for (const m of this.litMaterials) m.emissiveNode = glow;
     }
@@ -401,11 +427,21 @@ export class CityGenerator {
     buildGround() {
         const land = this.lit(toonMaterial({ color: P.asphalt }));
         const w = CITY.edge * 2, d = CITY.shoreZ + CITY.edge;
-        const ground = new THREE.Mesh(new THREE.BoxGeometry(w, 2, d), land);
-        ground.position.set(0, -1, (CITY.shoreZ - CITY.edge) / 2);
-        ground.receiveShadow = true; ground.name = 'City ground';
-        this.group.add(ground); this.groundMeshes.push(ground);
-        this.boxBody(0, -1, ground.position.z, w, 2, d, 0, true);
+        // The ground slab, cut around the sunken park (Taman Lembah).
+        const hx = LEMBAH.i * CITY.pitch, hz = LEMBAH.j * CITY.pitch, LH = LEMBAH.half;
+        const X0 = -CITY.edge, X1 = CITY.edge, Z0 = -CITY.edge, Z1 = CITY.shoreZ;
+        for (const [x0, x1, z0, z1, y, name] of [
+            [X0, hx - LH, Z0, Z1, -1, 'City ground'], [hx + LH, X1, Z0, Z1, -1, 'City ground'],
+            [hx - LH, hx + LH, Z0, hz - LH, -1, 'City ground'], [hx - LH, hx + LH, hz + LH, Z1, -1, 'City ground'],
+            [hx - LH, hx + LH, hz - LH, hz + LH, -LEMBAH.depth - 1, 'Taman Lembah floor'],
+        ]) {
+            const gw = x1 - x0, gd = z1 - z0;
+            const ground = new THREE.Mesh(new THREE.BoxGeometry(gw, 2, gd), land);
+            ground.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
+            ground.receiveShadow = true; ground.name = name;
+            this.group.add(ground); this.groundMeshes.push(ground);
+            this.boxBody(ground.position.x, y, ground.position.z, gw, 2, gd, 0, true);
+        }
 
         // Beach and the slope down to the sea floor.
         const sand = new THREE.Mesh(new THREE.BoxGeometry(w, 2, CITY.beachEndZ - CITY.shoreZ), toonMaterial({ color: P.sand }));
@@ -452,21 +488,145 @@ export class CityGenerator {
     buildBlock(i, j) {
         const cx = i * CITY.pitch, cz = j * CITY.pitch, B = CITY.block, half = B / 2;
         const kind = this.blockKind(i, j);
+        const level = blockLevel(i, j), lembah = i === LEMBAH.i && j === LEMBAH.j;
+        if (level > 0) this.buildRaisedBase(cx, cz, level);
+        this.yOff = Batch.yOff = level;
         // Sidewalk slab and curbs. The slab is solid (frogs stand ON it, not
         // in it); 0.14 is a small step up from the street.
-        this.batches.flat.add(cx, .06, cz, B, .12, B, P.pavement);
-        this.boxBody(cx, .07, cz, B, .14, B);
+        if (lembah) { // only the ring: the middle is the sunken park
+            const w = (B - (B - CITY.sidewalk * 2)) / 2, o = half - w / 2;
+            for (const [x, z, sx, sz] of [[0, -o, B, w], [0, o, B, w], [-o, 0, w, B - 2 * w], [o, 0, w, B - 2 * w]]) {
+                this.batches.flat.add(cx + x, .06, cz + z, sx, .12, sz, P.pavement);
+                this.boxBody(cx + x, .07, cz + z, sx, .14, sz);
+            }
+        } else {
+            this.batches.flat.add(cx, .06, cz, B, .12, B, P.pavement);
+            this.boxBody(cx, .07, cz, B, .14, B);
+        }
         for (const [x, z, w, d] of [[0, -half, B, .5], [0, half, B, .5], [-half, 0, .5, B], [half, 0, .5, B]]) {
             this.batches.flat.add(cx + x, .09, cz + z, w, .18, d, P.curb);
         }
         const ctx = { i, j, cx, cz, kind, inner: B - CITY.sidewalk * 2 };
         if (kind === 'plaza') this.buildPlaza(ctx);
+        else if (lembah) this.buildLembah(ctx);
         else if (kind === 'park') this.buildPark(ctx);
         else if (kind === 'skate') this.buildSkatePark(ctx);
         else if (kind === 'houses') this.buildHouseBlock(ctx);
         else if (kind === 'cemetery') this.buildCemetery(ctx);
         else this.buildTowerBlock(ctx);
         if (kind !== 'plaza') this.buildStreetFurniture(ctx);
+        this.yOff = Batch.yOff = 0;
+    }
+
+    // A block on raised ground: a solid slab with retaining walls on every
+    // side that drops to a lower road, a coping, weep holes, moss and a rail.
+    buildRaisedBase(cx, cz, level) {
+        const B = CITY.block, half = B / 2;
+        this.batches.solid.add(cx, level / 2, cz, B, level, B, HILL_WALL);
+        this.boxBody(cx, level / 2, cz, B, level, B);
+        for (const [nx, nz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+            const ex = cx + nx * (half + 3), ez = cz + nz * (half + 3); // the road beside this side
+            let low = Infinity;
+            for (const t of [-.4, 0, .4]) low = Math.min(low, roadY(ex + nz * t * B, ez + nx * t * B));
+            if (level - low < .5) continue;
+            const along = nx === 0, wx = cx + nx * (half + .02), wz = cz + nz * (half + .02);
+            // coping along the top edge
+            this.batches.trim.add(cx + nx * (half - .1), level - .12, cz + nz * (half - .1), along ? B + .3 : .5, .3, along ? .5 : B + .3, HILL_COPING);
+            for (let u = -half + 2; u <= half - 2; u += 3.6) {
+                const px = along ? cx + u : wx, pz = along ? wz : cz + u;
+                const floor = roadY(px + nx * 3, pz + nz * 3);
+                if (level - floor < .8) continue;
+                // weep holes, a band where the wall was poured in lifts, moss under the holes
+                this.batches.detail.add(px, floor + 1.1, pz, along ? .3 : .08, .3, along ? .08 : .3, 0x3c3a36);
+                const h = cityHash(px, level, pz);
+                if (h < .45) this.batches.detail.add(px, floor + .62, pz, along ? .3 : .05, .9, along ? .05 : .3, 0xa89f88); // wet stain under the hole
+                if (h > .62) this.batches.ball.add(along ? px : wx + nx * .1, level - .25, along ? wz + nz * .1 : pz, along ? 1.6 : .7, 1.1, along ? .7 : 1.6, MOSS); // ferns spilling over the top
+                if (level - floor > 3) this.batches.trim.add(along ? px : wx, floor + (level - floor) * .55, along ? wz : pz, along ? 3.6 : .06, .14, along ? .06 : 3.6, 0xbab19c);
+            }
+            // rail on top so nobody strolls off the edge (hop over it if you mean it)
+            const rx = cx + nx * (half - .35), rz = cz + nz * (half - .35);
+            for (let u = -half + .6; u <= half - .5; u += 2.2) this.batches.detail.add(along ? cx + u : rx, level + .65, along ? rz : cz + u, .1, 1, .1, HILL_RAIL);
+            for (const h of [.55, 1.08]) this.batches.detail.add(rx, level + h, rz, along ? B - 1 : .08, .08, along ? .08 : B - 1, HILL_RAIL);
+            this.yOff = level; this.boxBody(rx, .55, rz, along ? B - 1 : .2, .9, along ? .2 : B - 1); this.yOff = 0;
+        }
+    }
+
+    // Run a builder only for its random numbers: nothing is drawn or collides.
+    dryRun(fn) {
+        const batches = this.batches, sink = { add() {} };
+        this.batches = new Proxy({}, { get: () => sink });
+        this.body = () => null; this.bench = () => {}; this.quad = () => {};
+        try { fn(); } finally { this.batches = batches; delete this.body; delete this.bench; delete this.quad; }
+    }
+
+    // Taman Lembah: the inside of the block is dug out 4 m. Terraced seats
+    // on the north side, a ramp down the south wall, a detention pond, a
+    // wakaf (Malay pavilion), rain trees. In a heavy storm the pond rises.
+    buildLembah(ctx) {
+        // Its own random stream, so the rest of the city keeps its layout:
+        // the park that used to stand here still draws its numbers (into nothing).
+        this.dryRun(() => this.buildPark(ctx));
+        const keep = this.rng; this.rng = mulberry32(CITY.seed ^ 0x1e3ba);
+        const { cx, cz } = ctx, H = LEMBAH.half, D = LEMBAH.depth;
+        const wall = HILL_WALL;
+        // pit walls (from the floor up to street level)
+        for (const [x, z, sx, sz] of [[0, -H + .3, 2 * H, .6], [0, H - .3, 2 * H, .6], [-H + .3, 0, .6, 2 * H], [H - .3, 0, .6, 2 * H]]) {
+            this.batches.solid.add(cx + x, -D / 2, cz + z, sx, D, sz, wall);
+            this.boxBody(cx + x, -D / 2, cz + z, sx, D, sz);
+        }
+        // the floor: grass with a laterite path
+        this.batches.flat.add(cx, -D + .04, cz, 2 * H - 1.2, .08, 2 * H - 1.2, P.grass);
+        this.batches.flat.add(cx - 4, -D + .1, cz + 3, 3, .04, 22, 0xc97a4a);
+        // terraced seats down the north side: 6 steps of 2/3 m (a frog hops ~1.1 m)
+        const steps = 6, rise = D / steps;
+        for (let k = 1; k < steps; k++) {
+            const top = -rise * k, z0 = -H + .6 + 2 * (k - 1);
+            this.batches.solid.add(cx, (top - D) / 2, cz + z0 + 1, 2 * H - 1.2, D + top, 2, k % 2 ? 0xd9d2bf : P.grass);
+            this.boxBody(cx, (top - D) / 2, cz + z0 + 1, 2 * H - 1.2, D + top, 2);
+        }
+        // ramp down the south wall (scooters, trolleys, lazy frogs), entered from the south-west corner
+        const rampL = 22, rampW = 4, rz = cz + H - .6 - rampW / 2, rx = cx - H + .6 + rampL / 2;
+        this.batches.wedge.add(rx, -D, rz, rampW, D, rampL, 0xb7ae99, -Math.PI / 2);
+        { const len = Math.hypot(rampL, D), b = new CANNON.Body({ mass: 0, material: this.physics.groundMaterial, collisionFilterGroup: this.physics.FILTER_TERRAIN });
+          b.addShape(new CANNON.Box(new CANNON.Vec3(rampW / 2, .3, len / 2)));
+          b.position.set(rx, -D / 2 - .3, rz); b.quaternion.setFromEuler(-Math.atan2(D, rampL), -Math.PI / 2, 0, 'YXZ');
+          const key = this.cellKey(rx, rz); if (!this.cells.has(key)) this.cells.set(key, []); this.cells.get(key).push(b); }
+        // rail along the top of the pit, open where the steps and the ramp come up
+        const rail = (x0, z0, x1, z1) => {
+            const len = Math.hypot(x1 - x0, z1 - z0), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, ry = Math.atan2(x1 - x0, z1 - z0);
+            for (let u = 0; u <= len; u += 2.2) this.batches.detail.add(x0 + (x1 - x0) * u / len, .7, z0 + (z1 - z0) * u / len, .1, 1, .1, HILL_RAIL);
+            for (const h of [.6, 1.12]) this.batches.detail.add(mx, h, mz, .08, .08, len, HILL_RAIL, ry);
+            this.boxBody(mx, .6, mz, .2, .9, len, ry);
+        };
+        rail(cx - H + 6, cz + H - .2, cx + H - .2, cz + H - .2);          // south (ramp entry at the west end)
+        rail(cx + H - .2, cz - H + 14, cx + H - .2, cz + H - .2);         // east
+        rail(cx - H + .2, cz - H + 14, cx - H + .2, cz + H - 6);          // west
+        // the detention pond (kolam takungan) with a stone edge and lily pads
+        const px = cx + 5, pz = cz + 3;
+        this.batches.cyl.add(px, -D + .12, pz, 15, .24, 13, 0x9a9384);
+        this.batches.cyl.add(px, -D + .22, pz, 13.4, .1, 11.4, 0x4aa9c4);
+        this.lembahPond = { x: px, z: pz, y: -D + .26, rx: 6.7, rz: 5.7 };
+        for (let k = 0; k < 7; k++) { const a = this.r(0, 6.28), r = this.r(1, 5); this.batches.cyl.add(px + Math.cos(a) * r, -D + .34, pz + Math.sin(a) * r * .8, .9, .04, .9, 0x4f9a3a); }
+        // wakaf: raised floor, four posts, a steep pyramid roof
+        const wx = cx - 9, wz = cz + 3;
+        this.batches.solid.add(wx, -D + .5, wz, 5, .3, 5, 0x9b6a3f); this.boxBody(wx, -D + .5, wz, 5, .3, 5);
+        for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) this.batches.cyl.add(wx + sx * 2.2, -D + 1.9, wz + sz * 2.2, .26, 2.8, .26, 0x6b4426);
+        this.batches.cone.add(wx, -D + 4.3, wz, 7.4, 2.4, 7.4, P.terracotta);
+        // rain trees, benches, lamps on the floor
+        this.yOff = Batch.yOff = -D;
+        const f = this.frame(cx, cz, 0);
+        for (const [x, z, s] of [[-14, 8, 1.3], [14, -6, 1.2], [14, 12, 1.1], [-14, -4, 1], [7, 12.5, 1]]) this.tree(f, x, z, s);
+        this.frangipani(f, -6, 12, .9);
+        for (const [x, z, r] of [[0, -6, 0], [10, -6, 0], [-3, 9, Math.PI / 2]]) this.bench(cx + x, cz + z, r, P.wood);
+        for (const [x, z] of [[-15, 0], [15, 3], [9.5, 15.5]]) this.lamp(cx + x, cz + z);
+        this.yOff = Batch.yOff = 0;
+        // a sign on the north rim
+        { const sign = this.atlas.sign('TAMAN LEMBAH', 0x2f7d4f, P.white, 'KOLAM TAKUNGAN');
+          this.quad(sign, cx, 1.4, cz - H - 1.16, 7, 1.75, 0); this.quad(sign, cx, 1.4, cz - H - 1.34, 7, 1.75, Math.PI);
+          this.batches.detail.add(cx, 1.4, cz - H - 1.25, 7.2, 1.85, .14, 0x2f7d4f); }
+        this.batches.detail.add(cx - 3.2, .7, cz - H - 1.25, .14, 1.4, .14, P.ink);
+        this.batches.detail.add(cx + 3.2, .7, cz - H - 1.25, .14, 1.4, .14, P.ink);
+        this.rng = keep;
     }
 
     address(ctx, ry, lotIndex) {
@@ -577,7 +737,7 @@ export class CityGenerator {
         if (this.chance(.6)) this.tree(f, this.r(-lotW * .35, lotW * .35), hz - D / 2 - this.r(2, 4), this.r(.9, 1.3));
 
         const [dx, dz] = f.to(doorX, frontZ + 1.4);
-        this.houses.push({ id: this.houses.length + 1, address: this.address(ctx, ry, index), door: { x: dx, z: dz }, block: [ctx.i, ctx.j] });
+        this.houses.push({ id: this.houses.length + 1, address: this.address(ctx, ry, index), door: { x: dx, y: this.yOff, z: dz }, block: [ctx.i, ctx.j] });
     }
 
     houseWindow(f, face, x, y, W, D, hz, trim, shutters) {
@@ -822,7 +982,7 @@ export class CityGenerator {
             f.put('detail', 0, H + 5, z0 + .01, bw, 4, .02, this.pick([P.sky, P.sun, P.coral]));
         }
         const [dx, dz] = f.to(W * .3, front + 1.4);
-        const entry = { id: this.restaurants.length + this.shops.length + 1, name, address: this.address(ctx, ry, index), door: { x: dx, z: dz }, block: [ctx.i, ctx.j] };
+        const entry = { id: this.restaurants.length + this.shops.length + 1, name, address: this.address(ctx, ry, index), door: { x: dx, y: this.yOff, z: dz }, block: [ctx.i, ctx.j] };
         (isFood ? this.restaurants : this.shops).push(entry);
     }
 
@@ -848,7 +1008,7 @@ export class CityGenerator {
         // windows above the shop
         for (let k = 3; k < floors; k++) this.facadeWindows(f, 0, z0, W, D, k * fh + 3, P.glass, P.white, k);
         const [dx, dz] = f.to(0, front + 1.4);
-        this.unihop = { id: 9001, name: 'UNIHOP', address: this.address(ctx, ry, index), door: { x: dx, z: dz }, block: [ctx.i, ctx.j], facing: ry };
+        this.unihop = { id: 9001, name: 'UNIHOP', address: this.address(ctx, ry, index), door: { x: dx, y: this.yOff, z: dz }, block: [ctx.i, ctx.j], facing: ry };
         this.shops.push(this.unihop);
     }
 
@@ -902,7 +1062,7 @@ export class CityGenerator {
         const [px, pz] = f.to(W / 2 + 1.2, front + 1.4);
         this.palm(px, pz, this.r(.85, 1.1));
         const [dx, dz] = f.to(0, front + 1.4);
-        this.houses.push({ id: this.houses.length + 1, address: this.address(ctx, ry, index), door: { x: dx, z: dz }, block: [ctx.i, ctx.j] });
+        this.houses.push({ id: this.houses.length + 1, address: this.address(ctx, ry, index), door: { x: dx, y: this.yOff, z: dz }, block: [ctx.i, ctx.j] });
     }
 
     // --- special blocks --------------------------------------------------
@@ -959,7 +1119,7 @@ export class CityGenerator {
 
     bench(x, z, rot, color = P.wood) {
         const c = Math.cos(rot), s = Math.sin(rot);
-        (this.benchSpots ||= []).push({ x, z, rot, taken: null });
+        (this.benchSpots ||= []).push({ x, y: this.yOff, z, rot, taken: null });
         this.batches.detail.add(x, .55, z, 2.4, .16, .8, color, rot);
         this.batches.detail.add(x - s * .38, 1, z - c * .38, 2.4, .7, .12, color, rot);
         for (const k of [-1, 1]) this.batches.detail.add(x + c * k * 1, .28, z - s * k * 1, .12, .55, .7, P.ink, rot);
@@ -969,7 +1129,7 @@ export class CityGenerator {
         this.batches.cyl.add(x, 2.6, z, .22, 5.2, .22, P.navy);
         this.batches.detail.add(x, 5.3, z, .9, .28, .9, P.navy);
         this.batches.ball.add(x, 5.05, z, .7, .55, .7, 0xfff3b0);
-        this.lampSpots.push([x, z]);
+        this.lampSpots.push([x, z, this.yOff]);
         this.lightSpots.push([x, z, 9, '255,200,120', 1]);
     }
 
@@ -1077,9 +1237,12 @@ export class CityGenerator {
     }
 
     car(x, z, ry) {
+        const color = this.pick(CAR_COLORS), van = this.chance(.25);
+        const ys = [roadY(x - 2.6, z - 2.6), roadY(x + 2.6, z - 2.6), roadY(x - 2.6, z + 2.6), roadY(x + 2.6, z + 2.6)];
+        if (Math.max(...ys) - Math.min(...ys) > .05) return; // on a hill road: no parking
+        const keepY = this.yOff; this.yOff = Batch.yOff = ys[0];
         this.parkedCars.push({ x, z });
         const f = this.frame(x, z, ry);
-        const color = this.pick(CAR_COLORS), van = this.chance(.25);
         if (van) {
             f.solid(0, 1.5, 0, 2.3, 2.4, 4.8, color);
             f.put('detail', 0, 2.1, 2.42, 2, .9, .06, P.glass);
@@ -1093,6 +1256,7 @@ export class CityGenerator {
         }
         for (const s of [-1, 1]) for (const t of [-1, 1]) f.put('cyl', s * 1.05, .42, t * (van ? 1.6 : 1.35), .84, .36, .84, P.ink, 0, Math.PI / 2);
         for (const s of [-1, 1]) f.put('detail', s * .7, .9, van ? 2.42 : 2.21, .4, .25, .06, 0xfff3b0);
+        this.yOff = Batch.yOff = keepY;
     }
 
     // --- roads -----------------------------------------------------------
@@ -1103,25 +1267,63 @@ export class CityGenerator {
         for (let j = CITY.minJ; j <= CITY.maxJ + 1; j++) zs.push((j - .5) * P2);
         const z0 = (CITY.minJ - .5) * P2 - roadHalf, z1 = (CITY.maxJ + .5) * P2 + roadHalf;
         const x0 = (CITY.minI - .5) * P2 - roadHalf, x1 = (CITY.maxI + .5) * P2 + roadHalf;
+        // Road markings lie on the road surface (tilted on the hill roads).
+        const mark = (x, y, z, sx, sy, sz, color) => {
+            const gy = roadY(x, z);
+            const tx = Math.atan((roadY(x + 1, z) - roadY(x - 1, z)) / 2), tz = Math.atan((roadY(x, z + 1) - roadY(x, z - 1)) / 2);
+            this.batches.flat.add(x, y + gy, z, sx, sy, sz, color, 0, -tz, tx);
+        };
         // Centre dashes along each road segment between intersections.
         for (const x of xs) for (let j = CITY.minJ; j <= CITY.maxJ; j++) {
-            for (let d = -half + 3; d < half - 2; d += 6) this.batches.flat.add(x, .02, j * P2 + d, .35, .04, 3, P.white);
+            for (let d = -half + 3; d < half - 2; d += 6) mark(x, .02, j * P2 + d, .35, .04, 3, P.white);
         }
         for (const z of zs) for (let i = CITY.minI; i <= CITY.maxI; i++) {
-            for (let d = -half + 3; d < half - 2; d += 6) this.batches.flat.add(i * P2 + d, .02, z, 3, .04, .35, P.white);
+            for (let d = -half + 3; d < half - 2; d += 6) mark(i * P2 + d, .02, z, 3, .04, .35, P.white);
         }
+        this.buildHillRoads();
         // Crosswalks on each side of every intersection.
         for (const x of xs) for (const z of zs) {
             for (const [ox, oz, along] of [[0, -roadHalf - 1.5, 'x'], [0, roadHalf + 1.5, 'x'], [-roadHalf - 1.5, 0, 'z'], [roadHalf + 1.5, 0, 'z']]) {
                 const cxw = x + ox, czw = z + oz;
                 if (czw < z0 || czw > z1 + 8 || cxw < x0 || cxw > x1) continue;
                 for (let k = -3; k <= 3; k++) {
-                    if (along === 'x') this.batches.flat.add(cxw + k * 2, .025, czw, 1.1, .04, 3, P.white);
-                    else this.batches.flat.add(cxw, .025, czw + k * 2, 3, .04, 1.1, P.white);
+                    if (along === 'x') mark(cxw + k * 2, .025, czw, 1.1, .04, 3, P.white);
+                    else mark(cxw, .025, czw + k * 2, 3, .04, 1.1, P.white);
                 }
             }
         }
         // (Working traffic lights are built and run by TrafficSystem.)
+    }
+
+    // Roads on raised ground: crossings and level segments are filled up to
+    // their height; a segment between two heights is a ramp (a wedge on top
+    // of any fill), with a tilted slab to drive on.
+    buildHillRoads() {
+        const NX = CITY.maxI - CITY.minI + 1, NZ = CITY.maxJ - CITY.minJ + 1;
+        const R = CITY.pitch - CITY.block, L = CITY.block, asphalt = P.asphalt;
+        const fill = (x, z, sx, sz, h) => { if (h <= 0) return; this.batches.solid.add(x, h / 2, z, sx, h, sz, asphalt); this.boxBody(x, h / 2, z, sx, h, sz); };
+        const ramp = (x, z, a, b, yaw, sx) => { // rising from a to b along yaw
+            const lo = Math.min(a, b), hi = Math.max(a, b), up = b > a ? yaw : yaw + Math.PI;
+            fill(x, z, Math.abs(Math.sin(yaw)) > .5 ? L : R, Math.abs(Math.sin(yaw)) > .5 ? R : L, lo);
+            this.batches.wedge.add(x, lo, z, sx, hi - lo, L, asphalt, up);
+            const len = Math.hypot(L, hi - lo), body = new CANNON.Body({ mass: 0, material: this.physics.groundMaterial, collisionFilterGroup: this.physics.FILTER_TERRAIN });
+            body.addShape(new CANNON.Box(new CANNON.Vec3(sx / 2, .3, len / 2)));
+            const n = Math.cos(Math.atan2(hi - lo, L)) * .3;
+            body.position.set(x, (lo + hi) / 2 - n, z); body.quaternion.setFromEuler(-Math.atan2(hi - lo, L), up, 0, 'YXZ');
+            const key = this.cellKey(x, z); if (!this.cells.has(key)) this.cells.set(key, []); this.cells.get(key).push(body);
+        };
+        for (let kx = 0; kx <= NX; kx++) for (let kz = 0; kz <= NZ; kz++) {
+            const x = nodeX(kx), z = nodeZ(kz), h = nodeLevel(kx, kz);
+            fill(x, z, R, R, h);
+            if (kz < NZ) { // north-south segment to the next crossing
+                const a = h, b = nodeLevel(kx, kz + 1), mz = z + CITY.pitch / 2;
+                if (a === b) fill(x, mz, R, L, a); else ramp(x, mz, a, b, 0, R);
+            }
+            if (kx < NX) { // east-west
+                const a = h, b = nodeLevel(kx + 1, kz), mx = x + CITY.pitch / 2;
+                if (a === b) fill(mx, z, L, R, a); else ramp(mx, z, a, b, Math.PI / 2, R);
+            }
+        }
     }
 
     buildSeaside() {

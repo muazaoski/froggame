@@ -4,6 +4,7 @@
 // around the player, rotated, and draw traffic, cops, other frogs and you on
 // top. The rim flashes red/blue while you're wanted.
 import { CITY } from './CityGenerator.js';
+import { blockLevel, LEMBAH, BUKIT } from './CityTerrain.js';
 
 const PX = 1.5;                 // offscreen pixels per world unit
 const X0 = -1020, X1 = 380;     // painted world bounds (city + countryside to the west)
@@ -92,10 +93,20 @@ export class Minimap {
         for (let i = CITY.minI; i <= CITY.maxI; i++) for (let j = CITY.minJ; j <= CITY.maxJ; j++) {
             const cx = i * CITY.pitch, cz = j * CITY.pitch;
             const kind = city?.blockKind ? city.blockKind(i, j) : 'houses';
-            roundRect(g, cx - half, cz - half, B, B, 3); g.fillStyle = CREAM; g.fill();
+            const level = blockLevel(i, j), lembah = i === LEMBAH.i && j === LEMBAH.j;
+            if (level > 0) { // raised ground (Bukit Katak): a drop shadow shows the height
+                const o = level * .7;
+                roundRect(g, cx - half + o, cz - half + o, B, B, 3); g.fillStyle = 'rgba(21,19,28,.32)'; g.fill();
+            }
+            roundRect(g, cx - half, cz - half, B, B, 3); g.fillStyle = level >= BUKIT.top ? '#fff6de' : CREAM; g.fill();
             roundRect(g, cx - half + sw, cz - half + sw, B - sw * 2, B - sw * 2, 2); g.fillStyle = KIND[kind] || KIND.houses; g.fill();
             g.lineWidth = 1.2; g.strokeStyle = INK; g.stroke();
-            if (kind === 'park') {
+            if (lembah) { // sunken park: shadow inside the rim, terraces, the pond
+                g.fillStyle = 'rgba(21,19,28,.28)'; g.fillRect(cx - half + sw, cz - half + sw, B - sw * 2, 4);
+                g.fillRect(cx - half + sw, cz - half + sw, 4, B - sw * 2);
+                g.fillStyle = 'rgba(255,255,255,.35)'; for (let k = 0; k < 4; k++) g.fillRect(cx - half + sw + 1, cz - half + sw + 4 + k * 2.5, B - sw * 2 - 2, 1);
+                g.beginPath(); g.ellipse(cx + 5, cz + 3, 7, 6, 0, 0, Math.PI * 2); g.fillStyle = '#1fb8d6'; g.fill(); g.stroke();
+            } else if (kind === 'park') {
                 g.fillStyle = '#58c25a';
                 for (let k = 0; k < 9; k++) { g.beginPath(); g.arc(cx - 12 + (k % 3) * 12, cz - 12 + Math.floor(k / 3) * 12, 3.2, 0, Math.PI * 2); g.fill(); }
             } else if (kind === 'plaza') {
@@ -291,7 +302,10 @@ export class Minimap {
         // District name + wanted flashing rim.
         const i = Math.round(pp.x / CITY.pitch), j = Math.round(pp.z / CITY.pitch);
         const area = this.world.city?.areaAt?.(pp.x, pp.z);
-        let name = area === 'cemetery' ? 'Tanah Perkuburan' : area === 'highway' ? 'Lebuhraya E99' : area === 'kampung' ? 'Kampung Hijau' : pp.z > CITY.shoreZ ? 'Beach' : DISTRICT[this.world.city?.blockKind?.(i, j)] || '';
+        const lvl = blockLevel(i, j);
+        let name = i === LEMBAH.i && j === LEMBAH.j && Math.abs(pp.x - i * CITY.pitch) < 26 && Math.abs(pp.z - j * CITY.pitch) < 26 ? LEMBAH.name
+            : lvl > 0 && !area && Math.abs(pp.x - i * CITY.pitch) < 30 && Math.abs(pp.z - j * CITY.pitch) < 30 ? BUKIT.name
+            : area === 'cemetery' ? 'Tanah Perkuburan' : area === 'highway' ? 'Lebuhraya E99' : area === 'kampung' ? 'Kampung Hijau' : pp.z > CITY.shoreZ ? 'Beach' : DISTRICT[this.world.city?.blockKind?.(i, j)] || '';
         if (pp.z > CITY.beachEndZ + 6) name = 'Open Water';
         if (name !== this.district) { this.district = name; this.place.textContent = name; }
         const wanted = Math.ceil(this.world.wanted?.level || 0) > 0;

@@ -11,6 +11,7 @@
 // same render-distance culling and streamed colliders), from the city's
 // seeded RNG, so it's identical for every player.
 import * as THREE from 'three/webgpu';
+import { westEdgeY } from './CityTerrain.js';
 import * as CANNON from 'cannon-es';
 import { toonMaterial, PALETTE as P } from './ToonStyle.js';
 
@@ -42,7 +43,10 @@ function hills(x, z) {
     return Math.max(0, (n + .55) / 1.6);
 }
 export function heightAt(x, z) {
-    if (x > LAND.x1 - 2 || x < LAND.x0 || z < LAND.z0 || z > LAND.z1) return 0;
+    if (x > LAND.x1 || x < LAND.x0 || z < LAND.z0 || z > LAND.z1) return 0;
+    // The land rises to meet Bukit Katak where the city's hill reaches its west edge.
+    const shoulder = x > LAND.x1 - 110 ? westEdgeY(z) * smooth(100, 3, LAND.x1 - x) : 0;
+    if (x > LAND.x1 - 2) return shoulder;
     // taller to the west (the jungle) and along the north and south edges
     const amp = 4 + 12 * smooth(-860, -960, x) + 8 * smooth(-280, -330, z) + 6 * smooth(240, 285, z);
     let flat = smooth(9, 30, roadDist(x, z, true));
@@ -50,7 +54,7 @@ export function heightAt(x, z) {
     if (x > -866 && x < -614 && z > 50 && z < 258) flat = 0;                   // paddy
     flat *= smooth(CEMETERY.clear, CEMETERY.clear + 18, Math.hypot(x - CEMETERY.x, z - CEMETERY.z));
     for (const [sx, sz] of [[-530, 74], [-700, -148], [-610, 76]]) flat *= smooth(12, 26, Math.hypot(x - sx, z - sz)); // warung, kedai, surau
-    return hills(x, z) * amp * flat;
+    return hills(x, z) * amp * flat + shoulder;
 }
 
 export function areaAt(x, z) {

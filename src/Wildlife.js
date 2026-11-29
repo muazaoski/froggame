@@ -9,6 +9,7 @@
 import * as THREE from 'three/webgpu';
 import { toonMaterial } from './ToonStyle.js';
 import { CITY } from './CityGenerator.js';
+import { groundY } from './CityTerrain.js';
 
 const CROWS = 18, CATS = 8, LIZARDS = 2;
 const SIDEWALK_Y = .14;
@@ -87,7 +88,7 @@ export class Wildlife {
             if (flock.every(c => c.gone) || flock.some(c => !c.flying && Math.hypot(c.x - p.x, c.z - p.z) > 85)) {
                 if ((night > .6 && f > 0) || Math.random() > dt * 2) { for (const c of flock) if (!c.flying) c.gone = true; continue; }
                 const spot = this.sidewalkSpot(p.x, p.z, 25, 60);
-                if (spot) for (const c of flock) Object.assign(c, { x: spot.x + rnd(-2.5, 2.5), z: spot.z + rnd(-2.5, 2.5), y: SIDEWALK_Y, yaw: rnd(0, 6.28), flying: false, gone: false, t: rnd(0, 3) });
+                if (spot) for (const c of flock) Object.assign(c, { x: spot.x + rnd(-2.5, 2.5), z: spot.z + rnd(-2.5, 2.5), y: SIDEWALK_Y + groundY(spot.x, spot.z), yaw: rnd(0, 6.28), flying: false, gone: false, t: rnd(0, 3) });
             }
         }
         for (const c of this.crows) {
@@ -153,7 +154,7 @@ export class Wildlife {
             const running = c.run > 0, bob = running ? Math.abs(Math.sin(c.t * 16)) * .08 : 0;
             const sitTilt = !running && c.sit ? -.55 : 0;
             this.q.setFromEuler(new THREE.Euler(sitTilt, c.yaw, 0, 'YXZ'));
-            const y = SIDEWALK_Y + (c.sit && !running ? .2 : .18) + bob;
+            const y = groundY(c.x, c.z) + SIDEWALK_Y + (c.sit && !running ? .2 : .18) + bob;
             this.put(M.body, c.k, c.x, y, c.z, this.q);
             const hq = this.q2.setFromEuler(new THREE.Euler(0, c.yaw + (running ? 0 : Math.sin(c.t * .5 + c.k) * .5), 0, 'YXZ'));
             this.put(M.head, c.k, c.x, y + (c.sit && !running ? .3 : .14), c.z, hq, 0, 0, c.sit && !running ? .12 : .32);
@@ -185,7 +186,7 @@ export class Wildlife {
             const sway = Math.sin(l.t * 5) * .25;
             l.x += Math.sin(l.yaw) * l.speed * dt; l.z += Math.cos(l.yaw) * l.speed * dt;
             if (l.t > 70 || d > 90) { l.gone = true; l.t = rnd(60, 140); continue; }
-            const y = .1 + (this.onSidewalk(l.x, l.z) ? SIDEWALK_Y : 0);
+            const y = .1 + groundY(l.x, l.z) + (this.onSidewalk(l.x, l.z) ? SIDEWALK_Y : 0);
             this.q.setFromEuler(new THREE.Euler(0, l.yaw + sway * .3, 0, 'YXZ'));
             this.put(M.body, l.k, l.x, y + .08, l.z, this.q);
             this.put(M.head, l.k, l.x, y + .1, l.z, this.q, 0, 0, .66);

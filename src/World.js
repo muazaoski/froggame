@@ -50,6 +50,7 @@ import { Market } from './Market.js';
 import { Waypoint } from './MapView.js';
 import { LrtTrain } from './Elevated.js';
 import { heightAt, LAND } from './Countryside.js';
+import { groundY } from './CityTerrain.js';
 import { Wildlife } from './Wildlife.js';
 import { RouteTraffic } from './RouteTraffic.js';
 import { CemeteryNight } from './CemeteryNight.js';
@@ -1500,7 +1501,12 @@ transform - origin: right center;
         // Hills (Countryside.js): a fast fall can tunnel through the heightfield;
         // anything that ends up under the surface is put back on top of it.
         for (const b of [this.localFrog?.body, this.myScooter?.body]) {
-            if (!b || b.position.x > LAND.x1) continue;
+            if (!b) continue;
+            if (b.position.x > LAND.x1) { // the raised blocks of Bukit Katak: never inside one
+                const g = groundY(b.position.x, b.position.z);
+                if (g > .5 && b.position.y < g - 1.6 && b.position.y > -5) { b.position.y = g + .7; if (b.velocity.y < 0) b.velocity.y = 0; }
+                continue;
+            }
             const g = heightAt(b.position.x, b.position.z);
             if (g > .05 && b.position.y < g - .25) { b.position.y = g + .55; if (b.velocity.y < 0) b.velocity.y = 0; }
         }

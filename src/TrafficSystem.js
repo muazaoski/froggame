@@ -4,6 +4,7 @@
 // are recycled. All vehicles share two instanced meshes (body parts, wheels).
 import * as THREE from 'three/webgpu';
 import { CITY } from './CityGenerator.js';
+import { roadY, slopeAlong } from './CityTerrain.js';
 import { PALETTE as P, toonMaterial } from './ToonStyle.js';
 import { Config } from './Config.js';
 import { HIT_BY_CAR } from './NpcSystem.js';
@@ -105,6 +106,7 @@ const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // N E S W (x, z)
 
 const _m = new THREE.Matrix4(), _part = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _t = new THREE.Vector3();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+const _pitchE = new THREE.Euler();
 const _wheelRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
 const _yAxis = new THREE.Vector3(0, 1, 0), _zAxis = new THREE.Vector3(0, 0, 1), _rockQ = new THREE.Quaternion();
 
@@ -416,6 +418,9 @@ export class TrafficSystem {
             v.fwd.set(2 * u * (seg.c.x - seg.p0.x) + 2 * t * (seg.p2.x - seg.c.x), 0, 2 * u * (seg.c.z - seg.p0.z) + 2 * t * (seg.p2.z - seg.c.z));
             if (v.fwd.lengthSq() < 1e-6) v.fwd.set(0, 0, 1); else v.fwd.normalize();
         }
+        // Up and down the hill roads (CityTerrain.js).
+        v.pos.y = roadY(v.pos.x, v.pos.z);
+        v.pitch = v.pos.y || roadY(v.pos.x + v.fwd.x * 4, v.pos.z + v.fwd.z * 4) ? Math.atan(slopeAlong(v.pos.x, v.pos.z, v.fwd.x, v.fwd.z)) : 0;
     }
 
     advance(v, distance) {
@@ -606,7 +611,7 @@ export class TrafficSystem {
         }
         const frog = this.world.localFrog;
         const beforeFrog = gap;
-        if (!v.police?.chasing && frog?.body && !frog.isDead && frog.body.position.y < 4) {
+        if (!v.police?.chasing && frog?.body && !frog.isDead && frog.body.position.y - v.pos.y < 4) {
             // Drivers only brake for a frog they've actually noticed: within
             // what they can see right now, for at least their reaction time.
             const fp = frog.body.position, rx = fp.x - v.pos.x, rz = fp.z - v.pos.z;
@@ -745,7 +750,7 @@ export class TrafficSystem {
         const rx = p.x - v.pos.x, rz = p.z - v.pos.z;
         const fx = v.fwd.x, fz = v.fwd.z;
         const lz = rx * fx + rz * fz, lx = rx * fz - rz * fx; // lx: right is positive
-        const ly = p.y;
+        const ly = p.y - v.pos.y;
         const hw = v.spec.w / 2, hl = v.spec.l / 2, h = v.spec.h;
         const cx = THREE.MathUtils.clamp(lx, -hw, hw), cy = THREE.MathUtils.clamp(ly, 0, h), cz = THREE.MathUtils.clamp(lz, -hl, hl);
         let dx = lx - cx, dy = ly - cy, dz = lz - cz;
@@ -927,7 +932,7 @@ export class TrafficSystem {
         const sx = -v.fwd.z, sz = v.fwd.x;
         const sign = frog && (frog.x - v.pos.x) * sx + (frog.z - v.pos.z) * sz < 0 ? -1 : 1;
         const off = v.spec.w / 2 + .8;
-        const door = new THREE.Vector3(v.pos.x + sx * sign * off + v.fwd.x * .6, 0, v.pos.z + sz * sign * off + v.fwd.z * .6);
+        const door = new THREE.Vector3(v.pos.x + sx * sign * off + v.fwd.x * .6, v.pos.y, v.pos.z + sz * sign * off + v.fwd.z * .6);
         const driver = this.world.npcs?.spawnDriver?.(door, v);
         if (!driver) { v.stunned = 2.5; this.honk(v, 1); return; } // can't get out: just honks
         v.driverOut = driver;
@@ -1129,7 +1134,7 @@ export class TrafficSystem {
         for (const v of this.vehicles) {
             if (!v.active) continue;
             const yaw = Math.atan2(v.fwd.x, v.fwd.z);
-            _q.setFromAxisAngle(_yAxis, yaw);
+            _q.setFromEuler(_pitchE.set(-(v.pitch || 0), yaw, 0, 'YXZ'));
             if (v.rock) { // damped side-to-side rock after a kick
                 v.rock.t += this.lastDt || 1 / 60;
                 const roll = Math.sin(v.rock.t * 18) * Math.exp(-v.rock.t * 4) * v.rock.amount * v.rock.sign;
@@ -1141,7 +1146,7 @@ export class TrafficSystem {
                 // Beam: flat on the road, starting at the front bumper. (Parked
                 // / abandoned cars and stopped drivers-out cars keep lights off.)
                 const off = v.abandoned || v.driverOut;
-                _part.compose(_t.set(0, .07 - v.pos.y, v.spec.l / 2 + 5.2), _rockQ.identity(), _s.set(off ? 0 : 4.6, 1, off ? 0 : 10));
+                _part.compose(_t.set(0, .07, v.spec.l / 2 + 5.2), _rockQ.identity(), _s.set(off ? 0 : 4.6, 1, off ? 0 : 10));
                 this.beams.setMatrixAt(v.slot, _part.premultiply(_m));
             }
             const parts = v.parts;
