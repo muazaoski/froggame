@@ -56,6 +56,8 @@ import { HelmetThrows } from './HelmetThrow.js';
 import { NightRoads } from './NightRoads.js';
 import { Speedometer } from './Speedometer.js';
 import { Battery } from './Battery.js';
+import { Gps } from './Gps.js';
+const FPV_MIN = 1, FPV_AT = 2.4; // scroll in past the normal limit: first person below 2.4 m
 import { Wildlife } from './Wildlife.js';
 import { RouteTraffic } from './RouteTraffic.js';
 import { CemeteryNight } from './CemeteryNight.js';
@@ -233,6 +235,7 @@ export class World {
         this.nightRoads = new NightRoads(this);
         this.speedo = new Speedometer(this);
         this.battery = new Battery(this);
+        this.gps = new Gps(this);
         this.market = new Market(this);
         this.waypointMarker = new Waypoint(this);
         this.lrt = new LrtTrain(this);
@@ -1339,10 +1342,13 @@ transform - origin: right center;
             if (scrollDelta !== 0) {
                 // Positive scroll = zoom out, negative = zoom in
                 this.cameraDistance += scrollDelta * Config.cameraZoomSpeed * 0.01;
-                this.cameraDistance = Math.max(Config.cameraMinDistance,
+                this.cameraDistance = Math.max(FPV_MIN,
                     Math.min(Config.cameraMaxDistance, this.cameraDistance));
             }
         }
+
+        // Zoomed all the way in: first person, from the frog's eyes.
+        if (this.updateFirstPerson(targetPos, dt)) return;
 
         // DYNAMIC CAMERA: Adjust for swing state
         let dynamicDistance = this.cameraDistance;
@@ -1379,6 +1385,37 @@ transform - origin: right center;
         // per second at 144 Hz than at 60 Hz, and unevenly when frames vary).
         this.camera.position.lerp(targetCameraPos, 1 - Math.pow(1 - cameraLerpSpeed, Math.min(dt, .1) * 60));
         this.camera.lookAt(targetPos);this._cameraLookAt=targetPos.clone();this.cameraControlAngle=this.cameraOrbitAngle;
+    }
+
+    // First person (scroll all the way in). On the scooter the view swings
+    // round to where you're heading; on foot you look around with the mouse.
+    // Your own frog is hidden so you don't see the inside of your head.
+    updateFirstPerson(targetPos, dt) {
+        const f = this.localFrog, fpv = this.cameraDistance < FPV_AT && !this.inGarage && !f.isDead;
+        if (fpv !== this.fpv) {
+            this.fpv = fpv;
+            if (!fpv && this._fpvHid) { f.mesh.visible = true; this._fpvHid = false; }
+        }
+        if (!fpv) return false;
+        if (f.mesh.visible) { f.mesh.visible = false; this._fpvHid = true; }
+        const sc = f.isRidingScooter ? f.currentScooter : null;
+        if (sc) { // ease the view behind the handlebars
+            let d = (sc.facingAngle + Math.PI) - this.cameraOrbitAngle;
+            d = Math.atan2(Math.sin(d), Math.cos(d));
+            this.cameraOrbitAngle += d * Math.min(1, dt * 6);
+        }
+        const yaw = this.cameraOrbitAngle, pitch = this.cameraPitchAngle * .35 + (sc ? .1 : 0);
+        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+        const eye = this._fpvEye ||= new THREE.Vector3(), look = this._fpvLook ||= new THREE.Vector3();
+        eye.set(targetPos.x + fx * (sc ? -.3 : .25), targetPos.y + (sc ? 1.02 : .55), targetPos.z + fz * (sc ? -.3 : .25));
+        if (this.shakeOffset) eye.addScaledVector(this.shakeOffset, .3);
+        this.camera.position.copy(eye);
+        look.set(eye.x + fx * Math.cos(pitch) * 10, eye.y - Math.sin(pitch) * 10, eye.z + fz * Math.cos(pitch) * 10);
+        this.camera.lookAt(look);
+        const fov = (this.baseFov ??= this.camera.fov) + 8 + Math.min(12, Math.abs(sc?.velocity || 0) * .4);
+        if (Math.abs(this.camera.fov - fov) > .05) { this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, Math.min(1, dt * 4)); this.camera.updateProjectionMatrix(); }
+        this._cameraLookAt = look.clone(); this.cameraControlAngle = yaw;
+        return true;
     }
 
     // Pull the camera in front of buildings instead of fading them.
@@ -1465,6 +1502,7 @@ transform - origin: right center;
         this.helmets?.update(dt);
         this.nightRoads?.update(dt);
         this.battery?.update(dt);
+        this.gps?.update(dt);
         this.speedo?.update(dt);
         this.market?.update(dt);
         this.waypointMarker?.update();

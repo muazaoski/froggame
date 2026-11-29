@@ -27,7 +27,7 @@ export const inGarageZone = (p) => !!p && Math.abs(p.x) < 40 && ((Math.abs(p.z -
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TABS = [['upgrades', '⚙️', 'Upgrades'], ['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['horns', '📯', 'Horns'], ['speedo', '⏱️', 'Speedo'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];
 // Upgrades (moved here from the phone), grouped by what they improve.
-const UPGRADE_GROUPS = [['🛴 Scooter', ['scooter', 'nitro', 'brakes', 'tyres', 'exhaust', 'guard', 'battery', 'suspension']], ['🥡 Food Bag', ['bigbag', 'wrap', 'drybag', 'cupholder', 'pockets', 'divider']], ['🐸 You', ['vest', 'legs', 'charm', 'snack']]];
+const UPGRADE_GROUPS = [['🛴 Scooter', ['scooter', 'nitro', 'brakes', 'tyres', 'exhaust', 'guard', 'battery', 'suspension']], ['📦 Delivery gear', ['gps', 'doublebox', 'sidecar']], ['🥡 Food Bag', ['bigbag', 'wrap', 'drybag', 'cupholder', 'pockets', 'divider']], ['🐸 You', ['vest', 'legs', 'charm', 'snack']]];
 const VIEW_FOR_TAB = { upgrades: 'three', paint: 'side', lights: 'front', horns: 'front', speedo: 'three', box: 'box', addons: 'three' };
 
 export class Garage {

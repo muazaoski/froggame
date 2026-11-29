@@ -26,6 +26,7 @@ const SHOP = {
     tyres:   { name: 'Tayar Hujan',   icon: '🌧️', desc: 'Rain tyres: full grip and braking in the wet, and you push through floods.', prices: [150] },
     exhaust: { name: 'Ekzos Racing',  icon: '📢', desc: 'Loud racing exhaust: +6% top speed, frogs jump out of your way. Police hear you coming.', prices: [220] },
     guard:   { name: 'Crash Guard',   icon: '🛡️', desc: 'Crash bars: shrug off bumps that would throw you off. Stronger per level.', prices: [180, 450, 900] },
+    gps:     { name: 'Phone Holder + GPS', icon: '📱', desc: 'A phone on your handlebar shows the next turn, and arrows on the road lead you to the job or your map pin.', prices: [140] },
     battery: { name: 'Bateri Besar',  icon: '🔋', desc: 'Bigger battery: +40% range per level.', prices: [160, 400, 900] },
     charm:   { name: 'Lucky Charm',   icon: '🍀', desc: '+20% tips on every delivery.', prices: [300] },
     // Garage parts for your personal scooter (bought and fitted in the garage).

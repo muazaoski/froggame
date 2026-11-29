@@ -173,7 +173,7 @@ export class Deliveries {
             suspension: [1, .7, .5, .35][u.suspension || 0],     // softer jolts
             wrap: [1, .65, .35][u.wrap || 0],                    // Bubble Wrap: less damage per hit
             cupholder: !!u.cupholder, divider: !!u.divider, drybag: !!u.drybag,
-            nitro: u.nitro || 0, brakes: u.brakes || 0, tyres: !!u.tyres, exhaust: !!u.exhaust, guard: u.guard || 0, battery: u.battery || 0,
+            nitro: u.nitro || 0, brakes: u.brakes || 0, tyres: !!u.tyres, exhaust: !!u.exhaust, guard: u.guard || 0, battery: u.battery || 0, gps: !!u.gps,
             pockets: Math.max(u.pockets || 0, u.divider ? 1 : 0),   // movable bag dividers
         };
     }
