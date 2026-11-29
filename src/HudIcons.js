@@ -5,7 +5,7 @@ export function imageIcon(name){
 
 export function updateMusicButton(button,muted){
     button.innerHTML=imageIcon('music');button.classList.toggle('muted',muted);
-    button.setAttribute('aria-label',muted?'Unmute music':'Mute music');button.setAttribute('aria-pressed',String(muted));
+    button.setAttribute('aria-label',muted?'Unmute sound':'Mute sound');button.setAttribute('aria-pressed',String(muted));
 }
 
 export function installHudIcons(){

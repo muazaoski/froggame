@@ -1114,131 +1114,45 @@ if (btnLogout) {
     });
 }
 
-// === BACKGROUND MUSIC ===
-const bgMusic = new Audio('/song/bgsong1.mp3');
-bgMusic.loop = true;
-bgMusic.volume = 0.2; // Default 20%
-
+// === SOUND (no background music: the old track was removed) ===
+// The top-right button and Settings > Sound control the game's sound effects.
 const musicBtn = document.getElementById('music-btn');
 const volumeSlider = document.getElementById('volume-slider');
 const volumeValue = document.getElementById('volume-value');
 const volumeIcon = document.getElementById('volume-icon');
 
-let musicMuted = false;
-let musicStarted = false;
+let soundMuted = false;
+let soundVolume = 0.2;
 
-// Update volume icon based on volume/mute state
 function updateVolumeIcon() {
-    if (musicMuted || bgMusic.volume === 0) {
-        volumeIcon.textContent = '🔇';
-        updateMusicButton(musicBtn,true);
-        musicBtn.classList.add('muted');
-    } else if (bgMusic.volume < 0.3) {
-        volumeIcon.textContent = '🔈';
-        updateMusicButton(musicBtn,false);
-        musicBtn.classList.remove('muted');
-    } else if (bgMusic.volume < 0.7) {
-        volumeIcon.textContent = '🔉';
-        updateMusicButton(musicBtn,false);
-        musicBtn.classList.remove('muted');
-    } else {
-        volumeIcon.textContent = '🔊';
-        updateMusicButton(musicBtn,false);
-        musicBtn.classList.remove('muted');
-    }
+    const off = soundMuted || soundVolume === 0;
+    if (volumeIcon) volumeIcon.textContent = off ? '🔇' : soundVolume < 0.3 ? '🔈' : soundVolume < 0.7 ? '🔉' : '🔊';
+    if (musicBtn) { updateMusicButton(musicBtn, off); musicBtn.classList.toggle('muted', off); }
 }
 
-// Toggle music mute
-function toggleMusic() {
-    if (!musicStarted) {
-        // First interaction - start music
-        bgMusic.play().catch(e => console.warn('Music autoplay blocked:', e));
-        musicStarted = true;
-        musicMuted = false;
-    } else {
-        musicMuted = !musicMuted;
-        bgMusic.muted = musicMuted;
-
-        // Also mute game SFX
-        if (world && world.audio) {
-            world.audio.toggleMute();
-        }
-    }
+function setSoundMuted(muted) {
+    soundMuted = muted;
+    if (world?.audio && world.audio.isMuted !== muted) world.audio.toggleMute();
     updateVolumeIcon();
-    musicBtn.dataset.playing = String(musicStarted && !musicMuted); // read by the phone's Music app
 }
 
-// Music button click
 if (musicBtn) {
-    musicBtn.addEventListener('click', toggleMusic);
+    musicBtn.title = 'Sound on/off';
+    musicBtn.addEventListener('click', () => setSoundMuted(!soundMuted));
 }
 
-// Volume slider change
 if (volumeSlider) {
     volumeSlider.addEventListener('input', (e) => {
-        const volume = e.target.value / 100;
-        bgMusic.volume = volume;
-        if (volumeValue) {
-            volumeValue.textContent = `${e.target.value}%`;
-        }
-
-        // Also update game SFX volume
-        if (world && world.audio) {
-            world.audio.setMasterVolume(volume);
-        }
-
-        // Unmute if adjusting volume while muted
-        if (musicMuted && volume > 0) {
-            musicMuted = false;
-            bgMusic.muted = false;
-            if (world && world.audio && world.audio.isMuted) {
-                world.audio.toggleMute();
-            }
-        }
-
-        updateVolumeIcon();
-
-        // Start music on first volume change if not started
-        if (!musicStarted && volume > 0) {
-            bgMusic.play().catch(e => console.warn('Music autoplay blocked:', e));
-            musicStarted = true;
-        }
+        soundVolume = e.target.value / 100;
+        if (volumeValue) volumeValue.textContent = `${e.target.value}%`;
+        if (world?.audio) world.audio.setMasterVolume(soundVolume);
+        if (soundMuted && soundVolume > 0) setSoundMuted(false);
+        else updateVolumeIcon();
     });
 }
 
-// Volume icon click to mute
-if (volumeIcon) {
-    volumeIcon.addEventListener('click', () => {
-        toggleMusic();
-    });
-}
+if (volumeIcon) volumeIcon.addEventListener('click', () => setSoundMuted(!soundMuted));
 
-// (M opens the phone now; music lives in the phone's Music app and Settings > Sound.)
-
-// Start music when joining game (after user interaction)
-// Note: network may not be initialized yet due to async WebGPU init
-function patchNetworkJoin() {
-    if (!network) {
-        // Retry after a short delay if network isn't ready
-        setTimeout(patchNetworkJoin, 100);
-        return;
-    }
-    const originalJoin = network.join.bind(network);
-    network.join = function (name, color) {
-        const result = originalJoin(name, color);
-
-        // Start music after join (user has interacted)
-        if (!musicStarted) {
-            bgMusic.play().catch(e => console.warn('Music autoplay blocked:', e));
-            musicStarted = true;
-        }
-
-        return result;
-    };
-}
-patchNetworkJoin();
-
-// Initialize volume display
 updateVolumeIcon();
 
 // =====================================================

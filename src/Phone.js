@@ -13,7 +13,6 @@ const APPS = [
     { id: 'ranks', name: 'Leaders', icon: '🏆', color: '#ff8a3d' },
     { id: 'bank', name: 'Bank', icon: '💵', color: '#45c460' },
     { id: 'weather', name: 'Weather', icon: '⛅', color: '#7c5cd6' },
-    { id: 'music', name: 'Music', icon: '🎵', color: '#ff8fc4' },
     { id: 'settings', name: 'Settings', icon: '⚙️', color: '#8a8698' },
 ];
 const HOME_COOLDOWN = 20, SCOOTER_COOLDOWN = 15;
@@ -252,13 +251,6 @@ export class Phone {
             <div class="ph-card"><div class="ph-tag">TODAY</div><p class="ph-note">${s.daylight > .5 ? 'Sunset at 18:00' : 'Sunrise at 06:00'} · Unfrog City</p></div>`);
     }
 
-    view_music() {
-        const btn = document.getElementById('music-btn'), muted = btn?.dataset.playing !== 'true';
-        return this.page('🎵 Music', '#ff8fc4', `
-            <div class="ph-card"><div class="ph-order">${muted ? '🔇 Music off' : '🎶 Now playing'}</div>
-            <p class="ph-note">City radio · lo-fi croaks</p>
-            <button type="button" class="ph-btn" data-act="music">${muted ? '▶ Play' : '⏸ Pause'}</button></div>`);
-    }
 
     // ---------------------------------------------------------------- actions
     act(action, arg) {
@@ -279,7 +271,6 @@ export class Phone {
             return this.render();
         }
         if (action === 'call-scooter') return this.callScooter();
-        if (action === 'music') { document.getElementById('music-btn')?.click(); setTimeout(() => this.render(), 50); }
     }
 
     teleportHome() {
