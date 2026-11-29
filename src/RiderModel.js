@@ -12,16 +12,16 @@ import { toonMaterial } from './ToonStyle.js';
 export const RIDER_COLORS = [0x4caf50, 0x8bc34a, 0x2e9a52, 0xffb74d, 0xff8a65, 0xba68c8, 0x4fc3f7, 0xf06292, 0xffd54f, 0x7986cb, 0xa1887f, 0x26a69a];
 
 // Where the frog sits on a bike, in the bike's frame (+z forward): on the
-// seat, a touch forward, leaning into the bars.
+// seat (top ~1.06 m), leaning into the bars. Full size, like your own frog.
 const SEAT = new THREE.Matrix4().compose(
-    new THREE.Vector3(0, 1.44, 0),
+    new THREE.Vector3(0, 1.67, -.25),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(.12, 0, 0)),
-    new THREE.Vector3(.62, .62, .62));
+    new THREE.Vector3(1, 1, 1));
 // The mat rempit "Superman": lying flat along the seat, chin over the bars.
 export const SUPERMAN = new THREE.Matrix4().compose(
-    new THREE.Vector3(0, 1.22, -.32),
+    new THREE.Vector3(0, 1.36, -.5),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(1.25, 0, 0)),
-    new THREE.Vector3(.62, .62, .62));
+    new THREE.Vector3(1, 1, 1));
 // The bike's handlebar grips (bike frame; TrafficSystem's kapchaiParts draws the bar there).
 export const GRIPS = { x: .34, y: 1.25, z: .36 };
 

@@ -154,9 +154,10 @@ export function buildKit(look) {
         sc.add(mesh(new THREE.BoxGeometry(.7, .05, 1.2), trim, 0, .06, 0));                  // rim
         sc.add(mesh(new THREE.CylinderGeometry(.2, .2, .12, 14).rotateZ(Math.PI / 2), dark, -.36, -.3, -.05)); // wheel
         sc.add(mesh(new THREE.BoxGeometry(.04, .3, .5), mat('#f6f0e4'), .0, .24, -.5));     // backrest
-        sc.position.set(-.92, -.12, -.3);
+        sc.scale.setScalar(1.75); // big enough for a full-size frog
+        sc.position.set(-1.3, .26, -.3);
         group.add(sc);
-        for (const z of [.15, -.65]) group.add(mesh(new THREE.BoxGeometry(.6, .05, .05), dark, -.52, -.2, z)); // bars to the deck
+        for (const z of [.15, -.75]) group.add(mesh(new THREE.BoxGeometry(.8, .06, .06), dark, -.4, -.2, z)); // bars to the deck
     }
 
     const parts = {};

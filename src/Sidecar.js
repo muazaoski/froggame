@@ -9,11 +9,11 @@ import { RiderInstances, RIDER_COLORS, randomHelmet } from './RiderModel.js';
 
 // Where the passenger sits, in the scooter mesh's frame (sidecar tub on the
 // right, which is -x on a scooter facing +z).
-export const SIDECAR = { x: -.92, z: -.3 };
+export const SIDECAR = { x: -1.3, z: -.5 };
 const POSE = new THREE.Matrix4().compose(
-    new THREE.Vector3(SIDECAR.x, .5, SIDECAR.z),
-    new THREE.Quaternion().setFromEuler(new THREE.Euler(-.08, 0, 0)),
-    new THREE.Vector3(.5, .5, .5));
+    new THREE.Vector3(SIDECAR.x, .47, SIDECAR.z),
+    new THREE.Quaternion(),
+    new THREE.Vector3(1, 1, 1)); // full size, like the frog riding
 
 const RIDE_LINES = {
     perfect: ['Smooth ride, terima kasih! 🐸', 'Best sidecar in the city.', 'I almost fell asleep, so comfy.'],
