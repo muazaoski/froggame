@@ -105,13 +105,16 @@ export function drawSpeedo(g, skin, kmh, o = {}) {
         case 'rempit': {
             const chrome = g.createRadialGradient(-30, -30, 10, 0, 0, R + 8); chrome.addColorStop(0, '#ffffff'); chrome.addColorStop(.6, '#8d96a0'); chrome.addColorStop(1, '#3a4048');
             disc(g, R + 8, chrome); disc(g, R - 2, '#101114');
-            // flames licking up from the bottom, taller the faster you go
+            // flames licking up from the bottom, taller the faster you go, kept inside the face
             const heat = Math.min(1, kmh / (top || 60));
+            g.save(); g.beginPath(); g.arc(0, 0, R - 3, 0, Math.PI * 2); g.clip();
             for (let i = 0; i < 7; i++) {
-                const x = -60 + i * 20, h = 18 + heat * 46 * (.7 + .3 * Math.sin(t * 14 + i * 1.7));
-                const f = g.createLinearGradient(0, R - 10, 0, R - 10 - h); f.addColorStop(0, '#ffde3a'); f.addColorStop(.5, '#ff7a1a'); f.addColorStop(1, 'rgba(220,30,30,0)');
-                g.fillStyle = f; g.beginPath(); g.moveTo(x - 10, R - 12); g.quadraticCurveTo(x - 6, R - 12 - h * .6, x, R - 12 - h); g.quadraticCurveTo(x + 6, R - 12 - h * .6, x + 10, R - 12); g.fill();
+                const x = -60 + i * 20, base = Math.sqrt((R - 3) ** 2 - x * x) + 2;   // on the curve of the dial
+                const h = 16 + heat * 40 * (.7 + .3 * Math.sin(t * 14 + i * 1.7));
+                const f = g.createLinearGradient(0, base, 0, base - h); f.addColorStop(0, '#ffde3a'); f.addColorStop(.5, '#ff7a1a'); f.addColorStop(1, 'rgba(220,30,30,0)');
+                g.fillStyle = f; g.beginPath(); g.moveTo(x - 10, base); g.quadraticCurveTo(x - 6, base - h * .6, x, base - h); g.quadraticCurveTo(x + 6, base - h * .6, x + 10, base); g.fill();
             }
+            g.restore();
             ticks(g, R - 8, '#f2f2f2', 20, 10, R - 30, 'italic 900 15px Outfit, Arial');
             needle(g, kmh, R - 14, '#ff2b2b', 5, 14); disc(g, 8, chrome);
             g.fillStyle = '#ff7a1a'; g.font = 'italic 900 13px Outfit, Arial'; g.textAlign = 'center'; g.fillText('TURBO', 0, -34);
