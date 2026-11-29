@@ -13,6 +13,7 @@ import * as THREE from 'three/webgpu';
 import * as CANNON from 'cannon-es';
 import { toonMaterial } from './ToonStyle.js';
 import { PAINTS, LIGHTS, ADDONS, HORNS, STICKERS, MAX_STICKERS, BAG, fullLook } from './RideLook.js';
+import { SPEEDOS, drawSpeedo } from './Speedometer.js';
 import { playBuySound } from './Horns.js';
 import { money, APP_NAME } from './Deliveries.js';
 
@@ -24,10 +25,10 @@ export const HOSPITAL_Z = -2250; // Hop General's ward (Hospital.js)
 export const inGarageZone = (p) => !!p && Math.abs(p.x) < 40 && ((Math.abs(p.z - GARAGE.z) < 30) || Math.abs(p.z - STORE_ROOM.z) < 30 || Math.abs(p.z - CELL_Z) < 30 || Math.abs(p.z - HOSPITAL_Z) < 30);
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const TABS = [['upgrades', '⚙️', 'Upgrades'], ['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['horns', '📯', 'Horns'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];
+const TABS = [['upgrades', '⚙️', 'Upgrades'], ['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['horns', '📯', 'Horns'], ['speedo', '⏱️', 'Speedo'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];
 // Upgrades (moved here from the phone), grouped by what they improve.
 const UPGRADE_GROUPS = [['🛴 Scooter', ['scooter', 'suspension']], ['🥡 Food Bag', ['bigbag', 'wrap', 'drybag', 'cupholder', 'pockets', 'divider']], ['🐸 You', ['vest', 'legs', 'charm', 'snack']]];
-const VIEW_FOR_TAB = { upgrades: 'three', paint: 'side', lights: 'front', horns: 'front', box: 'box', addons: 'three' };
+const VIEW_FOR_TAB = { upgrades: 'three', paint: 'side', lights: 'front', horns: 'front', speedo: 'three', box: 'box', addons: 'three' };
 
 export class Garage {
     constructor(world, deliveries) {
@@ -304,6 +305,7 @@ export class Garage {
     // ---- look edits ---------------------------------------------------------------
     owned(part) { return !!this.deliveries.upgrades?.['p_' + part]; }
     hornOwned(h) { return h === 'beep' || !!this.deliveries.upgrades?.['hn_' + h]; }
+    speedoOwned(s) { return s === 'classic' || !!this.deliveries.upgrades?.['sp_' + s]; }
     // Parts on the scooter right now that you don't own (worked out from the
     // look itself, so switching one off drops it from the list).
     get trying() {
@@ -313,6 +315,7 @@ export class Garage {
         if (L.light && L.light !== 'off' && !this.owned('lights')) out.push('lights');
         if (L.glow && !this.owned('glow')) out.push('glow');
         if (L.horn && !this.hornOwned(L.horn)) out.push('horn:' + L.horn);
+        if (L.speedo && !this.speedoOwned(L.speedo)) out.push('speedo:' + L.speedo);
         return out;
     }
     previewLook() {
@@ -353,6 +356,15 @@ export class Garage {
         this.changed();
     }
 
+    async buySpeedo(s) {
+        const r = await this.deliveries.buy('sp_' + s);
+        if (!r?.ok) { this.toast(r?.error || "Couldn't buy that"); return; }
+        playBuySound(this.world, true);
+        this.look.speedo = s;
+        this.toast(`${SPEEDOS[s].icon} ${SPEEDOS[s].name} speedo fitted!`);
+        this.changed();
+    }
+
     async buyUpgrade(id) {
         const it = this.deliveries.shop?.[id];
         const r = await this.deliveries.buy(id);
@@ -380,6 +392,8 @@ export class Garage {
             case 'horn': L.horn = arg; this.world.horns?.honk(arg, true); return this.changed();
             case 'hear': return this.world.horns?.honk(arg, true);
             case 'buyhorn': return this.buyHorn(arg);
+            case 'speedo': L.speedo = arg; return this.changed();
+            case 'buyspeedo': return this.buySpeedo(arg);
             case 'vest': this.deliveries.setVestOn(!this.deliveries.vestOn); return this.render();
             case 'sticker': this.sticker = arg; return this.render();
             case 'size': this.stickerSize = Math.max(.6, Math.min(1.7, this.stickerSize + (arg === '+' ? .15 : -.15))); return this.render();
@@ -448,6 +462,17 @@ export class Garage {
                     : `<button type="button" class="gx-toggle ${on ? 'on' : ''}" data-g="horn" data-arg="${h}">${on ? 'Trying ✓' : 'Try'}</button><button type="button" class="gx-buy" data-g="buyhorn" data-arg="${h}" ${cash < price ? 'disabled' : ''}>Buy · ${money(price)}</button>`}</div>
                 </div>`;
             }).join('') + '<p class="gx-hint">Honk with <b>H</b> while riding (📯 on phones). Everyone nearby hears it.</p>';
+        } else if (this.tab === 'speedo') {
+            body = Object.entries(SPEEDOS).map(([s, d]) => {
+                const owned = this.speedoOwned(s), on = L.speedo === s, price = this.deliveries.shop?.['sp_' + s]?.prices?.[0] ?? 0;
+                return `<div class="gx-part gx-speedo ${owned ? 'owned' : ''}">
+                    <canvas data-speedo="${s}" width="110" height="110"></canvas>
+                    <div><div class="gx-part-top"><b>${d.icon} ${esc(d.name)}</b>${on && owned ? '<span class="gx-own">FITTED</span>' : on ? '<span class="gx-try">TRYING ON</span>' : owned ? '<span class="gx-own">OWNED</span>' : ''}</div>
+                    <p>${esc(d.desc)}</p>
+                    <div class="gx-row">${owned ? `<button type="button" class="gx-toggle ${on ? 'on' : ''}" data-g="speedo" data-arg="${s}" ${on ? 'disabled' : ''}>${on ? 'Fitted ✓' : 'Fit it'}</button>`
+                    : `<button type="button" class="gx-toggle ${on ? 'on' : ''}" data-g="speedo" data-arg="${s}">${on ? 'Trying ✓' : 'Try'}</button><button type="button" class="gx-buy" data-g="buyspeedo" data-arg="${s}" ${cash < price ? 'disabled' : ''}>Buy · ${money(price)}</button>`}</div></div>
+                </div>`;
+            }).join('') + '<p class="gx-hint">Your speedo shows bottom right whenever you ride.</p>';
         } else if (this.tab === 'paint') {
             body = `<h3>Body</h3>${this.swatches('paint', L.paint)}<h3>Handlebar</h3>${this.swatches('trim', L.trim)}<h3>Wheels</h3>${this.swatches('wheels', L.wheels)}`;
         } else if (this.tab === 'lights') {
@@ -473,9 +498,14 @@ export class Garage {
             <div class="gx-head"><span class="gx-title">🏠 Your Garage</span><span class="gx-cash">${esc(money(cash))}</span></div>
             <div class="gx-tabs" role="tablist">${TABS.map(([id, icon, name]) => `<button type="button" role="tab" aria-selected="${this.tab === id}" data-g="tab" data-arg="${id}" class="${this.tab === id ? 'on' : ''}">${icon}<span>${name}</span></button>`).join('')}</div>
             <div class="gx-body">${body}</div>
-            ${trying.length ? `<p class="gx-warn">Trying on: ${trying.map(p => esc(p.startsWith('horn:') ? HORNS[p.slice(5)].name : (ADDONS[p] || { name: p === 'lights' ? 'Headlight' : 'Underglow' }).name)).join(', ')}. Buy to keep them.</p>` : ''}
+            ${trying.length ? `<p class="gx-warn">Trying on: ${trying.map(p => esc(p.startsWith('speedo:') ? SPEEDOS[p.slice(7)].name + ' speedo' : p.startsWith('horn:') ? HORNS[p.slice(5)].name : (ADDONS[p] || { name: p === 'lights' ? 'Headlight' : 'Underglow' }).name)).join(', ')}. Buy to keep them.</p>` : ''}
             <div class="gx-views">${['front', 'side', 'back', 'three', 'box'].map(v => `<button type="button" data-g="view" data-arg="${v}" data-view="${v}" class="${this.viewName === v ? 'on' : ''}">${{ front: 'Front', side: 'Side', back: 'Back', three: '¾', box: 'Box' }[v]}</button>`).join('')}</div>
             <div class="gx-foot"><button type="button" class="gx-leave" data-g="leave">🚪 Walk out</button><button type="button" class="gx-ride" data-g="ride">🛵 Ride out</button></div>`;
+        // speedo previews: each skin at a demo speed
+        for (const c of this.ui.querySelectorAll('canvas[data-speedo]')) {
+            const g = c.getContext('2d'); g.translate(55, 57); g.scale(.48, .48);
+            drawSpeedo(g, c.dataset.speedo, 46, { t: 0, trip: 12.3, top: 65 });
+        }
         for (const c of this.ui.querySelectorAll('canvas[data-stk]')) {
             const g = c.getContext('2d'); g.translate(32, 32); g.scale(.78, .78); STICKERS[c.dataset.stk].draw(g);
         }

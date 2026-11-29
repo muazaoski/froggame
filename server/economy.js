@@ -40,6 +40,13 @@ const SHOP = {
     hn_boing:   { name: 'Boing!',        icon: '🌀', desc: 'Cartoon spring boing.', prices: [60], part: true, horn: true },
     hn_bighorn: { name: 'Big Horn',      icon: '📯', desc: 'Loud. Very loud.', prices: [90], part: true, horn: true },
     hn_fanfare: { name: 'Royal Fanfare', icon: '🎺', desc: 'Announce your arrival.', prices: [120], part: true, horn: true },
+    // Speedometer skins (garage): the classic dial needs no item.
+    sp_digital: { name: 'Kapchai Digital', icon: '📟', desc: 'Green LCD speedo with a bar graph.', prices: [60], part: true, speedo: true },
+    sp_retro:   { name: 'Retro Chrome',    icon: '🪞', desc: 'Cream face, chrome bezel.', prices: [80], part: true, speedo: true },
+    sp_neon:    { name: 'Neon Night',      icon: '🌃', desc: 'A glowing arc that fills as you go.', prices: [110], part: true, speedo: true },
+    sp_racing:  { name: 'Racing Carbon',   icon: '🏁', desc: 'Carbon fibre, redline and a shift light.', prices: [140], part: true, speedo: true },
+    sp_frog:    { name: 'Froggy',          icon: '🐸', desc: 'A frog face; the needle is its tongue.', prices: [100], part: true, speedo: true },
+    sp_rempit:  { name: 'Rempit Turbo',    icon: '🔥', desc: 'Chrome and flames that grow with speed.', prices: [160], part: true, speedo: true },
     snack:   { name: 'Fly Smoothie',  icon: '🥤', desc: 'Heal to full right now.', prices: [25], consumable: true },
 };
 
@@ -48,6 +55,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 const LIGHTS = ['off', 'warm', 'white', 'ice', 'pink', 'lime'];
 const ADDONS = ['duck', 'dice', 'flag', 'spoiler', 'basket', 'eyes', 'horn'];
 const HORNS = ['beep', 'ribbit', 'honk', 'squeak', 'bell', 'boing', 'bighorn', 'fanfare'];
+const SPEEDOS = ['classic', 'digital', 'retro', 'neon', 'racing', 'frog', 'rempit'];
 const STICKER_IDS = ['hop', 'frog', 'star', 'heart', 'flame', 'bolt', 'fast', 'smile', 'pizza', 'fly', 'lily', 'no1', 'ribbit', 'skull', 'peace', 'honk'];
 const num = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 function sanitizeRide(raw, up) {
@@ -58,6 +66,7 @@ function sanitizeRide(raw, up) {
         light: up.p_lights && LIGHTS.includes(r.light) ? r.light : 'off',
         glow: up.p_glow ? hex(r.glow, null) : null,
         horn: HORNS.includes(r.horn) && (r.horn === 'beep' || up['hn_' + r.horn]) ? r.horn : 'beep',
+        speedo: SPEEDOS.includes(r.speedo) && (r.speedo === 'classic' || up['sp_' + r.speedo]) ? r.speedo : 'classic',
         addons: Array.isArray(r.addons) ? [...new Set(r.addons.filter(a => ADDONS.includes(a) && up['p_' + a]))] : [],
         stickers: Array.isArray(r.stickers) ? r.stickers.slice(0, 12).filter(st => st && STICKER_IDS.includes(st.s)).map(st => ({
             s: st.s, f: [0, 1, 2].includes(st.f) ? st.f : 1, u: num(st.u, 0, 1, .5), v: num(st.v, 0, 1, .5), r: num(st.r, -3.2, 3.2, 0), k: num(st.k, .5, 1.8, 1),

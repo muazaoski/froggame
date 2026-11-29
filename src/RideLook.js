@@ -39,7 +39,7 @@ export const HORNS = {
     fanfare: { name: 'Royal Fanfare', icon: '🎺', sound: 'horn_fanfare', desc: 'Announce your arrival.' },
 };
 export const MAX_STICKERS = 12;
-export const DEFAULT_LOOK = { paint: '#2ecc71', trim: '#f6f0e4', wheels: '#3b3548', bag: '#ffd23f', light: 'off', glow: null, horn: 'beep', addons: [], stickers: [{ s: 'hop', f: 1, u: .5, v: .5, r: 0, k: 1.1 }] };
+export const DEFAULT_LOOK = { paint: '#2ecc71', trim: '#f6f0e4', wheels: '#3b3548', bag: '#ffd23f', light: 'off', glow: null, horn: 'beep', speedo: 'classic', addons: [], stickers: [{ s: 'hop', f: 1, u: .5, v: .5, r: 0, k: 1.1 }] };
 
 export const lookKey = (look) => JSON.stringify(look || null);
 export const fullLook = (look) => ({ ...DEFAULT_LOOK, ...(look || {}), addons: [...(look?.addons || [])], stickers: [...(look?.stickers || DEFAULT_LOOK.stickers)] });
