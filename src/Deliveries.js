@@ -102,7 +102,7 @@ export class Deliveries {
         this.registered = false;
         this.streak = 0;
         try { this.reviews = JSON.parse(localStorage.getItem('unfrog-reviews') || '[]'); } catch { this.reviews = []; }
-        if (typeof document !== 'undefined') { this.packer = new PackingPanel(); this.bagHud = new BagHud(); this.popup = new JobPopup(world); }
+        if (typeof document !== 'undefined') { this.packer = new PackingPanel(); this.packer.audio = world.audio; this.bagHud = new BagHud(); this.popup = new JobPopup(world); }
         this.buildBeacon();
         this.buildHud();
         this.connect();
@@ -145,7 +145,7 @@ export class Deliveries {
             if (j?.stage === 'delivering') j.stage = 'dropoff';
             if (why === 'Too fast' || why === 'No active order' || /voided/.test(why)) {
                 this.job = null; this.beacon.visible = false; this.bagHud?.hide(); this.bag = null; this.changed();
-                this.popup?.show({ kind: 'fail', title: 'Order voided', sub: why });
+                this.world.audio?.play?.('fail', { volume: .6, randomizePitch: false }); this.popup?.show({ kind: 'fail', title: 'Order voided', sub: why });
                 return;
             }
             this.world.showToast?.(`${APP_NAME}: ${why}`);
@@ -253,7 +253,7 @@ export class Deliveries {
         this.packer?.close(false);
         this.bagHud?.hide(); this.bag = null;
         this.socket?.emit('econ:cancel');
-        this.popup?.show({ kind: 'fail', title: 'Order cancelled', sub });
+        this.world.audio?.play?.('fail', { volume: .6, randomizePitch: false }); this.popup?.show({ kind: 'fail', title: 'Order cancelled', sub });
         this.changed();
     }
 
@@ -303,7 +303,6 @@ export class Deliveries {
                 j.stage = 'dropoff';
                 if (!j.clockStarted) { j.timeLeft = j.timeLimit; j.clockStarted = true; }
                 this.socket?.emit('econ:pickup', { id: j.id, restaurant: j.restaurant.name, rx: j.restaurant.door.x, rz: j.restaurant.door.z, hx: j.house.door.x, hz: j.house.door.z });
-                if (!j.toldPickup) this.world.audio?.playSpatial?.('respawn', frog.mesh.position, { volume: .5, playbackRate: 1.6 });
                 j.toldPickup = true;
                 this.changed();
             }
@@ -333,7 +332,11 @@ export class Deliveries {
         setTimeout(() => this.world.showToast?.(`${review.customer}: “${review.text}”`), 2600);
         if (r.badge) this.popup?.show({ kind: 'badge', title: 'Smooth Operator!', sub: '10 perfect deliveries in a row' });
         this.bagHud?.hide(); this.bag = null;
-        if (this.world.localFrog?.mesh) this.world.audio?.playSpatial?.('respawn', this.world.localFrog.mesh.position, { volume: .7, playbackRate: 1.25 });
+        // Ding-dong at the door, then the till.
+        const au = this.world.audio;
+        au?.play?.('doorbell', { volume: .8, randomizePitch: false });
+        au?.play?.('cash', { volume: .7, delay: .75, randomizePitch: false });
+        if (r.tip) au?.play?.('coins', { volume: .6, delay: 1.05 });
         if (j) { this.job = null; this.beacon.visible = false; }
         this.offersAt = 0; // fresh orders
         this.changed();
@@ -349,6 +352,14 @@ export class Deliveries {
         if (frog?.isRidingScooter && frog.currentScooter) frog.currentScooter.dismount();
         this.world.phone?.toggle(false);
         this.bag = new FoodBag(this.effects);
+        this.world.audio?.play?.('order_up', { volume: .75, randomizePitch: false });
+        let squishAt = 0;
+        this.bag.onHurt = (amount) => {
+            const now = performance.now();
+            if (amount < 3 || now - squishAt < 250) return;
+            squishAt = now;
+            this.world.audio?.play?.('squish', { volume: Math.min(1.6, .6 + amount / 12) });
+        };
         this.bag.load(j.items || makeOrder(j.restaurant.name, j.qty));
         this.packer.open(this.bag, j, {
             onDone: (grade) => {
@@ -359,6 +370,7 @@ export class Deliveries {
                 j.lastHealth = frog?.health ?? 0;
                 this._prevVel = null;
                 this.bagHud?.show(this.bag);
+                this.world.audio?.play?.('bag_zip', { volume: .8 });
                 this.popup?.show({ kind: 'packed', title: `Packed · Grade ${grade.grade}${grade.grade === 'A' ? ' 🏆' : ''}`, sub: `Deliver to ${j.customer}`, detail: j.house.address });
             },
             onCancel: () => { this.packing = false; this.cancel(); },

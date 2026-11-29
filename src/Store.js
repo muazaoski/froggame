@@ -202,6 +202,8 @@ export class Store {
         this.ui.hidden = false;
         this.render();
         flash();
+        w.audio?.play?.('shop_door', { volume: .7 });
+        w.audio?.play?.('shop_chime', { volume: .55, delay: .35, randomizePitch: false });
         return true;
     }
 
@@ -217,6 +219,7 @@ export class Store {
         if (frog?.body) { frog.body.position.set(this.door.x, 1.4, this.door.z); frog.body.velocity.set(0, 0, 0); frog.facingAngle = this.door.a; }
         if (w.traffic) w.traffic._prevFrog = null;
         flash();
+        w.audio?.play?.('shop_door', { volume: .6, playbackRate: 1.1 });
     }
 
     update(dt) {
@@ -289,6 +292,7 @@ export class Store {
     tryOn() {
         const id = this.selectedId();
         this.preview = { ...this.wearing, [this.slot]: id };
+        this.world.audio?.play?.('rustle', { volume: .45 });
         this.world.localFrog?.setFit(this.preview);
     }
     async buy() {

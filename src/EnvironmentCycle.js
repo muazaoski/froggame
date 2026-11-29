@@ -382,6 +382,8 @@ export class EnvironmentCycle {
     }
 
     thunder(delay, loudness) {
+        // Recorded thunder via the soundscape; this noise rumble is the fallback.
+        if (this.world.soundscape?.thunder(delay, loudness)) return;
         const ctx = this.audioContext();
         if (!ctx) return;
         this.brownNoise ||= this.noiseBuffer(ctx, 4, true);
@@ -394,11 +396,12 @@ export class EnvironmentCycle {
         g.gain.linearRampToValueAtTime(vol, t0 + .06 + (1 - loudness) * .3);
         g.gain.exponentialRampToValueAtTime(vol * .35, t0 + .9);
         g.gain.exponentialRampToValueAtTime(.0001, t0 + 3.4);
-        src.connect(lp).connect(g).connect(ctx.destination);
+        src.connect(lp).connect(g).connect(this.world.audio.listener.getInput());
         src.start(t0, Math.random() * .5); src.stop(t0 + 3.6);
     }
 
     updateRainSound(s) {
+        if (this.world.soundscape) return; // recorded rain beds live in Soundscape.js
         const level = s.rain * (this.world.localFrog?.isUnderwater ? .2 : 1);
         if (!this.rainSound) {
             if (level < .02) return;

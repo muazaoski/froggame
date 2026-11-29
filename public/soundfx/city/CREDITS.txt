@@ -1,0 +1,15 @@
+Unfrog city sounds (public/soundfx/city), built by scripts/build-city-sfx.sh
+
+Ambience beds, CC0 from OpenGameArt (no attribution required, credited anyway):
+  rain_light.mp3, rain_heavy.mp3  "Rain (loopable)" by Ylmir           https://opengameart.org/content/rain-loopable
+  birds.mp3                       "Ambient Bird Sounds" by isaiah658    https://opengameart.org/content/ambient-bird-sounds
+  crickets.mp3                    "Crickets Ambient Noise - loopable"   https://opengameart.org/content/crickets-ambient-noise-loopable
+  Each has an equal-power crossfade baked into its loop point.
+
+Everything else is from the project's own SFX library (trimmed, mono, loudness-normalised):
+  doorbell, order_up, cash, coins, fail, notify, phone_open, phone_close, tap,
+  grab, bag_drop, bag_zip, squish, car_stop, car_by, far_honk, far_horn,
+  car_hit, crash, splash_step, cuffs, cell_door, shutter, drip, garage_door,
+  shop_door, shop_chime, rustle, thunder_near, thunder_far (boom + rumble mix).
+
+Generated in code (Soundscape.js): city hum, wind, indoor room tone, traffic engines.

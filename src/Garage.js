@@ -149,6 +149,7 @@ export class Garage {
         this.ui.hidden = false;
         this.render();
         this.flash();
+        w.audio?.play?.('garage_door', { volume: .8 });
         return true;
     }
 
@@ -174,6 +175,7 @@ export class Garage {
         }
         if (w.traffic) w.traffic._prevFrog = null;
         this.flash();
+        w.audio?.play?.('garage_door', { volume: .7, playbackRate: 1.15 });
     }
 
     poseScooter() {

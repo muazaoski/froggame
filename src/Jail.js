@@ -152,6 +152,8 @@ export class Jail {
         this.ui.hidden = false;
         this.render();
         flash();
+        w.audio?.play?.('cell_door', { volume: .9, playbackRate: .9 });
+        w.audio?.play?.('shutter', { volume: .8, delay: 1.1, randomizePitch: false });
         return true;
     }
 
@@ -169,6 +171,7 @@ export class Jail {
         }
         if (w.traffic) w.traffic._prevFrog = null;
         flash();
+        w.audio?.play?.('cell_door', { volume: .7, playbackRate: 1.1 });
         w.showToast?.('Released. Your scooter is where they caught you: call it from the phone 📱');
     }
 

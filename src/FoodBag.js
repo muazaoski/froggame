@@ -306,6 +306,7 @@ export class FoodBag {
     hurt(it, amount, why) {
         if (amount <= 0 || it.hp <= 0) return;
         it.hp = Math.max(0, it.hp - amount);
+        this.onHurt?.(amount, it, why);
         if (amount > 1) it.hit = .35;
         (it.why ||= {})[why] = (it.why[why] || 0) + amount;
     }

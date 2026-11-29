@@ -167,6 +167,7 @@ export class PoliceSystem {
         const frog = this.world.localFrog, stars = Math.max(1, this.world.wanted?.level || 1);
         this.world.wanted?.clear('busted');
         this.showBanner('BUSTED', 'busted');
+        this.world.audio?.play?.('cuffs', { volume: .9, delay: .25 });
         cop?.say?.("Book 'em!", false);
         const pause = this.world.jail ? 1700 : 2600;
         if (frog) {
@@ -204,7 +205,7 @@ export class PoliceSystem {
             lfo.connect(lfoGain).connect(osc.frequency);
             gain.gain.value = 0;
             const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 1800;
-            osc.connect(filter).connect(gain).connect(ctx.destination);
+            osc.connect(filter).connect(gain).connect(this.world.audio.listener.getInput()); // so mute/volume apply
             osc.start(); lfo.start();
             this.siren = { ctx, osc, lfo, gain };
         }

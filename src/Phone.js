@@ -48,7 +48,7 @@ export class Phone {
         this.el.querySelector('.ph-homebar').onclick = () => this.go('home');
         this.screenEl.addEventListener('click', (e) => {
             const b = e.target.closest('[data-act]');
-            if (b && !b.disabled) this.act(b.dataset.act, b.dataset.arg);
+            if (b && !b.disabled) { this.world.audio?.play?.('tap', { volume: .45 }); this.act(b.dataset.act, b.dataset.arg); }
         });
         // Touch screens: a phone button next to chat / players / settings.
         const utils = document.getElementById('mobile-utils');
@@ -67,6 +67,7 @@ export class Phone {
         if (open && !this.world.localFrog) return;
         this.open = open;
         this.el.classList.toggle('open', open);
+        this.world.audio?.play?.(open ? 'phone_open' : 'phone_close', { volume: .55, randomizePitch: false });
         if (open) {
             this.relock = !!this.input?.pointerLocked;
             if (this.relock) this.input.releaseControls();

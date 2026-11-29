@@ -776,6 +776,7 @@ export class TrafficSystem {
             const closing = -(body.velocity.x - v.vel.x) * n.x - (body.velocity.z - v.vel.z) * n.z;
             if (v.speed > 3.5 && n.y < 0.7 && frog.hitByVehicle?.(v.vel, n, v.speed + Math.max(0, closing) * .3)) {
                 v.stunned = 1.6; v.speed *= 0.35; // driver slams the brakes
+                this.world.audio?.playSpatial?.('car_hit', p, { volume: Math.min(1.4, .6 + v.speed / 20), refDistance: 8 });
                 if (this.sight.range < 24 || !v.sawFrog) { this.screech(v); this.shout(v, pickOne(DIDNT_SEE)); }
                 this.world.blood?.spray(p, v.fwd, 1.5 + v.speed / 8);
                 this.world.npcs?.emitEvent({ type: 'carHit', position: p.clone(), victim: 'player', severity: 1 });

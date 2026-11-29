@@ -1122,7 +1122,7 @@ const volumeValue = document.getElementById('volume-value');
 const volumeIcon = document.getElementById('volume-icon');
 
 let soundMuted = false;
-let soundVolume = 0.2;
+let soundVolume = 0.5;
 
 function updateVolumeIcon() {
     const off = soundMuted || soundVolume === 0;

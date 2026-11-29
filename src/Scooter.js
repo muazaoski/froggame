@@ -464,6 +464,13 @@ export class Scooter {
     // === SIMPLIFIED UPDATE ===
     update(dt, input, terrainMeshes) {
         this.kit?.update(dt, this.velocity, this.steerAmount);
+        // Engine: revs (pitch) and loudness follow speed.
+        const eng = this.engineSound?.source;
+        if (eng && this.engineSound.isPlaying) {
+            const k = Math.min(1.25, Math.abs(this.velocity || 0) / Config.scooterSpeed), t = this.engineSound.context.currentTime;
+            eng.playbackRate.setTargetAtTime(.78 + k * .55, t, .1);
+            this.engineSound.gain.gain.setTargetAtTime((.16 + k * .16) * .5, t, .15);
+        }
         // Parked on the garage turntable: the garage poses it.
         if (this.showroom) { this.velocity = 0; return; }
         // Sync mesh to physics body when not riding
@@ -707,6 +714,7 @@ export class Scooter {
     // We hit something solid at speed vn (into its surface along normal n).
     impact(n, vn, source = 'wall') {
         this.impactCooldown = .3;
+        if (vn > 3) this.audio?.playSpatial?.('crash', this.mesh.position, { volume: Math.min(1.3, .35 + vn / 14), refDistance: 7 });
         const speed = Math.max(Math.hypot(this.cmd.x, this.cmd.z), vn, .01);
         const frontal = Math.min(1, vn / speed); // 1 = head-on, 0 = scrape
         const pos = this.mesh.position;

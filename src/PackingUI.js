@@ -39,14 +39,14 @@ export class PackingPanel {
             // Touch: hold the item a little above the finger so it stays visible.
             return { x: (e.clientX - r.left) * s, y: (e.clientY - r.top) * s - (e.pointerType === 'touch' ? 22 : 0) };
         };
-        this.canvas.addEventListener('pointerdown', (e) => { if (!this.bag) return; const p = toWorld(e); if (this.bag.grab(p.x, p.y)) { this.canvas.setPointerCapture(e.pointerId); this.canvas.classList.add('grabbing'); } e.preventDefault(); });
+        this.canvas.addEventListener('pointerdown', (e) => { if (!this.bag) return; const p = toWorld(e); if (this.bag.grab(p.x, p.y)) { this.canvas.setPointerCapture(e.pointerId); this.canvas.classList.add('grabbing'); this.audio?.play?.('grab', { volume: .7 }); this.holding = true; } e.preventDefault(); });
         this.canvas.addEventListener('pointermove', (e) => {
             if (!this.bag) return;
             const p = toWorld(e);
             if (this.bag.drag || this.bag.dragDivider) this.bag.move(p.x, p.y);
             else if (e.pointerType === 'mouse') this.canvas.classList.toggle('slide', !!this.bag.dividerAt(p.x, p.y));
         });
-        const up = () => { this.bag?.release(); this.canvas.classList.remove('grabbing'); };
+        const up = () => { this.bag?.release(); this.canvas.classList.remove('grabbing'); if (this.holding) { this.holding = false; this.audio?.play?.('bag_drop', { volume: .8 }); } };
         this.canvas.addEventListener('pointerup', up);
         this.canvas.addEventListener('pointercancel', up);
         window.addEventListener('keydown', (e) => { if (!this.el.hidden && e.code === 'Escape') { e.stopImmediatePropagation(); this.close(true); } }, true);

@@ -682,6 +682,9 @@ export class Frog {
                 // Play Land Sound
                 if (this.audio && impactForce > 3) {
                     this.audio.playSpatial('land', this.mesh.position, { volume: Math.min(impactForce / 10, 1.0) });
+                    // Puddles everywhere when it's raining.
+                    const wet = this.world?.environment?.mix?.rain || 0;
+                    if (wet > .25 && !this.world?.inGarage) this.audio.playSpatial('splash_step', this.mesh.position, { volume: Math.min(.9, wet * Math.min(impactForce / 8, 1)) });
                 }
             }
         }
