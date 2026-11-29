@@ -1134,3 +1134,22 @@ body.in-garage #interact-btn, body.in-garage .interact-button { display: none !i
 /* ---------- order notes (JobExtras.js) ---------- */
 #mission-hud .ms-note { margin-top: 3px; font: 800 12px var(--hud-font); color: #7c5cd6; }
 .ph-note { margin: 4px 0 2px; font: 700 12px/1.3 var(--hud-font); color: #5b4a99; background: #f1ecff; border-radius: 8px; padding: 4px 7px; }
+
+/* ---------- Map app (MapView.js) ---------- */
+#phone .ph-mapapp { display: flex; flex-direction: column; height: 100%; }
+#phone .ph-map { flex: 1; min-height: 0; position: relative; background: #1fb8d6; touch-action: none; overflow: hidden; }
+#phone .ph-map canvas, #map-full .mf-map canvas { display: block; cursor: grab; touch-action: none; }
+#phone .ph-maptools { display: flex; gap: 4px; padding: 6px 6px 2px; background: var(--paper); }
+#phone .ph-maptools button { flex: 1; min-width: 0; padding: 5px 0; font: 900 14px var(--hud-font); background: var(--paper-2); color: var(--ink); border: 2px solid var(--ink); border-radius: 9px; cursor: pointer; }
+#phone .ph-maptools .ph-chip { opacity: .45; }
+#phone .ph-maptools .ph-chip.on { opacity: 1; background: #d8f5e2; }
+#phone .ph-maphint { padding: 3px 8px 7px; font: 700 10px var(--hud-font); color: var(--ink); background: var(--paper); text-align: center; }
+#map-full { position: fixed; inset: 0; z-index: 2600; display: none; align-items: center; justify-content: center; background: rgba(10,12,20,.55); }
+#map-full.open { display: flex; }
+#map-full .mf-frame { width: min(1100px, 94vw); height: min(760px, 90vh); display: flex; flex-direction: column; background: var(--paper); border: 3px solid var(--ink); border-radius: 22px; box-shadow: 6px 6px 0 var(--ink); overflow: hidden; font-family: var(--hud-font); }
+#map-full .mf-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; color: var(--ink); font-size: 15px; }
+#map-full .mf-tools { display: flex; gap: 5px; }
+#map-full .mf-tools button { padding: 5px 10px; font: 900 13px var(--hud-font); background: var(--paper-2); color: var(--ink); border: 2px solid var(--ink); border-radius: 9px; cursor: pointer; }
+#map-full .mf-map { flex: 1; min-height: 0; position: relative; background: #1fb8d6; touch-action: none; overflow: hidden; border-top: 3px solid var(--ink); border-bottom: 3px solid var(--ink); }
+#map-full .mf-legend { padding: 6px 12px; font: 700 11px var(--hud-font); color: var(--ink); }
+@media (max-width: 640px) { #map-full .mf-head b { font-size: 12px; } #map-full .mf-legend { display: none; } }

@@ -8,6 +8,7 @@ import { CITY } from './CityGenerator.js';
 const PX = 1.5;                 // offscreen pixels per world unit
 const X0 = -1020, X1 = 380;     // painted world bounds (city + countryside to the west)
 const Z0 = -380, Z1 = 440;
+export const MAP = { X0, X1, Z0, Z1, PX }; // the painted world, shared with the phone's Map app
 
 const KIND = {
     plaza: '#ff9d8f', park: '#8fd16a', skate: '#ffd23f', seaside: '#fde3b5',
@@ -230,12 +231,13 @@ export class Minimap {
 
         // Delivery target: a pin on the map, or an arrow on the rim when it's
         // off the map (pointing the way to go).
-        const target = this.world.deliveries?.target;
-        if (target) {
+        const jobTarget = this.world.deliveries?.target, wp = this.world.waypoint;
+        for (const target of [wp && { ...wp, kind: 'waypoint' }, jobTarget]) {
+            if (!target) continue;
             const dx = target.x - pp.x, dz = target.z - pp.z;
             let sx = (dx * Math.cos(a) - dz * Math.sin(a)) * s, sy = (dx * Math.sin(a) + dz * Math.cos(a)) * s;
             const rim = W / 2 - 11 * dpr, len = Math.hypot(sx, sy);
-            const color = target.kind === 'pickup' ? '#ff7a6b' : '#23b5a5';
+            const color = target.kind === 'waypoint' ? '#8e44ff' : target.kind === 'pickup' ? '#ff7a6b' : '#23b5a5';
             g.save();
             g.translate(W / 2, W / 2);
             if (len > rim) {

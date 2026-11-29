@@ -5,9 +5,11 @@
 // M closes. You can keep walking while it's open; the mouse is freed.
 import { APP_NAME, money, orderLabel, NOTES } from './Deliveries.js';
 import { WEATHER } from './EnvironmentCycle.js';
+import { MapView } from './MapView.js';
 
 const APPS = [
     { id: 'hopeats', name: APP_NAME, icon: '🛵', color: '#23b5a5' },
+    { id: 'map', name: 'Map', icon: '🗺️', color: '#2ecc71' },
     { id: 'home', name: 'Home', icon: '🏠', color: '#ff7a6b' },
     { id: 'scooter', name: 'Scooter', icon: '🛴', color: '#3d9bf5' },
     { id: 'ranks', name: 'Leaders', icon: '🏆', color: '#ff8a3d' },
@@ -92,6 +94,11 @@ export class Phone {
         e.preventDefault(); e.stopImmediatePropagation();
         if (e.code === 'Escape') { this.toggle(false); return; }
         if (e.code === 'Backspace') { if (this.screen === 'home') this.toggle(false); else this.go('home'); return; }
+        if (this.screen === 'map' && this.mapView?.view && e.code.startsWith('Arrow')) {
+            const v = this.mapView.view, step = 60 / v.scale;
+            v.x += { ArrowLeft: -step, ArrowRight: step }[e.code] || 0; v.z += { ArrowUp: -step, ArrowDown: step }[e.code] || 0;
+            this.mapView.clamp(); this.mapView.draw(); return;
+        }
         const items = [...this.screenEl.querySelectorAll('[data-act]:not([disabled])')];
         if (!items.length) return;
         if (e.code === 'Enter') { items[this.focus]?.click(); return; }
@@ -112,6 +119,7 @@ export class Phone {
         for (const k in this.cooldowns) this.cooldowns[k] = Math.max(0, this.cooldowns[k] - 1);
         this.renderStatus();
         if (['hopeats', 'weather', 'home', 'home_screen', 'scooter'].includes(this.screen)) this.render(true);
+        if (this.screen === 'map') { this.mapView?.draw(); const hint = this.screenEl.querySelector('.ph-maphint'); if (hint) hint.textContent = this.world.waypoint ? '📍 Tap the pin to clear it' : 'Tap the map to drop a waypoint'; }
     }
 
     renderStatus() {
@@ -130,6 +138,8 @@ export class Phone {
         const keepScroll = soft ? this.screenEl.querySelector('.ph-content')?.scrollTop : 0;
         const view = this['view_' + this.screen]?.() ?? '';
         this.screenEl.innerHTML = view;
+        const mapBox = this.screenEl.querySelector('.ph-map');
+        if (mapBox) (this.mapView ||= new MapView(this.world)).mount(mapBox, { aroundMe: true });
         if (soft && keepScroll) { const c = this.screenEl.querySelector('.ph-content'); if (c) c.scrollTop = keepScroll; }
         this.highlight();
     }
@@ -195,6 +205,24 @@ export class Phone {
             if (d < bd) { bd = d; best = h; }
         }
         return best;
+    }
+
+    // The whole world: drag, zoom, tap to drop a waypoint.
+    view_map() {
+        const f = (this.mapView ||= new MapView(this.world)).filters, wp = this.world.waypoint;
+        const chip = (k, icon) => `<button type="button" class="ph-chip ${f[k] ? 'on' : ''}" data-act="mapfilter" data-arg="${k}">${icon}</button>`;
+        return `<div class="ph-app ph-mapapp" style="--app:#2ecc71">
+            <div class="ph-bar"><button type="button" class="ph-back" data-act="back" aria-label="Back">‹</button><span>🗺️ Map</span></div>
+            <div class="ph-map"></div>
+            <div class="ph-maptools">
+                <button type="button" data-act="mapzoom" data-arg="out" aria-label="Zoom out">−</button>
+                <button type="button" data-act="mapzoom" data-arg="in" aria-label="Zoom in">+</button>
+                <button type="button" data-act="mapme" aria-label="Find me">◎</button>
+                ${chip('food', '🍜')}${chip('places', '📍')}${chip('frogs', '🐸')}
+                <button type="button" data-act="mapfull" aria-label="Full screen">⛶</button>
+            </div>
+            <div class="ph-maphint">${wp ? '📍 Tap the pin to clear it' : 'Tap the map to drop a waypoint'}</div>
+        </div>`;
     }
 
     view_home_screen() {
@@ -273,6 +301,10 @@ export class Phone {
             return this.render();
         }
         if (action === 'call-scooter') return this.callScooter();
+        if (action === 'mapzoom') return this.mapView?.zoom(arg === 'in' ? 1.5 : 1 / 1.5);
+        if (action === 'mapme') return this.mapView?.centerOnMe();
+        if (action === 'mapfilter') { const f = this.mapView.filters; f[arg] = !f[arg]; return this.render(); }
+        if (action === 'mapfull') return this.openFullMap();
     }
 
     teleportHome() {
@@ -299,6 +331,34 @@ export class Phone {
         this.world.showToast?.(`Home! ${h.address} 🏠`);
         this.toggle(false);
     }
+
+    // Full screen: a big map over the game (Esc or ✕ to close).
+    openFullMap() {
+        if (!this.fullMap) {
+            const el = this.fullMap = document.createElement('div');
+            el.id = 'map-full';
+            el.innerHTML = `<div class="mf-frame"><div class="mf-head"><b>🗺️ Unfrog City &amp; Kampung Hijau</b>
+                <span class="mf-tools"><button type="button" data-mf="out">−</button><button type="button" data-mf="in">+</button><button type="button" data-mf="me">◎ Me</button><button type="button" data-mf="clear">Clear pin</button><button type="button" data-mf="close" aria-label="Close">✕</button></span></div>
+                <div class="mf-map"></div>
+                <div class="mf-legend">🟥 food · 🏠 home · 👕 UNIHOP · 🏮 pasar malam · 🪦 cemetery · 🟡 frogs · 🥡/📦 your job · 📍 waypoint · tap the map to drop a pin</div></div>`;
+            document.body.appendChild(el);
+            this.fullView = new MapView(this.world);
+            el.addEventListener('click', (e) => {
+                const b = e.target.closest('[data-mf]'); if (!b) return;
+                const a = b.dataset.mf;
+                if (a === 'close') return this.closeFullMap();
+                if (a === 'in' || a === 'out') return this.fullView.zoom(a === 'in' ? 1.5 : 1 / 1.5);
+                if (a === 'me') return this.fullView.centerOnMe();
+                if (a === 'clear') { this.world.setWaypoint?.(null); this.fullView.draw(); }
+            });
+            window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && this.fullMap?.classList.contains('open')) { e.stopImmediatePropagation(); this.closeFullMap(); } }, true);
+        }
+        this.fullMap.classList.add('open');
+        const box = this.fullMap.querySelector('.mf-map'); box.replaceChildren();
+        this.fullView.mount(box);
+        clearInterval(this.fullTimer); this.fullTimer = setInterval(() => this.fullView.draw(), 400);
+    }
+    closeFullMap() { this.fullMap?.classList.remove('open'); clearInterval(this.fullTimer); if (this.screen === 'map') this.render(); }
 
     callScooter() {
         const frog = this.world.localFrog, p = frog?.body?.position;
