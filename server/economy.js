@@ -17,6 +17,7 @@ const SHOP = {
     wrap:    { name: 'Bubble Wrap',   icon: '🫧', desc: 'Packaging takes less damage per hit: −35% per level.', prices: [120, 350] },
     cupholder: { name: 'Cup Holder',  icon: '🥤', desc: 'Drinks stay upright and never spill.', prices: [160] },
     pockets: { name: 'Pocket Dividers', icon: '🗂️', desc: 'Card walls you slide into place while packing: food stays in its pocket. +1 divider per level.', prices: [110, 280, 560] },
+    drybag:  { name: 'Dry Bag Liner', icon: '💧', desc: 'Waterproof liner: flood water cannot soak the food in your bag.', prices: [160] },
     divider: { name: 'Insulated Divider', icon: '🧊', desc: 'Your dividers block heat: hot and cold can sit either side. Comes with one divider.', prices: [220] },
     vest:    { name: 'Hi-Vis Vest',   icon: '🦺', desc: 'Reflective vest: drivers spot you twice as far away at night and in storms.', prices: [180] },
     legs:    { name: 'Spring Legs',   icon: '🦵', desc: 'Jump higher: +10% per level.', prices: [200, 600] },
@@ -92,6 +93,7 @@ const MAX_SPEED = 45;           // faster than any legal way of moving (scooter,
 
 // Getting busted: fine by wanted stars (index = stars).
 const POLICE_FINES = [0, 5, 10, 18, 28, 40];
+const SPECIAL_PAY = { durian: 10, crab: 7, goldfish: 7 };
 const MAX_DEBT = 100;             // unpaid fines / bills can take you down to -$100
 // Dying: Hop General's bill is $8 plus 10% of the cash you have, at most $50.
 const hospitalBill = (money) => Math.min(50, 8 + Math.round(Math.max(0, money) * .1));
@@ -148,6 +150,8 @@ function attach(io, db, { auth, players }) {
         return { money: row.money || 0, deliveries: row.deliveries || 0, earned: row.earned || 0, upgrades };
     };
     const save = (s, w) => {
+        // When did this wallet go into the red? (The loan shark keeps count.)
+        if (w.money < 0) w.upgrades._debtSince ||= Date.now(); else delete w.upgrades._debtSince;
         const up = JSON.stringify(w.upgrades);
         if (s.userId) q.setUser.run(w.money, w.deliveries, w.earned, up, s.userId);
         else q.setGuest.run(w.money, w.deliveries, w.earned, up, s.token);
@@ -250,8 +254,12 @@ function attach(io, db, { auth, players }) {
             const charm = w.upgrades.charm ? 1.2 : 1;
             // Pro Packer: a well-packed bag earns a bigger tip (grade from the packing screen).
             const packing = { A: 1.25, B: 1.1 }[d.grade] || 1;
-            const tip = late ? 0 : Math.round(tipMax * ((timeLimit - elapsed) / timeLimit + .25) * quality * charm * packing);
-            const pay = Math.round((late ? base * .5 : base) * (.6 + .4 * quality));
+            // Door notes: wake the baby and there's no tip; sit through Aunty's chat and it's bigger.
+            const woke = d.woke === true, chat = d.chat === true && !woke;
+            const tip = late || woke ? 0 : Math.round(tipMax * ((timeLimit - elapsed) / timeLimit + .25) * quality * charm * packing * (chat ? 1.6 : 1));
+            // Special cargo (durian, live crab, goldfish) pays a little extra.
+            const special = SPECIAL_PAY[d.special] || 0;
+            const pay = Math.round((late ? base * .5 : base) * (.6 + .4 * quality)) + special;
             const total = pay + tip;
             w.money += total; w.deliveries += 1; w.earned += total;
             // Smooth Operator: 10 deliveries in a row with zero damage.
@@ -261,7 +269,7 @@ function attach(io, db, { auth, players }) {
             save(s, w);
             q.log.run(s.owner, s.userId, total, `HopEats · ${j.restaurant}`, 'delivery');
             s.job = null; s.lastDelivery = now;
-            socket.emit('econ:paid', { total, tip, late, quality: Math.round(quality * 100), elapsed: Math.round(elapsed), proPacker: packing > 1.2 && !late, streak: w.upgrades._streak, badge });
+            socket.emit('econ:paid', { total, tip, late, special, woke, chat, quality: Math.round(quality * 100), elapsed: Math.round(elapsed), proPacker: packing > 1.2 && !late, streak: w.upgrades._streak, badge });
             socket.emit('econ:state', state(s));
         });
 

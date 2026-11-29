@@ -565,6 +565,8 @@ export class Scooter {
             const boost = this.world?.deliveries?.effects?.scooter || 1; // Turbo Scooter upgrade
             this.velocity += forward * Config.scooterAcceleration * boost * dt;
             this.velocity = THREE.MathUtils.clamp(this.velocity, -Config.scooterSpeed * 0.5, Config.scooterSpeed * boost);
+            // Flood water: the scooter crawls (a swimming frog is faster).
+            if ((this.world?.flood?.depthAt(this.mesh.position.x, this.mesh.position.z) || 0) > .3) this.velocity = THREE.MathUtils.clamp(this.velocity, -2, Config.scooterSpeed * .3);
         } else {
             // Decelerate
             if (Math.abs(this.velocity) > 0.1) {

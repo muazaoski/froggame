@@ -127,7 +127,7 @@ export class Soundscape {
         const frog = w.localFrog, wet = mix.rain || 0, storm = mix.storm || 0, windy = mix.wind || 0;
         const day = s.daylight ?? 1, night = 1 - smooth(.2, .6, day);
         const inside = !!w.inGarage, inCell = !!w.jail?.inside, inStore = !!w.store?.inside;
-        const under = frog?.isUnderwater ? .25 : 1;
+        const under = frog?.isUnderwater && !frog.inFlood ? .25 : 1; // swimming a flood isn't diving
         const out = inside ? 0 : under;
         const muffle = inside ? 600 : under < 1 ? 500 : 20000;
 

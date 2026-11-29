@@ -2,7 +2,7 @@
 // cost of stepping a full bag while riding. Run: node foodbag-tests.mjs
 import assert from 'node:assert/strict';
 import Matter from 'matter-js';
-import { FoodBag, makeOrder } from './src/FoodBag.js';
+import { FoodBag, makeOrder, SPECIALS } from './src/FoodBag.js';
 
 const { Body } = Matter;
 let pass = 0;
@@ -165,6 +165,45 @@ test('worst case cost: 5 items + big bag, 600 ride steps', () => {
     const per = (performance.now() - t0) / 600;
     console.log(`   ${per.toFixed(3)} ms per 60 Hz step`);
     assert.ok(per < 1, 'bag physics should stay well under 1 ms per frame');
+});
+
+// ---- special cargo ----
+const sushiDef = () => defsByName(['Sushi tray'])[0];
+test('live crab pinches food it can reach', () => {
+    const bag = new FoodBag(fx());
+    bag.load([SPECIALS.crab, sushiDef()]);
+    const [crab, sushi] = bag.items, b = bag.bag;
+    place(bag, sushi, (b.x0 + b.x1) / 2, b.floor - 1);
+    place(bag, crab, (b.x0 + b.x1) / 2, b.floor - sushi.def.h - 2);
+    settle(bag, .5); bag.zip();
+    for (let i = 0; i < 6 * 60; i++) bag.step(1 / 60);
+    assert.ok((sushi.why?.pinched || 0) > 0, 'sushi should be pinched');
+});
+test('a divider between them keeps the crab off the food', () => {
+    const bag = new FoodBag(fx({ pockets: 1 }));
+    bag.load([SPECIALS.crab, sushiDef()]);
+    const [crab, sushi] = bag.items, b = bag.bag, mid = bag.dividers[0].position.x;
+    place(bag, crab, (b.x0 + mid) / 2, b.floor - 1);
+    place(bag, sushi, (mid + b.x1) / 2, b.floor - 1);
+    settle(bag, .5); bag.zip();
+    for (let i = 0; i < 6 * 60; i++) bag.step(1 / 60);
+    assert.equal(sushi.why?.pinched || 0, 0);
+});
+test('goldfish bag leaks on hard braking, not on a calm ride', () => {
+    const calm = new FoodBag(fx()); calm.load([SPECIALS.goldfish]);
+    const b = calm.bag; place(calm, calm.items[0], (b.x0 + b.x1) / 2, b.floor - 1); settle(calm, .5); calm.zip();
+    for (let i = 0; i < 180; i++) calm.step(1 / 60, { fwd: 10, up: 0 });
+    assert.equal(calm.items[0].why?.sloshed || 0, 0);
+    const hard = new FoodBag(fx()); hard.load([SPECIALS.goldfish]);
+    place(hard, hard.items[0], (b.x0 + b.x1) / 2, b.floor - 1); settle(hard, .5); hard.zip();
+    for (let i = 0; i < 60; i++) hard.step(1 / 60, { fwd: -60, up: 0 });
+    assert.ok((hard.items[0].why?.sloshed || 0) > 0, 'hard braking should slosh');
+});
+test('durian shows up in Malaysian stall orders only', () => {
+    let durian = 0;
+    for (let i = 0; i < 300; i++) durian += makeOrder('NASI LEMAK', 3).some(d => d.special === 'durian') ? 1 : 0;
+    assert.ok(durian > 40 && durian < 180, 'about a third of nasi lemak orders: ' + durian);
+    for (let i = 0; i < 200; i++) assert.ok(!makeOrder('PIZZA', 3).some(d => d.special));
 });
 
 console.log(`\n${pass} passed`);

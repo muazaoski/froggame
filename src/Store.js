@@ -184,6 +184,7 @@ export class Store {
         if (this.inside || w.inGarage || !frog?.body) return false;
         if ((w.wanted?.level || 0) > 0) { w.showToast?.('UNIHOP security: "No wanted frogs, sorry!" 🚨'); return false; }
         if (w.deliveries?.packing) return false;
+        if (w.deliveries?.extras?.carryingDurian()) { w.showToast?.('UNIHOP: "NO DURIAN" 🚫🍈 Deliver it first.'); return false; }
         this.build();
         const door = w.city.unihop.door, a = (w.city.unihop.facing || 0);
         this.door = { x: door.x + Math.sin(a) * 1.4, z: door.z + Math.cos(a) * 1.4, a };

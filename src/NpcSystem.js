@@ -60,7 +60,7 @@ class Npc {
         this.chat = new CSS2DObject(this.chatDiv);
         this.chat.position.set(0, 1.5, 0);
         this.mesh.add(this.chat);
-        this.color = role === 'cop' ? '#3557b7' : COLORS[index % COLORS.length];
+        this.color = role === 'cop' ? '#3557b7' : role === 'shark' ? '#3a3d46' : COLORS[index % COLORS.length];
         this.legs = [];
         this.modelReady = false;
         this.body = new CANNON.Body({
@@ -129,7 +129,30 @@ class Npc {
         this.shadowParts = [...model.children.filter(o => o.isMesh), ...this.legs.map(l => l.mesh)];
         this.bodyGroup.add(model);
         if (this.role === 'cop') this.bodyGroup.add(Npc.copCap());
+        if (this.role === 'shark') { const kit = Npc.sharkKit(); this.gun = kit.gun; this.bodyGroup.add(kit.group); }
         this.modelReady = true;
+    }
+
+    // Ah Long the loan shark: dark shades, a fat gold chain, a pistol.
+    static sharkKit() {
+        const group = new THREE.Group();
+        Npc.sharkMaterials ||= {
+            ink: toonFromStandard(new THREE.MeshStandardMaterial({ color: 0x0c0b10 })),
+            gold: toonFromStandard(new THREE.MeshStandardMaterial({ color: 0xffc83a })),
+            steel: toonFromStandard(new THREE.MeshStandardMaterial({ color: 0x3b3f4a })),
+            fin: toonFromStandard(new THREE.MeshStandardMaterial({ color: 0x5a6070 })),
+        };
+        const m = Npc.sharkMaterials;
+        const shades = new THREE.Mesh(new THREE.BoxGeometry(.74, .15, .07), m.ink); shades.position.set(0, .4, .33);
+        const chain = new THREE.Mesh(new THREE.TorusGeometry(.27, .035, 6, 18), m.gold); chain.position.set(0, .02, .2); chain.rotation.x = 1.25;
+        const fin = new THREE.Mesh(new THREE.ConeGeometry(.14, .34, 4), m.fin); fin.position.set(0, .62, -.12); fin.rotation.x = -.35; // shark fin hat
+        const gun = new THREE.Group(); gun.position.set(.46, .12, .28);
+        const grip = new THREE.Mesh(new THREE.BoxGeometry(.07, .16, .08), m.steel); grip.position.set(0, -.06, 0); grip.rotation.x = .3;
+        const barrel = new THREE.Mesh(new THREE.BoxGeometry(.07, .08, .26), m.steel); barrel.position.set(0, .02, .1);
+        gun.add(grip, barrel);
+        for (const mesh of [shades, chain, fin, grip, barrel]) { mesh.castShadow = true; }
+        group.add(shades, chain, fin, gun);
+        return { group, gun };
     }
 
     // Police cap: crown, peak and a gold badge, sitting between the eyes.
@@ -853,12 +876,14 @@ class Npc {
             if (this.down.time > Config.npcDownTime) {
                 if (this.role === 'cop') { this.system.removeCop(this); return; }
                 if (this.role === 'driver') { this.system.removeDriver(this); return; }
+                if (this.role === 'shark') { this.system.removeShark(this); return; }
                 this.spawn(this.system.pickBlock(player, 50, Config.npcRadius * .85));
                 return;
             }
         } else if (this.knocked) { this.moving = false; this.updateKnocked(dt); }
         else if (this.role === 'cop') this.copWalk(dt);
         else if (this.role === 'driver') this.driverWalk(dt);
+        else if (this.role === 'shark') this.system.world.loanShark?.walk(this, dt);
         else this.walk(dt);
         if (!this.active) return; // a cop may have clocked out
         this.syncMesh(dt, !!this.knocked || !!this.down);
@@ -962,7 +987,25 @@ export class NpcSystem {
     }
 
     activeAll() {
-        return [...this.npcs, ...this.cops.filter(c => c.active), ...(this.drivers || []).filter(c => c.active)];
+        return [...this.npcs, ...this.cops.filter(c => c.active), ...(this.drivers || []).filter(c => c.active), ...(this.sharks || []).filter(c => c.active)];
+    }
+
+    // The loan shark (LoanShark.js drives him).
+    spawnShark(position) {
+        this.sharks ||= [];
+        let s = this.sharks.find(x => !x.active);
+        if (!s) { s = new Npc(this, 3000 + this.sharks.length, 'shark'); this.sharks.push(s); }
+        s.buildModel();
+        s.spawnAt(position, this.nearestBlock(position) || this.blocks[0]);
+        s.mode = 'shark'; s.speed = 6.2;
+        s.health = Config.npcHealth * 1.5;
+        this.all = this.activeAll();
+        return s;
+    }
+    removeShark(s) {
+        s.despawn();
+        this.all = this.activeAll();
+        this.world.loanShark?.onGone(s);
     }
 
     removeCop(cop) {
@@ -1176,6 +1219,7 @@ export class NpcSystem {
         if (recycle) this.checkTimer = 0.5;
         for (const cop of this.cops) if (cop.active) cop.update(dt, player);
         for (const d of this.drivers || []) if (d.active) d.update(dt, player);
+        for (const s of this.sharks || []) if (s.active) s.update(dt, player);
         this.updateConversations(dt);
         for (const npc of this.npcs) {
             npc.buildModel();

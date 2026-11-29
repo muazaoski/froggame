@@ -3,7 +3,7 @@
 // (teleport home / set home), Scooter (call one to you), Weather, Music,
 // Bank, Settings. Arrow keys + Enter navigate, Backspace goes back, Esc or
 // M closes. You can keep walking while it's open; the mouse is freed.
-import { APP_NAME, money, orderLabel } from './Deliveries.js';
+import { APP_NAME, money, orderLabel, NOTES } from './Deliveries.js';
 import { WEATHER } from './EnvironmentCycle.js';
 
 const APPS = [
@@ -161,6 +161,7 @@ export class Phone {
             body = offers.length ? offers.map((o, i) => `<div class="ph-card">
                 <div class="ph-row top"><b>${esc(o.restaurant.name)}</b><span class="ph-pay">${money(o.pay)}</span></div>
                 <div class="ph-order">${o.items ? o.items.map(i => i.emoji).join(' ') : esc(o.item)} <small>${o.qty} item${o.qty > 1 ? 's' : ''}</small></div>
+                ${o.special ? `<div class="ph-note">${{ durian: '🍈 Durian: pays extra, people run from you', crab: '🦀 Live crab: it pinches, fence it in', goldfish: '🐠 Goldfish bag: brake gently' }[o.special]}</div>` : ''}${o.note ? `<div class="ph-note">${NOTES[o.note].icon} ${NOTES[o.note].text}</div>` : ''}
                 <div class="ph-row"><span>📍 ${Math.round(o.toShop)} m away</span><span>🛵 ${Math.round(o.trip)} m trip</span><span>⏱ ${o.timeLimit}s</span></div>
                 <button type="button" class="ph-btn" data-act="accept" data-arg="${i}">Accept</button></div>`).join('')
                 : '<p class="ph-empty">No orders nearby right now.</p>';

@@ -681,7 +681,9 @@ export class TrafficSystem {
             // Brakes harder than it accelerates; wet roads give less grip.
             if (v.lateBrake > 0) v.lateBrake -= dt;
             const rate = target < v.speed ? (v.lateBrake > 0 ? this.sight.brake * 1.15 : this.sight.brake) : S.acc;
-            v.speed += THREE.MathUtils.clamp(target - v.speed, -rate * dt, rate * dt);
+            // Flooded road: the car stalls in the water.
+            const tgt = (this.world.flood?.depthAt(v.pos.x, v.pos.z) || 0) > .35 ? Math.min(target, .4) : target;
+            v.speed += THREE.MathUtils.clamp(tgt - v.speed, -rate * dt, rate * dt);
             if (v.police?.deployed && v.parkTarget === undefined) v.parkTarget = this.curbFree(v) ? 2.6 : 0;
             if (!v.police?.deployed) v.parkTarget = undefined;
             const park = v.parkTarget || 0;

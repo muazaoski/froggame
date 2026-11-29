@@ -45,6 +45,7 @@ import { Config } from './Config.js';
 import { ParticleSystem } from './ParticleSystem.js';
 import {EnvironmentCycle} from './EnvironmentCycle.js';
 import { Soundscape } from './Soundscape.js';
+import { Flood } from './Flood.js';
 import { AudioManager } from './AudioManager.js';
 import { CityGenerator, CITY, CHUNK } from './CityGenerator.js';
 
@@ -211,6 +212,7 @@ export class World {
         // AUDIO MANAGER
         this.audio = new AudioManager(this.camera, this.scene);
         this.soundscape = new Soundscape(this);
+        this.flood = new Flood(this);
         this.ball.audio = this.audio;
     }
 
@@ -1421,8 +1423,10 @@ transform - origin: right center;
         this.store?.update(dt);
         this.jail?.update(dt);
         this.hospital?.update(dt);
+        this.loanShark?.update(dt);
         this.horns?.update();
         this.soundscape?.update(dt);
+        this.flood?.update(dt);
         this.blood?.update(dt);
         this.updateHealth(dt);
         if (outside) this.minimap?.update(dt);
@@ -1463,9 +1467,10 @@ transform - origin: right center;
         }
 
         // DIVING DETECTION
-        if (this.waterLevel !== null && this.localFrog && this.localFrog.mesh) {
+        if ((this.waterLevel !== null || this.flood) && this.localFrog && this.localFrog.mesh) {
             const playerY = this.localFrog.mesh.position.y;
-            const isUnderwater = playerY < this.waterLevel;
+            // Below the canal water, or floating in a flooded street (Flood.js).
+            const isUnderwater = playerY < (this.waterLevel ?? -Infinity) || (!!this.localFrog.inFlood && this.localFrog.body.position.y < this.flood.level + .15);
 
             // Update frog's underwater state
             if (this.localFrog.isUnderwater !== isUnderwater) {

@@ -489,7 +489,8 @@ export class Frog {
 
         // MOVEMENT (Camera-relative)
         // Apply underwater slowdown (50% speed reduction when diving)
-        const underwaterMultiplier = this.isUnderwater ? 0.5 : 1.0;
+        // Diving is slow; swimming across a flooded street is a frog's superpower.
+        const underwaterMultiplier = this.inFlood ? 1.35 : this.isUnderwater ? 0.5 : 1.0;
         const targetSpeed = Config.moveSpeed * underwaterMultiplier;
         const inputVec = new THREE.Vector3(0, 0, 0);
 

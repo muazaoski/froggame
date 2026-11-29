@@ -53,6 +53,43 @@ const window_ = (g, x, y, w, h) => fillRR(g, x, y, w, h, 4, 'rgba(200,235,255,.9
 
 // ---- the menu ---------------------------------------------------------------
 const ART = {
+    // ---- special cargo ----
+    'Live crab': {
+        base: '#e8402a',
+        body(g, w, h) {
+            g.fillStyle = 'rgba(255,255,255,.18)'; g.beginPath(); g.ellipse(-w * .12, -h * .12, w * .22, h * .12, -.3, 0, 7); g.fill();
+            for (const s of [-1, 1]) dot(g, s * w * .14, h * .12, 2, '#9c1f12');
+            g.beginPath(); g.arc(0, h * .18, w * .12, .15 * Math.PI, .85 * Math.PI); g.strokeStyle = INK; g.lineWidth = 1.6; g.stroke();
+        },
+        behind(g, w, h) { // legs + claws poking out
+            for (const s of [-1, 1]) for (let k = 0; k < 3; k++) line(g, [s * w * .35, h * (.05 + k * .14), s * w * .62, h * (.22 + k * .16)], INK, 3.5);
+            for (const s of [-1, 1]) { dot(g, s * w * .58, -h * .28, w * .14, '#e8402a', INK); line(g, [s * w * .5, -h * .28, s * w * .66, -h * .28], INK, 1.5); }
+        },
+        front(g, w, h) { for (const s of [-1, 1]) { line(g, [s * w * .1, -h * .3, s * w * .12, -h * .52], INK, 2); dot(g, s * w * .12, -h * .55, 3.4, '#fff', INK); dot(g, s * w * .12, -h * .55, 1.4, INK); } },
+    },
+    'Goldfish bag': {
+        base: 'rgba(160,215,255,.85)',
+        body(g, w, h) {
+            g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(-w, -h, w * 2, h * .45); // air at the top
+            g.save(); g.translate(w * .04, h * .12);
+            g.beginPath(); g.ellipse(0, 0, w * .2, h * .12, 0, 0, 7); g.fillStyle = '#ff8a3d'; g.fill(); g.strokeStyle = INK; g.lineWidth = 1.5; g.stroke();
+            g.beginPath(); g.moveTo(w * .18, 0); g.lineTo(w * .32, -h * .1); g.lineTo(w * .32, h * .1); g.closePath(); g.fillStyle = '#ff8a3d'; g.fill(); g.stroke();
+            dot(g, -w * .1, -h * .02, 1.6, INK); g.restore();
+            for (const [x, y] of [[-w * .22, -h * .1], [-w * .26, -h * .22]]) { g.beginPath(); g.arc(x, y, 2, 0, 7); g.strokeStyle = '#fff'; g.lineWidth = 1; g.stroke(); }
+        },
+        front(g, w, h) { fillRR(g, -w * .14, -h * .62, w * .28, h * .14, 3, '#ff5a8a', INK, 1.5); }, // the knot
+    },
+    'Durian': {
+        base: '#a3b83a',
+        body(g, w, h) {
+            for (let k = 0; k < 9; k++) { const a = k * 2.4, r = w * (.12 + (k % 3) * .1); dot(g, Math.cos(a) * r, Math.sin(a) * r, 2.2, '#6f8524'); }
+        },
+        front(g, w, h) { // spikes all round
+            const r = w / 2;
+            for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2; g.beginPath(); g.moveTo(Math.cos(a - .12) * r, Math.sin(a - .12) * r); g.lineTo(Math.cos(a) * (r + 6), Math.sin(a) * (r + 6)); g.lineTo(Math.cos(a + .12) * r, Math.sin(a + .12) * r); g.closePath(); g.fillStyle = '#c4d65a'; g.fill(); g.strokeStyle = INK; g.lineWidth = 1.5; g.stroke(); }
+            g.beginPath(); g.moveTo(0, -r); g.lineTo(2, -r - 8); g.strokeStyle = '#6b4a2a'; g.lineWidth = 3; g.stroke();
+        },
+    },
     'Pizza box': {
         base: '#fff8ea',
         body(g, w, h) {

@@ -36,6 +36,7 @@ import { Store } from './Store.js';
 import { Horns } from './Horns.js';
 import { Jail } from './Jail.js';
 import { Hospital } from './Hospital.js';
+import { LoanShark } from './LoanShark.js';
 
 // Phones/tablets: installed app (PWA) + landscape only. Service worker in production.
 setupMobileGate();
@@ -2131,6 +2132,7 @@ function setupPoseEditor(frog) {
         // Scooter horns (H / 📯).
         world.jail = new Jail(world, world.deliveries);
         world.hospital = new Hospital(world, world.deliveries);
+        world.loanShark = new LoanShark(world, world.deliveries);
         world.horns = new Horns(world, input, world.deliveries);
         setupBloodToggle(world);
         setupSkyOptions(world);

@@ -46,8 +46,15 @@ const CUISINE = {
 const DRINKS = [T('Iced tea', '🥤', 'cup', 24, 42, '#3d9bf5', { liquid: 1, cold: 1 }), T('Teh tarik', '☕', 'cup', 26, 34, '#d9b382', { liquid: 1, hot: 1 }), T('Boba', '🧋', 'cup', 26, 46, '#b7a6f2', { liquid: 1, cold: 1 })];
 const SIDES = [T('Onsen eggs', '🥚', 'round', 28, 28, '#fffdf6', { fragile: 1 }), T('Sauce cup', '🥫', 'cup', 22, 20, '#e0283a', { liquid: 1 })];
 
-export const TRAIT_ICONS = { heavy: '🧱', fragile: '🥚', liquid: '💧', hot: '🔥', cold: '❄️' };
-export const TRAIT_TIPS = { heavy: 'Heavy: crushes what\'s under it', fragile: 'Fragile: cracks easily', liquid: 'Liquid: spills if it tips over', hot: 'Hot: melts cold food next to it', cold: 'Cold: melts next to hot food' };
+export const TRAIT_ICONS = { heavy: '🧱', fragile: '🥚', liquid: '💧', hot: '🔥', cold: '❄️', live: '🦀', slosh: '🌊', spiky: '🌵', stinky: '🤢' };
+// Special cargo: a live crab, a goldfish in a tied bag (like teh ikat), a durian.
+export const SPECIALS = {
+    crab: T('Live crab', '🦀', 'round', 34, 34, '#e8402a', { live: 1, special: 'crab' }),
+    goldfish: T('Goldfish bag', '🐠', 'round', 32, 32, '#8fd3ff', { slosh: 1, fragile: 1, special: 'goldfish' }),
+    durian: T('Durian', '🍈', 'round', 40, 40, '#a3b83a', { heavy: 1, spiky: 1, stinky: 1, special: 'durian' }),
+};
+const SPECIAL_FROM = { SUSHI: 'crab', 'DIM SUM': 'crab', BOBA: 'goldfish', 'NASI LEMAK': 'durian', ROTI: 'durian', SATAY: 'durian' };
+export const TRAIT_TIPS = { heavy: 'Heavy: crushes what\'s under it', fragile: 'Fragile: cracks easily', liquid: 'Liquid: spills if it tips over', hot: 'Hot: melts cold food next to it', cold: 'Cold: melts next to hot food', live: 'Alive: scuttles about and pinches food it touches. Fence it in with a divider', slosh: 'Water bag: brake hard and it leaks', spiky: 'Spiky: spikes whatever it bumps into', stinky: "Stinky: people run from you and UNIHOP won't let you in" };
 
 // An order: n items, mostly that restaurant's food, sometimes a drink or a side.
 export function makeOrder(cuisine, n) {
@@ -60,6 +67,9 @@ export function makeOrder(cuisine, n) {
         const src = i === 0 || r < .4 ? mains : r < .75 ? DRINKS : SIDES;
         items.push(src[Math.floor(Math.random() * src.length)]);
     }
+    // Now and then the order includes special cargo from this kind of place.
+    const sp = SPECIAL_FROM[cuisine];
+    if (sp && Math.random() < .35) { if (items.length > 1) items[items.length - 1] = SPECIALS[sp]; else items.push(SPECIALS[sp]); }
     return items;
 }
 
@@ -222,6 +232,13 @@ export class FoodBag {
     }
 
     // A hot item next to (or on) a cold one, unless the insulated divider sits between them.
+    // Can a (the crab) get at b? Touching, and no divider standing between them.
+    reaches(a, b) {
+        if (!touching(a, b, 6)) return false;
+        const lo = Math.min(a.body.position.x, b.body.position.x), hi = Math.max(a.body.position.x, b.body.position.x);
+        return !this.dividers.some(d => d.position.x > lo && d.position.x < hi);
+    }
+
     warms(a, b) {
         if (!touching(a, b, 10)) return false;
         if (!this.effects.divider) return true;
@@ -266,10 +283,33 @@ export class FoodBag {
     }
 
     tick(dt) {
+        // The crab is alive the whole time, packing included.
+        for (const it of this.items) if (it.def.live && it.body !== this.drag?.bodyB) {
+            it.scuttle = (it.scuttle ?? .6) - dt;
+            if (it.scuttle <= 0) {
+                it.scuttle = .45 + Math.random() * .7;
+                const m = it.body.mass;
+                Body.applyForce(it.body, it.body.position, { x: (Math.random() < .5 ? -1 : 1) * .006 * m, y: -.004 * m });
+            }
+        }
         if (this.stage !== 'riding') return;
         const wrap = this.effects.wrap ?? 1;
         for (const it of this.items) {
             if (it.hit > 0) it.hit -= dt;
+            // Crab: pinches whatever it's touching (a divider in between stops it).
+            if (it.def.live) {
+                it.pinchIn = (it.pinchIn ?? 1) - dt;
+                if (it.pinchIn <= 0) {
+                    it.pinchIn = 1.1 + Math.random() * .5;
+                    for (const o of this.items) if (o !== it && this.reaches(it, o)) { this.hurt(o, 6 * wrap, 'pinched'); o.hit = .35; }
+                }
+            }
+            // Goldfish bag: hard braking or a big jolt makes it slosh and leak.
+            if (it.def.slosh && (Math.abs(this.engine.gravity.x) > 1.15 || this.engine.gravity.y > 2.4)) {
+                this.hurt(it, 14 * dt, 'sloshed');
+                if (Math.random() < dt * 8) this.stains.push({ x: it.body.position.x + (Math.random() - .5) * 18, y: this.bag.floor - 2 - Math.random() * 6, r: 4 + Math.random() * 6, c: '#8fd3ff' });
+                for (const o of this.items) if (o !== it && dist(o, it) < 46) { this.hurt(o, 1.5 * dt, 'soggy'); o.soggy = Math.min(1, o.soggy + dt * .3); }
+            }
             // Heavy on top of fragile: slow crush.
             if (it.def.fragile && this.heavyAbove(it)) this.hurt(it, 9 * dt * wrap, 'crushed');
             // Tipped liquids leak (unless the cup holder keeps them upright).
@@ -297,9 +337,20 @@ export class FoodBag {
                 const it = this.items.find(i => i.body === body);
                 if (!it) continue;
                 const other = body === a ? b : a;
-                const heavyHit = this.items.find(i => i.body === other)?.def.heavy ? 1.6 : 1;
-                this.hurt(it, (rel - 2) * 6 * (it.def.fragile ? 2.2 : 1) * heavyHit * wrap, 'bumped');
+                const od = this.items.find(i => i.body === other)?.def;
+                const heavyHit = od?.heavy ? 1.6 : 1;
+                // Durian spikes: anything it bumps into takes a lot more, and it barely notices.
+                const spike = od?.spiky ? 1.8 : 1, tough = it.def.spiky ? .3 : 1;
+                this.hurt(it, (rel - 2) * 6 * (it.def.fragile ? 2.2 : 1) * heavyHit * spike * tough * wrap, od?.spiky ? 'spiked' : 'bumped');
             }
+        }
+    }
+
+    // Flood water seeping in: everything gets soggy, paper packaging worst.
+    soak(dt) {
+        for (const it of this.items) {
+            it.soggy = Math.min(1, it.soggy + dt * .25);
+            this.hurt(it, (it.def.shape === 'box' ? 3 : 1.6) * dt, 'soggy');
         }
     }
 

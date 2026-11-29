@@ -57,6 +57,7 @@ export class Horns {
         this.play(horn, frog?.mesh?.position, true);
         if (preview) return;
         this.deliveries.socket?.emit('honk');
+        this.deliveries.extras?.onHonk(frog.mesh.position);
         // Pedestrians right there react.
         const p = frog.mesh.position;
         for (const npc of this.world.npcs?.npcs || []) {

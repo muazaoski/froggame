@@ -11,6 +11,8 @@ import * as THREE from 'three/webgpu';
 import { FoodBag, makeOrder } from './FoodBag.js';
 import { PackingPanel, BagHud } from './PackingUI.js';
 import { JobPopup } from './JobPopup.js';
+import { JobExtras, NOTES, pickNote } from './JobExtras.js';
+export { NOTES };
 
 export const APP_NAME = 'HopEats';
 
@@ -102,6 +104,7 @@ export class Deliveries {
         this.registered = false;
         this.streak = 0;
         try { this.reviews = JSON.parse(localStorage.getItem('unfrog-reviews') || '[]'); } catch { this.reviews = []; }
+        this.extras = new JobExtras(this);
         if (typeof document !== 'undefined') { this.packer = new PackingPanel(); this.packer.audio = world.audio; this.bagHud = new BagHud(); this.popup = new JobPopup(world); }
         this.buildBeacon();
         this.buildHud();
@@ -144,7 +147,7 @@ export class Deliveries {
             if (j && why === 'Not at the customer') { j.stage = 'dropoff'; j.retryAt = performance.now() + 800; return; }
             if (j?.stage === 'delivering') j.stage = 'dropoff';
             if (why === 'Too fast' || why === 'No active order' || /voided/.test(why)) {
-                this.job = null; this.beacon.visible = false; this.bagHud?.hide(); this.bag = null; this.changed();
+                this.job = null; this.beacon.visible = false; this.bagHud?.hide(); this.bag = null; this.extras.onEnd(); this.changed();
                 this.world.audio?.play?.('fail', { volume: .6, randomizePitch: false }); this.popup?.show({ kind: 'fail', title: 'Order voided', sub: why });
                 return;
             }
@@ -169,7 +172,7 @@ export class Deliveries {
             bagScale: 1 + .2 * (u.bigbag || 0),                 // Bigger Bag
             suspension: [1, .7, .5, .35][u.suspension || 0],     // softer jolts
             wrap: [1, .65, .35][u.wrap || 0],                    // Bubble Wrap: less damage per hit
-            cupholder: !!u.cupholder, divider: !!u.divider,
+            cupholder: !!u.cupholder, divider: !!u.divider, drybag: !!u.drybag,
             pockets: Math.max(u.pockets || 0, u.divider ? 1 : 0),   // movable bag dividers
         };
     }
@@ -225,6 +228,7 @@ export class Deliveries {
                 id: Math.random().toString(36).slice(2), restaurant: r, house: h,
                 item: menu[Math.floor(Math.random() * menu.length)], qty, items,
                 customer: CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)],
+                note: pickNote(), special: items.find(i => i.special)?.special || null,
                 toShop, trip,
                 ...tripPay(trip), // same formula as the server
                 pay: tripPay(trip).base,
@@ -239,6 +243,7 @@ export class Deliveries {
         if (this.job) return false;
         this.job = { ...offer, stage: 'pickup', timeLeft: offer.timeLimit, quality: 100, lastHealth: this.world.localFrog?.health ?? 0 };
         this.offers = this.offers.filter(o => o !== offer);
+        this.extras.onAccept(this.job);
         this.popup?.show({ kind: 'accept', title: 'Order accepted', sub: `Pick up at ${offer.restaurant.name}`, detail: `${orderLabel(offer)} · ${money(offer.pay)} + tip` });
         this.changed();
         return true;
@@ -253,6 +258,7 @@ export class Deliveries {
         this.packer?.close(false);
         this.bagHud?.hide(); this.bag = null;
         this.socket?.emit('econ:cancel');
+        this.extras.onEnd();
         this.world.audio?.play?.('fail', { volume: .6, randomizePitch: false }); this.popup?.show({ kind: 'fail', title: 'Order cancelled', sub });
         this.changed();
     }
@@ -294,6 +300,7 @@ export class Deliveries {
             j.quality = this.bag.quality;
             this.bagHud?.draw();
         }
+        this.extras.update(dt, j, p);
         const waiting = performance.now() < (j.retryAt || 0);
         if (j.stage === 'pickup') {
             if (!waiting && !this.packing && Math.hypot(p.x - j.restaurant.door.x, p.z - j.restaurant.door.z) < PICKUP_RADIUS && Math.abs(p.y - 1) < 4) this.startPacking();
@@ -308,7 +315,8 @@ export class Deliveries {
             }
         } else if (j.stage === 'dropoff') {
             j.timeLeft -= dt;
-            if (!waiting && Math.hypot(p.x - j.house.door.x, p.z - j.house.door.z) < DROP_RADIUS && Math.abs(p.y - 1) < 4) this.complete();
+            const near = Math.hypot(p.x - j.house.door.x, p.z - j.house.door.z) < DROP_RADIUS && Math.abs(p.y - 1) < 4;
+            if (!waiting && this.extras.ready(j, p, near)) this.complete();
             else if (j.timeLeft < -45) this.cancel('timeout');
         }
         if (hudDue || !this.job) this.renderHud();
@@ -319,7 +327,7 @@ export class Deliveries {
         const j = this.job;
         j.stage = 'delivering';
         if (!this.socket?.connected) { this.world.showToast?.(`${APP_NAME}: offline - can't get paid`); j.stage = 'dropoff'; return; }
-        this.socket.emit('econ:deliver', { id: j.id, quality: Math.round(j.quality), grade: j.packGrade?.grade || 'C' });
+        this.socket.emit('econ:deliver', { id: j.id, quality: Math.round(j.quality), grade: j.packGrade?.grade || 'C', special: j.special || undefined, woke: j.woke === true, chat: j.note === 'chatty' });
     }
 
     onPaid(r) {
@@ -327,14 +335,15 @@ export class Deliveries {
         const review = this.review(j, r);
         const rating = '⭐'.repeat(review.stars);
         this.wallet.pop(r.total);
-        const extras = [r.tip ? `tip ${money(r.tip)}` : r.late ? 'late' : '', r.proPacker ? 'Pro Packer!' : ''].filter(Boolean).join(' · ');
+        const extras = [r.tip ? `tip ${money(r.tip)}` : r.woke ? 'woke the baby 😭' : r.late ? 'late' : '', r.special ? `special cargo +${money(r.special)}` : '', r.chat ? 'Aunty tipped extra ☕' : '', r.proPacker ? 'Pro Packer!' : ''].filter(Boolean).join(' · ');
         this.popup?.show({ kind: 'done', title: 'Delivered!', amount: r.total, sub: `${rating}  ${review.customer}`, detail: extras || `“${review.text}”` });
         setTimeout(() => this.world.showToast?.(`${review.customer}: “${review.text}”`), 2600);
         if (r.badge) this.popup?.show({ kind: 'badge', title: 'Smooth Operator!', sub: '10 perfect deliveries in a row' });
         this.bagHud?.hide(); this.bag = null;
         // Ding-dong at the door, then the till.
         const au = this.world.audio;
-        au?.play?.('doorbell', { volume: .8, randomizePitch: false });
+        if (j?.note === 'sleeping') au?.play?.('knock', { volume: .5 }); else if (j?.note !== 'chatty') au?.play?.('doorbell', { volume: .8, randomizePitch: false });
+        this.extras.onEnd();
         au?.play?.('cash', { volume: .7, delay: .75, randomizePitch: false });
         if (r.tip) au?.play?.('coins', { volume: .6, delay: 1.05 });
         if (j) { this.job = null; this.beacon.visible = false; }
@@ -464,7 +473,7 @@ export class Deliveries {
             const timer = j.stage === 'dropoff' ? Math.ceil(j.timeLeft) : null;
             const timeTxt = timer === null ? '' : timer >= 0 ? `${Math.floor(timer / 60)}:${String(timer % 60).padStart(2, '0')}` : 'LATE';
             html = `<div class="ms-head"><span class="ms-app">${APP_NAME}</span><span class="ms-item">${orderLabel(j)}</span></div>
-                <div class="ms-step ${j.stage}">${step}</div>
+                <div class="ms-step ${j.stage}">${step}</div>${j.note ? `<div class="ms-note">${j.note === 'sleeping' && j.woke ? '😭 Baby awake: no tip' : `${NOTES[j.note].icon} ${NOTES[j.note].short}`}</div>` : ''}${this.extras.carryingDurian(j) ? '<div class="ms-note">🍈 Durian on board: people will run</div>' : ''}
                 <div class="ms-meta"><span>📍 ${dist} m</span>${timeTxt ? `<span class="ms-timer ${timer < 10 ? 'hot' : ''}">⏱ ${timeTxt}</span>` : `<span>💵 ${money(j.pay)}</span>`}
                 <span class="ms-food" title="Food condition">🥡 ${Math.round(j.quality)}%</span></div>`;
         }
