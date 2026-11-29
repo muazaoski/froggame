@@ -14,9 +14,30 @@ export const RIDER_COLORS = [0x4caf50, 0x8bc34a, 0x2e9a52, 0xffb74d, 0xff8a65, 0
 // Where the frog sits on a bike, in the bike's frame (+z forward): on the
 // seat, a touch forward, leaning into the bars.
 const SEAT = new THREE.Matrix4().compose(
-    new THREE.Vector3(0, 1.44, -.06),
+    new THREE.Vector3(0, 1.44, 0),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(.12, 0, 0)),
     new THREE.Vector3(.62, .62, .62));
+// The bike's handlebar grips (bike frame; TrafficSystem's kapchaiParts draws the bar there).
+export const GRIPS = { x: .34, y: 1.25, z: .36 };
+
+// Swing a back leg forward from the hip so its foot lands on the grip on
+// its side (rotate about x through the hip, scale a little to reach).
+function legOnGrip(g, side) {
+    g.computeBoundingBox();
+    const box = g.boundingBox, p = g.attributes.position;
+    const hip = new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y - .09, box.min.z + .12);
+    let foot = null; // the toe: the vertex furthest forward
+    for (let i = 0; i < p.count; i++) if (!foot || p.getZ(i) > foot.z) foot = new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i));
+    // the grip in the frog's own (rider) space
+    const grip = new THREE.Vector3(side * GRIPS.x, GRIPS.y, GRIPS.z).applyMatrix4(SEAT.clone().invert());
+    const cur = Math.atan2(foot.y - hip.y, foot.z - hip.z), want = Math.atan2(grip.y - hip.y, grip.z - hip.z);
+    const k = Math.hypot(grip.y - hip.y, grip.z - hip.z) / Math.hypot(foot.y - hip.y, foot.z - hip.z);
+    const m = new THREE.Matrix4().makeTranslation(-hip.x, -hip.y, -hip.z)
+        .premultiply(new THREE.Matrix4().makeRotationX(cur - want))
+        .premultiply(new THREE.Matrix4().makeScale(1, k, k))
+        .premultiply(new THREE.Matrix4().makeTranslation(hip.x + (grip.x - foot.x) * .8, hip.y, hip.z));
+    g.applyMatrix4(m);
+}
 
 let geometries = null, material = null;
 function riderGeometries() {
@@ -31,6 +52,8 @@ function riderGeometries() {
         const g = child.geometry.index ? child.geometry.toNonIndexed() : child.geometry.clone();
         for (const key of Object.keys(g.attributes)) if (key !== 'position' && key !== 'normal') g.deleteAttribute(key);
         g.applyMatrix4(child.matrixWorld);
+        // hands (well, back feet) on the handlebars
+        if (name.includes('leftleg') || name.includes('rightleg')) { g.computeBoundingBox(); legOnGrip(g, g.boundingBox.min.x + g.boundingBox.max.x > 0 ? 1 : -1); }
         let list = skin;
         if (name.includes('pupil')) { color.setHex(0x111111); list = eyes; }
         else if (name.includes('eye')) { color.setHex(0xffffff); list = eyes; }
