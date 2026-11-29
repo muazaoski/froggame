@@ -4,7 +4,7 @@
 // are recycled. All vehicles share two instanced meshes (body parts, wheels).
 import * as THREE from 'three/webgpu';
 import { CITY } from './CityGenerator.js';
-import { roadY, slopeAlong, RIVER } from './CityTerrain.js';
+import { roadY, slopeAlong, RIVER, mergedAt } from './CityTerrain.js';
 import { PALETTE as P, toonMaterial } from './ToonStyle.js';
 import { Config } from './Config.js';
 import { HIT_BY_CAR } from './NpcSystem.js';
@@ -266,7 +266,10 @@ export class TrafficSystem {
     node(ix, iz) { return { x: this.xs[ix], z: this.zs[iz] }; }
     validNode(ix, iz) { return ix >= 0 && ix < this.xs.length && iz >= 0 && iz < this.zs.length; }
     // A street closed for the night (the pasar malam): no turning into it, no spawning on it.
-    closed(ix, iz, d) { const [dx, dz] = DIRS[d]; return this.alongRiver(ix, dx) || !!this.world.market?.closes(ix, iz, ix + dx, iz + dz); }
+    closed(ix, iz, d) {
+        const [dx, dz] = DIRS[d];
+        return this.alongRiver(ix, dx) || !!mergedAt(this.xs[ix] + dx * CITY.pitch / 2, this.zs[iz] + dz * CITY.pitch / 2) || !!this.world.market?.closes(ix, iz, ix + dx, iz + dz);
+    }
     // The north-south line at x = 90 is Sungai Katak now: only bridges cross it.
     alongRiver(ix, dx) { return dx === 0 && Math.abs(this.xs[ix] - RIVER.x) < 1; }
     // Clear every car off a closed street (called when the market opens).

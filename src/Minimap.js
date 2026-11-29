@@ -4,7 +4,7 @@
 // around the player, rotated, and draw traffic, cops, other frogs and you on
 // top. The rim flashes red/blue while you're wanted.
 import { CITY } from './CityGenerator.js';
-import { blockLevel, LEMBAH, BUKIT, RIVER, inRiver } from './CityTerrain.js';
+import { blockLevel, LEMBAH, BUKIT, RIVER, inRiver, LANDMARKS, landmarkRect, landmarkAt } from './CityTerrain.js';
 
 const PX = 1.5;                 // offscreen pixels per world unit
 const X0 = -1020, X1 = 380;     // painted world bounds (city + countryside to the west)
@@ -14,10 +14,12 @@ export const MAP = { X0, X1, Z0, Z1, PX }; // the painted world, shared with the
 const KIND = {
     plaza: '#ff9d8f', park: '#8fd16a', skate: '#ffd23f', seaside: '#fde3b5',
     downtown: '#c8bcf6', midtown: '#a8d4f8', houses: '#f8cdb6', cemetery: '#9fc98a',
+    stadium: '#dfe9ff', mall: '#ffd0e2', towers: '#d6deea', shophouses: '#ffc49e', flats: '#eadfca',
 };
 const DISTRICT = {
     plaza: 'Hop Plaza', park: 'Lily Park', skate: 'Skate Park', seaside: 'Seafront',
     downtown: 'Downtown', midtown: 'Midtown', houses: 'Suburbs', cemetery: 'Tanah Perkuburan',
+    stadium: 'Stadium Katak', mall: 'Katak City Mall', towers: 'Menara Berkembar', shophouses: 'Pekan Lama', flats: 'PPR Katak Jaya',
 };
 const ROAD = '#3b3548', INK = '#15131c', CREAM = '#fff3d6';
 
@@ -113,6 +115,31 @@ export class Minimap {
                 g.beginPath(); g.arc(cx, cz, 9, 0, Math.PI * 2); g.fillStyle = '#1fb8d6'; g.fill(); g.stroke();
             } else if (kind === 'skate') {
                 g.beginPath(); g.ellipse(cx, cz, 13, 8, 0, 0, Math.PI * 2); g.fillStyle = '#f6f0e4'; g.fill(); g.stroke();
+            }
+        }
+        // Landmarks: the merged ones cover their old roads; each gets its shape.
+        for (const l of LANDMARKS) {
+            const r = landmarkRect(l), mx = (r.x0 + r.x1) / 2, mz = (r.z0 + r.z1) / 2;
+            g.lineWidth = 1.2; g.strokeStyle = INK;
+            if (l.merge) { roundRect(g, r.x0, r.z0, r.x1 - r.x0, r.z1 - r.z0, 3); g.fillStyle = CREAM; g.fill(); g.stroke(); }
+            if (l.kind === 'stadium') {
+                g.beginPath(); g.arc(mx, mz, 44, 0, Math.PI * 2); g.lineWidth = 7; g.strokeStyle = ROAD; g.stroke();
+                g.beginPath(); g.ellipse(mx, mz, 38, 30, 0, 0, Math.PI * 2); g.fillStyle = '#9fb4e8'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = INK; g.stroke();
+                g.beginPath(); g.ellipse(mx, mz, 29, 23, 0, 0, Math.PI * 2); g.fillStyle = '#c8643c'; g.fill();
+                g.beginPath(); g.ellipse(mx, mz, 25.5, 19.5, 0, 0, Math.PI * 2); g.fillStyle = '#4caf50'; g.fill();
+            } else if (l.kind === 'mall') {
+                roundRect(g, r.x0 + 6, r.z0 + 4, r.x1 - r.x0 - 12, 26, 2); g.fillStyle = '#ff9cc4'; g.fill(); g.stroke();
+                g.beginPath(); g.arc(mx, r.z1 - 5, 6.5, Math.PI, 0); g.lineWidth = 4; g.strokeStyle = ROAD; g.stroke();
+            } else if (l.kind === 'towers') {
+                for (const s of [-11, 11]) { g.beginPath(); g.arc(mx, mz + s, 6.5, 0, Math.PI * 2); g.fillStyle = '#b8c4d8'; g.fill(); g.stroke(); }
+            } else if (l.kind === 'flats') {
+                for (let j = l.j0; j <= l.j1; j++) { roundRect(g, mx - 19, j * CITY.pitch - 16, 36, 11, 1.5); g.fillStyle = '#d9cbb0'; g.fill(); g.stroke(); }
+            } else if (l.kind === 'shophouses') {
+                for (let i = l.i0; i <= l.i1; i++) for (let j = l.j0; j <= l.j1; j++) {
+                    const cx = i * CITY.pitch, cz = j * CITY.pitch, along = i === 1;
+                    g.fillStyle = '#e99a6c';
+                    for (const s of [-1, 1]) along ? g.fillRect(cx + s * 11.5 - 7.5, cz - 19, 15, 38) : g.fillRect(cx - 19, cz + s * 11.5 - 7.5, 38, 15);
+                }
             }
         }
         // Sungai Katak and its bridges.

@@ -84,6 +84,12 @@ export class RouteTraffic {
 
     update(dt) {
         const w = this.world, frog = w.localFrog, p = frog?.body?.position;
+        // The stadium's ring road (Landmarks.js) is built after us: add it once it exists.
+        if (!this.ringAdded && w.city?.stadium?.loop) {
+            this.ringAdded = true;
+            this.routes.push({ ...makeRoute(w.city.stadium.loop, 9, ['car', 'car', 'taxi', 'kapchai', 'van', 'bus'], 2), loop: true, max: 4, near: true });
+            this.bag = this.routes.flatMap(r => Array(r.weight).fill(r));
+        }
         const show = !!p && !w.inGarage;
         this.parts.visible = this.wheels.visible = show;
         if (!show) { if (this.cars.length) this.clear(); return; }
@@ -101,7 +107,8 @@ export class RouteTraffic {
         for (let k = 0; k < 8; k++) {
             const s = rnd(0, route.len * .9), pos = this.at(route, s, {});
             const d = Math.hypot(pos.x - p.x, pos.z - p.z);
-            if (d < 70 || d > 220) continue;
+            if (d < (route.near ? 14 : 70) || d > 220) continue;
+            if (route.max && this.cars.filter(c => c.route === route).length >= route.max) return;
             if (this.cars.some(c => c.route === route && Math.abs(c.s - s) < 18)) continue;
             const type = route.types[Math.floor(Math.random() * route.types.length)], spec = TYPES[type];
             const color = spec.color ?? COLORS[Math.floor(Math.random() * COLORS.length)];
@@ -127,7 +134,8 @@ export class RouteTraffic {
         // Keep a gap behind whoever is ahead on the same route.
         for (const o of this.cars) {
             if (o === car || o.route !== route) continue;
-            const gap = o.s - car.s;
+            let gap = o.s - car.s;
+            if (route.loop && gap < 0) gap += route.len;
             if (gap > 0 && gap < 10 + car.speed * .9) want = Math.min(want, Math.max(0, o.speed - 1));
         }
         // A frog in the road ahead: brake, and lean on the horn.
@@ -139,7 +147,7 @@ export class RouteTraffic {
         const rate = want < car.speed ? 14 : 4;
         car.speed += Math.max(-rate * dt, Math.min(rate * dt, want - car.speed));
         car.s += car.speed * dt;
-        if (car.s >= route.len) { car.done = true; this.hideSlot(car.slot); return; }
+        if (car.s >= route.len) { if (route.loop) car.s -= route.len; else { car.done = true; this.hideSlot(car.slot); return; } }
         this.at(route, car.s, car.pos);
         // Recycle cars that have wandered far from you.
         if (Math.hypot(car.pos.x - p.x, car.pos.z - p.z) > 260) { car.done = true; this.hideSlot(car.slot); return; }

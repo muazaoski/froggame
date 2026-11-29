@@ -10,7 +10,7 @@ import { Frog } from './Frog.js';
 import { toonFromStandard, toonMaterial } from './ToonStyle.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CITY } from './CityGenerator.js';
-import { groundY } from './CityTerrain.js';
+import { groundY, landmarkAt } from './CityTerrain.js';
 import { Config } from './Config.js';
 import { Chatter, pickArchetype, ARCHETYPES, BUMPS as BUMP_LINES, WINDOW, PHONE, BENCH, CROSSING, pickConversation } from './NpcChatter.js';
 
@@ -938,6 +938,7 @@ export class NpcSystem {
         this.blocks = [];
         this.blockIndex = new Map();
         for (let i = CITY.minI; i <= CITY.maxI; i++) for (let j = CITY.minJ; j <= CITY.maxJ; j++) {
+            if (landmarkAt(i, j)?.merge) continue; // the stadium, the mall: no sidewalk loop there
             const block = { i, j, x: i * CITY.pitch, z: j * CITY.pitch };
             this.blocks.push(block);
             this.blockIndex.set(i + ',' + j, block);

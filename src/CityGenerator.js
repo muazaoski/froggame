@@ -15,7 +15,8 @@ import {
 } from './ToonStyle.js';
 import { buildCountryside, areaAt } from './Countryside.js';
 import { buildElevated } from './Elevated.js';
-import { blockLevel, nodeLevel, nodeX, nodeZ, roadY, groundY, LEMBAH, RIVER, inRiver } from './CityTerrain.js';
+import { blockLevel, nodeLevel, nodeX, nodeZ, roadY, groundY, LEMBAH, RIVER, inRiver, landmarkAt } from './CityTerrain.js';
+import { buildLandmark } from './Landmarks.js';
 
 export const CITY = {
     seed: 20261128,
@@ -96,8 +97,8 @@ class Batch {
         this.name = name; this.geometry = geometry; this.castShadow = castShadow; this.solid = solid; this.single = single;
         this.chunks = new Map();
     }
-    add(x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0) {
-        _o.position.set(x, y + Batch.yOff, z); _o.rotation.set(rx, ry, rz); _o.scale.set(sx, sy, sz); _o.updateMatrix();
+    add(x, y, z, sx, sy, sz, color, ry = 0, rx = 0, rz = 0, order = 'XYZ') {
+        _o.position.set(x, y + Batch.yOff, z); _o.rotation.set(rx, ry, rz, order); _o.scale.set(sx, sy, sz); _o.updateMatrix();
         // Very long pieces (sea walls, promenade, rails) span many chunks:
         // keep them in an always-drawn bucket so distance culling can't drop them.
         const key = this.single || Math.max(sx, sz) > CHUNK * .9 ? 'big' : Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK);
@@ -155,6 +156,10 @@ export class CityGenerator {
             solid: new Batch('solid', new THREE.BoxGeometry(1, 1, 1), { solid: true }),
             roof: new Batch('roof', prismGeometry(), { solid: true }),
             wedge: new Batch('wedge', wedgeGeometry(), { solid: true }),
+            // Landmarks tall enough to be skyline: drawn at any distance (not chunk-culled).
+            landmark: new Batch('landmark', new THREE.BoxGeometry(1, 1, 1), { solid: true, single: true }),
+            lcyl: new Batch('lcyl', new THREE.CylinderGeometry(.5, .5, 1, 8), { solid: true, single: true }),
+            lcone: new Batch('lcone', new THREE.ConeGeometry(.5, 1, 8), { single: true }),
             detail: new Batch('detail', new THREE.BoxGeometry(1, 1, 1)),
             trim: new Batch('trim', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
             flat: new Batch('flat', new THREE.BoxGeometry(1, 1, 1), { castShadow: false }),
@@ -176,6 +181,8 @@ export class CityGenerator {
         this.cells = new Map();
         this.activeCells = new Set();
         this.atlas = new SignAtlas();
+        this.atlas2 = new SignAtlas();   // landmarks and the river (the first one is full)
+        this.landQuads = [];
         this.signQuads = [];
         this.decalQuads = [];
         this.animated = [];
@@ -273,10 +280,13 @@ export class CityGenerator {
         };
     }
 
+    // A sign from the second atlas (atlas2).
+    lquad(rect, x, y, z, w, h, ry = 0) { this.quad(rect, x, y, z, w, h, ry, false, this.landQuads); }
+
     // Queue a vertical textured quad (facing local +z after rotating by ry).
-    quad(rect, x, y, z, w, h, ry = 0, decal = false) {
+    quad(rect, x, y, z, w, h, ry = 0, decal = false, into = null) {
         if (!rect) return;
-        const list = decal ? this.decalQuads : this.signQuads;
+        const list = into || (decal ? this.decalQuads : this.signQuads);
         const c = Math.cos(ry), s = Math.sin(ry);
         const corner = (u, v) => [x + u * c, y + v + this.yOff, z - u * s];
         list.push({ p: [corner(-w / 2, -h / 2), corner(w / 2, -h / 2), corner(w / 2, h / 2), corner(-w / 2, h / 2)], n: [s, 0, c], rect });
@@ -327,6 +337,7 @@ export class CityGenerator {
         this.buildSky();
 
         this.buildQuads(this.signQuads, toonMaterial({ map: this.atlas.texture }), 'City signs');
+        this.buildQuads(this.landQuads, toonMaterial({ map: this.atlas2.texture }), 'Landmark signs');
         this.buildQuads(this.decalQuads, toonMaterial({ map: this.atlas.texture, transparent: true, alphaTest: .4, depthWrite: true }), 'City graffiti');
         const material = this.lit(toonMaterial());
         const farMaterial = toonMaterial(); farMaterial.fog = false;
@@ -493,7 +504,9 @@ export class CityGenerator {
         this.batches.solid.add(0, 1.2, -CITY.edge + .6, w, 2.4, 1.2, P.stucco);
     }
 
-    blockKind(i, j) {
+    blockKind(i, j) { return landmarkAt(i, j)?.kind || this.baseKind(i, j); }
+
+    baseKind(i, j) {
         const d = Math.max(Math.abs(i), Math.abs(j));
         if (i === 0 && j === 0) return 'plaza';
         if ((i === 3 && j === -3) || (i === -4 && j === 2) || (i === 2 && j === 3) || (i === -2 && j === -4)) return 'park';
@@ -506,6 +519,8 @@ export class CityGenerator {
 
     buildBlock(i, j) {
         const cx = i * CITY.pitch, cz = j * CITY.pitch, B = CITY.block, half = B / 2;
+        const land = landmarkAt(i, j);
+        if (land) return this.buildLandmarkBlock(i, j, land);
         const kind = this.blockKind(i, j);
         const level = blockLevel(i, j), lembah = i === LEMBAH.i && j === LEMBAH.j;
         if (level > 0) this.buildRaisedBase(cx, cz, level);
@@ -626,10 +641,10 @@ export class CityGenerator {
             }
         }
         // a sign on each bank at the first bridge south of the flyover
-        { const sign = this.atlas.sign('SUNGAI KATAK', 0x2c6e9e, P.white, 'JANGAN BUANG SAMPAH');
+        { const sign = this.atlas2.sign('SUNGAI KATAK', 0x2c6e9e, P.white, 'JANGAN BUANG SAMPAH');
           for (const s of [-1, 1]) {
               const x = R.x + s * (R.half + 1.6), z = 54, face = s < 0 ? Math.PI / 2 : -Math.PI / 2;
-              this.quad(sign, x - s * .07, 2.2, z, 4.4, 1.1, face); this.quad(sign, x + s * .07, 2.2, z, 4.4, 1.1, face + Math.PI);
+              this.lquad(sign, x - s * .07, 2.2, z, 4.4, 1.1, face); this.lquad(sign, x + s * .07, 2.2, z, 4.4, 1.1, face + Math.PI);
               this.batches.detail.add(x, 2.2, z, .1, 1.2, 4.5, 0x2c6e9e);
               for (const t of [-1.8, 1.8]) this.batches.cyl.add(x, .8, z + t, .12, 1.6, .12, P.ink);
           } }
@@ -674,12 +689,46 @@ export class CityGenerator {
         this.boxBody(mx, .6, mz, .2, .9, len, ry, len > CITY.colliderCell);
     }
 
-    // Run a builder only for its random numbers: nothing is drawn or collides.
+    // Run a builder only for its random numbers: nothing is drawn, collides
+    // or gets registered (houses, restaurants, lamps ...).
     dryRun(fn) {
         const batches = this.batches, sink = { add() {} };
+        const lists = ['houses', 'restaurants', 'shops', 'scooterSpawns', 'lampSpots', 'lightSpots', 'parkedCars', 'frangipanis', 'animated', 'benchSpots'];
+        const lens = lists.map(k => this[k]?.length ?? 0);
         this.batches = new Proxy({}, { get: () => sink });
         this.body = () => null; this.bench = () => {}; this.quad = () => {};
-        try { fn(); } finally { this.batches = batches; delete this.body; delete this.bench; delete this.quad; }
+        try { fn(); } finally {
+            this.batches = batches; delete this.body; delete this.bench; delete this.quad;
+            lists.forEach((k, n) => { if (this[k]) this[k].length = lens[n]; });
+        }
+    }
+
+    // The block's old contents, by its original kind (for dryRun).
+    buildBaseBlock(ctx) {
+        if (ctx.kind === 'plaza') this.buildPlaza(ctx);
+        else if (ctx.kind === 'park') this.buildPark(ctx);
+        else if (ctx.kind === 'skate') this.buildSkatePark(ctx);
+        else if (ctx.kind === 'houses') this.buildHouseBlock(ctx);
+        else this.buildTowerBlock(ctx);
+        if (ctx.kind !== 'plaza') this.buildStreetFurniture(ctx);
+    }
+
+    // A landmark block (Landmarks.js). The old block still draws its random
+    // numbers so every other block keeps its layout; the landmark uses its own.
+    buildLandmarkBlock(i, j, land) {
+        const cx = i * CITY.pitch, cz = j * CITY.pitch, B = CITY.block, half = B / 2;
+        const ctx = { i, j, cx, cz, kind: this.baseKind(i, j), inner: B - CITY.sidewalk * 2 };
+        this.dryRun(() => this.buildBaseBlock(ctx));
+        const keep = this.rng; this.rng = mulberry32((CITY.seed ^ (i * 7919 + j * 104729 + 0x51ed)) >>> 0);
+        try {
+            if (land.merge) { if (i === land.i0 && j === land.j0) buildLandmark(this, land, ctx); return; }
+            this.batches.flat.add(cx, .06, cz, B, .12, B, P.pavement);
+            this.boxBody(cx, .07, cz, B, .14, B);
+            for (const [x, z, w, d] of [[0, -half, B, .5], [0, half, B, .5], [-half, 0, .5, B], [half, 0, .5, B]]) this.batches.flat.add(cx + x, .09, cz + z, w, .18, d, P.curb);
+            const lctx = { ...ctx, kind: land.kind };
+            buildLandmark(this, land, lctx);
+            this.buildStreetFurniture(lctx);
+        } finally { this.rng = keep; }
     }
 
     // Taman Lembah: the inside of the block is dug out 4 m. Terraced seats

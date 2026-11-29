@@ -9,7 +9,7 @@
 import * as THREE from 'three/webgpu';
 import { toonMaterial } from './ToonStyle.js';
 import { CITY } from './CityGenerator.js';
-import { groundY } from './CityTerrain.js';
+import { groundY, landmarkAt } from './CityTerrain.js';
 
 const CROWS = 18, CATS = 8, LIZARDS = 2;
 const SIDEWALK_Y = .14;
@@ -33,7 +33,7 @@ export class Wildlife {
             const bi = Math.round(px / CITY.pitch), bj = Math.round(pz / CITY.pitch);
             if (bi < CITY.minI || bi > CITY.maxI || bj < CITY.minJ || bj > CITY.maxJ) continue;
             const kind = this.world.city?.blockKind?.(bi, bj);
-            if (kind === 'plaza' || kind === 'skate') continue;
+            if (kind === 'plaza' || kind === 'skate' || landmarkAt(bi, bj)?.merge) continue;
             const cx = bi * CITY.pitch, cz = bj * CITY.pitch, ring = CITY.block / 2 - (inner ? 2.6 : 1.2);
             const side = Math.floor(Math.random() * 4), u = rnd(-ring + 2, ring - 2);
             const [sx, sz, yaw] = [[u, -ring, 0], [u, ring, Math.PI], [-ring, u, -Math.PI / 2], [ring, u, Math.PI / 2]][side];

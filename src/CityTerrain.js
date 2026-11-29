@@ -113,3 +113,28 @@ export function waterSurfaceAt(x, z) {
     if (z > CITY.beachEndZ) return CITY.waterY;
     return null;
 }
+
+// Landmarks (phase 4): blocks that are something special. A "merge"
+// landmark spans several blocks and swallows the roads between them (no
+// traffic, no crossings there).
+export const LANDMARKS = [
+    { kind: 'stadium', name: 'Stadium Katak', i0: 4, i1: 5, j0: 1, j1: 2, merge: true },
+    { kind: 'mall', name: 'Katak City Mall', i0: -3, i1: -2, j0: 3, j1: 3, merge: true },
+    { kind: 'towers', name: 'Menara Berkembar', i0: 1, i1: 1, j0: -1, j1: -1 },
+    { kind: 'shophouses', name: 'Pekan Lama', i0: 1, i1: 1, j0: 2, j1: 3 },
+    { kind: 'shophouses', name: 'Pekan Lama', i0: 0, i1: 0, j0: 2, j1: 2 },
+    { kind: 'flats', name: 'PPR Katak Jaya', i0: 3, i1: 3, j0: 2, j1: 3 },
+];
+const LM = new Map();
+for (const l of LANDMARKS) for (let i = l.i0; i <= l.i1; i++) for (let j = l.j0; j <= l.j1; j++) LM.set(i + ',' + j, l);
+export function landmarkAt(i, j) { return LM.get(i + ',' + j) || null; }
+export function landmarkRect(l) { return { x0: l.i0 * P - HALF, x1: l.i1 * P + HALF, z0: l.j0 * P - HALF, z1: l.j1 * P + HALF }; }
+// The merged landmark covering (x, z), if any (its old roads included).
+export function mergedAt(x, z) {
+    for (const l of LANDMARKS) {
+        if (!l.merge) continue;
+        const r = landmarkRect(l);
+        if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) return l;
+    }
+    return null;
+}

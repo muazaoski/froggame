@@ -13,7 +13,7 @@ const INK = '#15131c';
 const LABELS = [
     // [text, x, z, min zoom (px per m) to show, style]
     ['Hop Plaza', 0, -6, 0, 'district'], ['Downtown', 60, -60, 1.1, 'district'], ['Midtown', -120, 120, 1.1, 'district'],
-    ['Seafront', 60, 250, 0, 'district'], ['Taman Lembah', 180, -180, 1.1, 'district'], ['Bukit Katak', -240, -228, 0, 'district'], ['Sungai Katak', 90, -205, .9, 'area'], ['Skate Park', -180, 0, 1.1, 'district'],
+    ['Seafront', 60, 250, 0, 'district'], ['Taman Lembah', 180, -180, 1.1, 'district'], ['Bukit Katak', -240, -228, 0, 'district'], ['Sungai Katak', 90, -205, .9, 'area'], ['Stadium Katak', 270, 90, .7, 'district'], ['Katak City Mall', -150, 172, .9, 'district'], ['Menara Berkembar', 60, -60, .9, 'district'], ['Pekan Lama', 40, 150, 1.1, 'district'], ['PPR Katak Jaya', 180, 150, 1.1, 'district'], ['Skate Park', -180, 0, 1.1, 'district'],
     ['Suburbs', 240, 60, 1.1, 'district'], ['Kampung Hijau', -650, -110, 0, 'region'], ['Lebuhraya E99', -600, -48, .6, 'road'],
     ['Ladang Sawit', -700, -250, .9, 'area'], ['Sawah Padi', -745, 150, .9, 'area'], ['Ladang Getah', -480, 180, .9, 'area'],
     ['Hutan', -960, 120, .6, 'area'], ['Plaza Tol', -430, -12, 1.2, 'road'],
