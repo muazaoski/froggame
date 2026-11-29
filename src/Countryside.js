@@ -11,6 +11,7 @@
 // same render-distance culling and streamed colliders), from the city's
 // seeded RNG, so it's identical for every player.
 import * as THREE from 'three/webgpu';
+import * as CANNON from 'cannon-es';
 import { toonMaterial, PALETTE as P } from './ToonStyle.js';
 
 export const LAND = { x0: -1010, x1: -338, z0: -338, z1: 290 };
@@ -24,17 +25,45 @@ export const ROADS = [
     { name: 'Jalan Susur', pts: [[-598, -19], [-598, 36]] }, // highway slip road
 ];
 const ROAD_W = 5;
+// Footpaths (red laterite, no traffic): the track through the jungle to the cemetery.
+export const PATHS = [
+    { name: 'Jalan Kubur', pts: [[-882, -200], [-896, -204], [-912, -212], [-928, -214], [-942, -217], [-950, -219]] },
+];
+// The tanah perkuburan, in a clearing in the jungle west of the main road.
+export const CEMETERY = { x: -950, z: -240, clear: 30 };
+
+// ---- terrain ------------------------------------------------------------------
+// Rolling hills, highest in the jungle and along the edges; flattened to 0
+// along every road and path, across the paddy, around the village sheds and
+// in the cemetery clearing, so everything built there sits on level ground.
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function hills(x, z) {
+    const n = .5 * Math.sin(x * .021 + 1.3) * Math.cos(z * .017 + .7) + .3 * Math.sin(x * .047 + z * .031 + 2.1) + .2 * Math.cos(x * .083 - z * .061 + .4) + .12 * Math.sin(x * .13 + z * .11);
+    return Math.max(0, (n + .55) / 1.6);
+}
+export function heightAt(x, z) {
+    if (x > LAND.x1 - 2 || x < LAND.x0 || z < LAND.z0 || z > LAND.z1) return 0;
+    // taller to the west (the jungle) and along the north and south edges
+    const amp = 4 + 12 * smooth(-860, -960, x) + 8 * smooth(-280, -330, z) + 6 * smooth(240, 285, z);
+    let flat = smooth(9, 30, roadDist(x, z, true));
+    flat *= smooth(30, 60, LAND.x1 - x);                                        // meets the city level
+    if (x > -866 && x < -614 && z > 50 && z < 258) flat = 0;                   // paddy
+    flat *= smooth(CEMETERY.clear, CEMETERY.clear + 18, Math.hypot(x - CEMETERY.x, z - CEMETERY.z));
+    for (const [sx, sz] of [[-530, 74], [-700, -148], [-610, 76]]) flat *= smooth(12, 26, Math.hypot(x - sx, z - sz)); // warung, kedai, surau
+    return hills(x, z) * amp * flat;
+}
 
 export function areaAt(x, z) {
     if (x > LAND.x1) return null;
+    if (Math.abs(x - CEMETERY.x) < 22 && Math.abs(z - CEMETERY.z) < 22) return 'cemetery';
     if (Math.abs(z - HIGHWAY.z) < HIGHWAY.half + 4 && x > HIGHWAY.x1 - 6) return 'highway';
     return 'kampung';
 }
 
 // Distance from (x, z) to the nearest kampung road (and the highway band).
-function roadDist(x, z) {
+function roadDist(x, z, withPaths = false) {
     let best = Infinity;
-    for (const r of ROADS) for (let i = 1; i < r.pts.length; i++) {
+    for (const r of withPaths ? [...ROADS, ...PATHS] : ROADS) for (let i = 1; i < r.pts.length; i++) {
         const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i];
         const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
         best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
@@ -42,6 +71,18 @@ function roadDist(x, z) {
     if (x > HIGHWAY.x1 - 10) best = Math.min(best, Math.abs(z - HIGHWAY.z) - HIGHWAY.half);
     return best;
 }
+
+function roadDistTo(list, x, z) {
+    let best = Infinity;
+    for (const r of list) for (let i = 1; i < r.pts.length; i++) {
+        const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i];
+        const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+        best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+    }
+    return best;
+}
+const col2 = new THREE.Color();
+const CITY_BLOCK_INNER = 38; // same as a city block: 44 minus the sidewalk ring
 
 export function buildCountryside(city) {
     const B = city.batches, r = (a, b) => city.r(a, b), chance = (p) => city.chance(p), pick = (l) => city.pick(l);
@@ -51,10 +92,34 @@ export function buildCountryside(city) {
 
     // ---- ground and edges ------------------------------------------------------------
     const W = LAND.x1 - LAND.x0, D = LAND.z1 - LAND.z0, cx = (LAND.x0 + LAND.x1) / 2, cz = (LAND.z0 + LAND.z1) / 2;
-    const grass = new THREE.Mesh(new THREE.BoxGeometry(W, 2, D), toonMaterial({ color: 0x7fbf5a }));
-    grass.position.set(cx, -1, cz); grass.receiveShadow = true; grass.name = 'Countryside ground';
-    city.group.add(grass); city.groundMeshes.push(grass);
-    city.boxBody(cx, -1, cz, W, 2, D, 0, true);
+    // Hills: one displaced grid for the eye, one cannon Heightfield for the feet
+    // (same 4 m grid, so what you see is what you stand on).
+    const ES = 4, NX = Math.round(W / ES), NZ = Math.round(D / ES);
+    const geo = new THREE.PlaneGeometry(W, D, NX, NZ); geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3), col = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i) + cx, z = pos.getZ(i) + cz, h = heightAt(x, z);
+        pos.setY(i, h);
+        // greener and darker up the slopes; red earth along the footpath
+        const path = roadDistTo(PATHS, x, z);
+        col.setHex(0x7fbf5a).lerp(col2.setHex(0x4f8f3a), Math.min(1, h / 14));
+        if (x < -905) col.lerp(col2.setHex(0x3f7a30), .5);
+        if (path < 2.2) col.setHex(0xb5582e); else if (path < 3.4) col.lerp(col2.setHex(0x9a6a3a), .6);
+        colors.set([col.r, col.g, col.b], i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const ground = new THREE.Mesh(geo, toonMaterial({ vertexColors: true }));
+    ground.position.set(cx, 0, cz); ground.receiveShadow = true; ground.name = 'Countryside hills';
+    city.group.add(ground); city.groundMeshes.push(ground);
+    const data = [];
+    for (let i = 0; i <= NX; i++) { const row = []; for (let j = 0; j <= NZ; j++) row.push(heightAt(LAND.x0 + i * ES, LAND.z1 - j * ES)); data.push(row); }
+    const field = new CANNON.Body({ mass: 0, material: city.physics.groundMaterial, collisionFilterGroup: city.physics.FILTER_TERRAIN });
+    field.addShape(new CANNON.Heightfield(data, { elementSize: ES }));
+    field.quaternion.setFromEuler(-Math.PI / 2, 0, 0);   // cannon's heights point along local z
+    field.position.set(LAND.x0, 0, LAND.z1);
+    city.physics.world.addBody(field); city.alwaysBodies.push(field);
+    city.boxBody(cx, -1.2, cz, W, 2, D, 0, true);        // a floor under it all, just in case
     const H = 80;
     city.boxBody(LAND.x0 - 2, H / 2 - 7, cz, 4, H, D + 8, 0, true);
     city.boxBody(cx, H / 2 - 7, LAND.z0 - 2, W + 8, H, 4, 0, true);
@@ -139,6 +204,12 @@ export function buildCountryside(city) {
         for (const [px, pz] of pts) B.flat.add(px, .045, pz, ROAD_W + 1, .06, ROAD_W + 1, 0x4a4b52); // smooth joints
     }
 
+    // The red laterite track to the cemetery (no tar, no traffic).
+    for (const path of PATHS) for (let i = 1; i < path.pts.length; i++) {
+        const [ax, az] = path.pts[i - 1], [bx, bz] = path.pts[i], len = Math.hypot(bx - ax, bz - az);
+        B.flat.add((ax + bx) / 2, .04, (az + bz) / 2, 2.8, .05, len + 1.5, 0xb5582e, Math.atan2(bx - ax, bz - az));
+    }
+
     // ---- fields and plantations --------------------------------------------------------------
     // Paddy: flooded squares in rows, separated by earth bunds.
     for (let x = -856; x < -628; x += 14) for (let z = 62; z < 246; z += 12) {
@@ -158,12 +229,13 @@ export function buildCountryside(city) {
 
     // Oil palm estate: neat rows of squat palms with heavy crowns.
     const oilPalm = (x, z, s) => {
-        B.cyl.add(x, 1.6 * s, z, .8 * s, 3.2 * s, .8 * s, 0x7d6a4d);
+        const y = heightAt(x, z);
+        B.cyl.add(x, y + 1.6 * s, z, .8 * s, 3.2 * s, .8 * s, 0x7d6a4d);
         for (let k = 0; k < 9; k++) {
             const a = k / 9 * Math.PI * 2 + r(0, .3);
-            B.detail.add(x + Math.cos(a) * 1.6 * s, 3.4 * s, z - Math.sin(a) * 1.6 * s, .7 * s, .14, 3.6 * s, k % 2 ? 0x3c8a35 : 0x2f7a2c, a + Math.PI / 2, -.45);
+            B.detail.add(x + Math.cos(a) * 1.6 * s, y + 3.4 * s, z - Math.sin(a) * 1.6 * s, .7 * s, .14, 3.6 * s, k % 2 ? 0x3c8a35 : 0x2f7a2c, a + Math.PI / 2, -.45);
         }
-        B.ball.add(x, 3.3 * s, z, 1.1 * s, .7 * s, 1.1 * s, 0xd2691e); // fruit bunches
+        B.ball.add(x, y + 3.3 * s, z, 1.1 * s, .7 * s, 1.1 * s, 0xd2691e); // fruit bunches
     };
     for (let x = -836; x < -560; x += 9) for (let z = -300; z < -52; z += 9) {
         const px = x + ((z / 9) % 2 ? 4.5 : 0);
@@ -173,12 +245,18 @@ export function buildCountryside(city) {
     // Rubber plantation: tall slim trunks in rows, each with a tapping cup.
     for (let x = -548; x < -406; x += 7) for (let z = 96; z < 272; z += 7) {
         if (!free(x, z, 2.5)) continue;
-        const h = r(6, 8);
-        B.cyl.add(x, h / 2, z, .4, h, .4, 0x8b7d6b);
-        B.ball.add(x, h + 1, z, r(3, 4), r(2.4, 3), r(3, 4), pick([0x4f9a3f, 0x5aa846, 0x468c38]));
-        B.detail.add(x, 1.1, z + .24, .14, .1, .1, 0xffffff);
+        const h = r(6, 8), y = heightAt(x, z);
+        B.cyl.add(x, y + h / 2, z, .4, h, .4, 0x8b7d6b);
+        B.ball.add(x, y + h + 1, z, r(3, 4), r(2.4, 3), r(3, 4), pick([0x4f9a3f, 0x5aa846, 0x468c38]));
+        B.detail.add(x, y + 1.1, z + .24, .14, .1, .1, 0xffffff);
         used.push([x, z, 2.5]);
     }
+
+    // ---- the cemetery, deep in the trees -------------------------------------------------------
+    city.buildCemetery({ cx: CEMETERY.x, cz: CEMETERY.z, inner: CITY_BLOCK_INNER });
+    used.push([CEMETERY.x, CEMETERY.z, 27]);
+    // a weathered sign where the track leaves the road
+    { const f = city.frame(-890, -197, Math.PI / 2); f.put('cyl', 0, 1, 0, .12, 2, .12, P.wood); f.plane(city.atlas.sign('TANAH PERKUBURAN', 0x2e5a3a, P.white, '← 200 m'), 0, 2.1, .08, 2.4, .6); }
 
     // ---- buildings --------------------------------------------------------------------------
     const houseColors = [0xb07a4f, 0x9c6a43, 0x8fd3c4, 0x9fc6ea, 0xf3e2a0, 0xe7c2a8, 0xc8e6b5];
@@ -263,25 +341,33 @@ export function buildCountryside(city) {
     // ---- lots of trees ---------------------------------------------------------------------
     const jungle = [0x2f7a2c, 0x3c8a35, 0x4f9a3f, 0x26662a, 0x5aa846];
     const tree = (x, z, s) => {
-        const h = 3 * s;
-        B.cyl.add(x, h / 2, z, .5 * s, h, .5 * s, 0x6b5640);
-        B.ball.add(x, h + 1.6 * s, z, 4.2 * s, 3.4 * s, 4.2 * s, pick(jungle));
-        if (chance(.5)) B.ball.add(x + .9 * s, h + 2.6 * s, z - .5 * s, 2.8 * s, 2.4 * s, 2.8 * s, pick(jungle));
+        const h = 3 * s, y = heightAt(x, z) - .2;
+        B.cyl.add(x, y + h / 2, z, .5 * s, h, .5 * s, 0x6b5640);
+        B.ball.add(x, y + h + 1.6 * s, z, 4.2 * s, 3.4 * s, 4.2 * s, pick(jungle));
+        if (chance(.5)) B.ball.add(x + .9 * s, y + h + 2.6 * s, z - .5 * s, 2.8 * s, 2.4 * s, 2.8 * s, pick(jungle));
     };
     const tualang = (x, z) => { // the odd emergent giant over the canopy
-        B.cyl.add(x, 7, z, 1.2, 14, 1.2, 0xcfc6b8);
-        B.ball.add(x, 15, z, 9, 4, 9, pick(jungle));
+        const y = heightAt(x, z) - .2;
+        B.cyl.add(x, y + 7, z, 1.2, 14, 1.2, 0xcfc6b8);
+        B.ball.add(x, y + 15, z, 9, 4, 9, pick(jungle));
     };
     let trees = 0;
-    for (let k = 0; k < 2600 && trees < 900; k++) {
+    for (let k = 0; k < 3400 && trees < 1050; k++) {
         const x = r(LAND.x0 + 4, LAND.x1 - 4), z = r(LAND.z0 + 4, LAND.z1 - 4);
         // dense jungle west of the main road and along the edges, scattered elsewhere
-        const edge = x < -905 || z < LAND.z0 + 30 || z > LAND.z1 - 24 || (x > -420 && z < -60);
+        const edge = x < -905 || z < LAND.z0 + 30 || z > LAND.z1 - 24 || (x > -420 && z < -60) || Math.hypot(x - CEMETERY.x, z - CEMETERY.z) < 70;
         if (!edge && !chance(.18)) continue;
         if (!free(x, z, 2.4)) continue;
         if (chance(.015)) tualang(x, z); else tree(x, z, r(.8, 1.4));
         used.push([x, z, 2]);
         trees++;
+    }
+    // A dense ring of jungle closing in round the cemetery clearing.
+    for (let k = 0, placed = 0; k < 900 && placed < 170; k++) {
+        const a = r(0, Math.PI * 2), d = r(27, 62), x = CEMETERY.x + Math.cos(a) * d, z = CEMETERY.z + Math.sin(a) * d;
+        if (x < LAND.x0 + 3 || !free(x, z, 1.8)) continue;
+        if (chance(.05)) tualang(x, z); else tree(x, z, r(.9, 1.5));
+        used.push([x, z, 1.7]); placed++;
     }
     // Far hills behind the jungle.
     for (let k = 0; k < 7; k++) B.farBall.add(LAND.x0 - 90 - r(0, 120), -10, LAND.z0 + 40 + k * 95, r(180, 260), r(70, 120), r(130, 190), pick([0x6fbf5a, 0x5fae4a, 0x7cc86a]));

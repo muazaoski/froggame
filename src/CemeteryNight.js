@@ -64,25 +64,70 @@ export class CemeteryNight {
             scene.add(noRay(pivot));
             return pivot;
         });
-        // Her: a long white robe, long black hair, a pale face with red eyes.
+        // Her (the pontianak): a long white dress flaring to a ragged hem that
+        // floats above the ground, long thin arms with dark nails, a gaunt
+        // grey-white face tilted to one side, dark sunken eyes with red glints,
+        // and long black hair falling to her waist, some of it over her face.
         const fig = this.figure = new THREE.Group();
-        const robe = new THREE.Mesh(new THREE.ConeGeometry(.36, 1.5, 8), basic(0xf2f4f8, { transparent: true, opacity: .92 }));
-        robe.position.y = .1;
-        const hair = new THREE.Mesh(new THREE.BoxGeometry(.4, 1.1, .3), basic(0x0c0b10)); hair.position.set(0, .62, -.04);
-        const fringe = new THREE.Mesh(new THREE.BoxGeometry(.36, .14, .06), basic(0x0c0b10)); fringe.position.set(0, .93, .16);
-        const mouth = new THREE.Mesh(new THREE.BoxGeometry(.08, .05, .02), basic(0x3a0a0e)); mouth.position.set(0, .65, .17);
-        const face = new THREE.Mesh(new THREE.BoxGeometry(.26, .28, .06), basic(0xdfe6ee)); face.position.set(0, .74, .13);
-        fig.add(robe, hair, face, fringe, mouth);
-        for (const s of [-1, 1]) { const eye = new THREE.Mesh(new THREE.BoxGeometry(.05, .035, .02), basic(0xff1a1a)); eye.position.set(s * .06, .75, .17); fig.add(eye); }
+        const dressMat = new THREE.MeshBasicNodeMaterial({ color: 0xeef1f6, transparent: true, opacity: .93, side: THREE.DoubleSide });
+        const skin = basic(0xcfd7df), ink = basic(0x07060a), nail = basic(0x2b2025);
+        const lathe = (pts, mat, seg = 14) => { const m = new THREE.Mesh(new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg), mat); return m; };
+        const dress = lathe([[.05, 1.42], [.2, 1.38], [.24, 1.15], [.27, .8], [.36, .4], [.5, .08], [.48, .05]], dressMat, 16);
+        fig.add(dress);
+        for (let k = 0; k < 14; k++) { // ragged, torn hem
+            const a = k / 14 * Math.PI * 2, len = .18 + (k * 37 % 11) / 40;
+            const shred = new THREE.Mesh(new THREE.ConeGeometry(.07, len, 3), dressMat);
+            shred.position.set(Math.cos(a) * .47, .05 - len / 2, Math.sin(a) * .47); shred.rotation.x = Math.PI; fig.add(shred);
+        }
+        for (const [y, x] of [[.55, .2], [.9, -.15], [.3, -.3]]) { const stain = new THREE.Mesh(new THREE.CircleGeometry(.07, 6), basic(0x8a8176, { transparent: true, opacity: .5 })); stain.position.set(x, y, .3 + (1 - y) * .12); fig.add(stain); }
+        // long thin arms hanging down, a little forward, with long dark nails
+        for (const s of [-1, 1]) {
+            const arm = new THREE.Group(); arm.position.set(s * .22, 1.34, .02); arm.rotation.set(-.12, 0, s * .06);
+            const upper = new THREE.Mesh(new THREE.CylinderGeometry(.04, .035, .82, 6), dressMat); upper.position.y = -.41; arm.add(upper);
+            const hand = new THREE.Mesh(new THREE.BoxGeometry(.07, .1, .04), skin); hand.position.y = -.86; arm.add(hand);
+            for (let f = 0; f < 4; f++) { const fin = new THREE.Mesh(new THREE.CylinderGeometry(.008, .004, .16, 4), nail); fin.position.set((f - 1.5) * .018, -.98, .01); fin.rotation.x = .2; arm.add(fin); }
+            fig.add(arm);
+        }
+        // the head, tilted, with hollow eyes and a thin dark mouth
+        const head = this.ghostHead = new THREE.Group(); head.position.set(0, 1.6, .02); head.rotation.set(.12, 0, .28);
+        const skull = new THREE.Mesh(new THREE.SphereGeometry(.15, 12, 10), skin); skull.scale.set(1, 1.2, .95); head.add(skull);
+        for (const s of [-1, 1]) {
+            const socket = new THREE.Mesh(new THREE.SphereGeometry(.042, 8, 6), ink); socket.scale.set(1.1, .8, .4); socket.position.set(s * .055, .03, .13); head.add(socket);
+            const glint = new THREE.Mesh(new THREE.SphereGeometry(.013, 6, 4), basic(0xff2a1a)); glint.position.set(s * .055, .03, .145); head.add(glint);
+        }
+        const mouth = new THREE.Mesh(new THREE.BoxGeometry(.07, .018, .02), ink); mouth.position.set(0, -.08, .135); mouth.rotation.z = -.15; head.add(mouth);
+        // hair: a dark cap, strands down the back and sides, a few over the face
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(.165, 12, 8, 0, Math.PI * 2, 0, Math.PI * .4), ink); cap.scale.set(1.06, 1.2, 1.06); cap.position.set(0, .03, -.025); head.add(cap);
+        this.strands = [];
+        const lockAt = (a, len, w, front) => {
+            const strand = new THREE.Group(); strand.position.set(Math.sin(a) * .15, .08, Math.cos(a) * .15 + (front ? .02 : 0));
+            const lock = new THREE.Mesh(new THREE.BoxGeometry(w, len, .025), ink); lock.position.y = -len / 2; strand.add(lock);
+            strand.rotation.set(0, a, 0); head.add(strand); this.strands.push(strand);
+        };
+        for (let k = 0; k < 14; k++) lockAt(Math.PI * .32 + k / 13 * Math.PI * 1.36, .95 + (k * 13 % 7) / 14, .08, false); // sides and back, to the waist
+        for (const a of [-.2, .2]) lockAt(Math.PI * a, .78, .055, true);                                                       // framing the face
+        lockAt(Math.PI * -.06, .5, .04, true);                                                                                    // one lock across an eye
+        fig.add(head);
+        // a faint cold glow around her
+        const aura = new THREE.Sprite(new THREE.SpriteNodeMaterial({ map: tex, color: 0xb8c8e8, transparent: true, depthWrite: false, opacity: .28 }));
+        aura.scale.set(1.8, 2.6, 1); aura.position.y = .95; fig.add(aura);
+        fig.userData.faceY = 1.63;
         fig.visible = false; scene.add(noRay(fig));
-        // The pocong: a white shroud bundle, tied off above the head, a grey face.
+        // The pocong: a body wrapped in a white shroud, tied at the feet, waist,
+        // neck and above the head (the ends fanning out); a sunken grey face
+        // with hollow eyes in the opening. It can only hop.
         const poc = this.pocong = new THREE.Group();
-        const shroud = new THREE.Mesh(new THREE.CapsuleGeometry(.3, 1.2, 4, 8), basic(0xe9e6dc)); shroud.position.y = .9;
-        const knot = new THREE.Mesh(new THREE.ConeGeometry(.12, .3, 6), basic(0xe9e6dc)); knot.position.y = 1.95;
-        const tie = new THREE.Mesh(new THREE.TorusGeometry(.13, .03, 4, 10), basic(0xcfcabb)); tie.position.y = 1.78; tie.rotation.x = Math.PI / 2;
-        const pface = new THREE.Mesh(new THREE.BoxGeometry(.24, .26, .05), basic(0x6e6a63)); pface.position.set(0, 1.4, .28);
-        for (const k of [.55, 1.05]) { const band = new THREE.Mesh(new THREE.TorusGeometry(.31, .025, 4, 12), basic(0xcfcabb)); band.position.y = k; band.rotation.x = Math.PI / 2; poc.add(band); }
-        poc.add(shroud, knot, tie, pface);
+        const cloth = new THREE.MeshBasicNodeMaterial({ color: 0xe6e1d3 }), cord = basic(0xa89a7e);
+        poc.add(lathe([[.02, 0], [.12, .04], [.27, .22], [.31, .6], [.32, 1.1], [.33, 1.32], [.2, 1.6], [.25, 1.74], [.24, 1.92], [.12, 2.04], [.05, 2.1]], cloth, 14));
+        for (const [y, r] of [[.2, .26], [.95, .32], [1.6, .2], [2.04, .12]]) { const t = new THREE.Mesh(new THREE.TorusGeometry(r, .028, 4, 14), cord); t.position.y = y; t.rotation.x = Math.PI / 2; poc.add(t); }
+        for (let k = 0; k < 5; k++) { // the knotted ends sticking up
+            const end = new THREE.Mesh(new THREE.ConeGeometry(.05, .26, 3), cloth); const a = k / 5 * Math.PI * 2;
+            end.position.set(Math.cos(a) * .05, 2.2, Math.sin(a) * .05); end.rotation.set(Math.sin(a) * .5, 0, -Math.cos(a) * .5); poc.add(end);
+        }
+        const hole = new THREE.Mesh(new THREE.SphereGeometry(.13, 10, 8), ink); hole.scale.set(1, 1.15, .35); hole.position.set(0, 1.82, .2); poc.add(hole);
+        const pface = new THREE.Mesh(new THREE.SphereGeometry(.105, 10, 8), basic(0x8d9488)); pface.scale.set(1, 1.15, .4); pface.position.set(0, 1.81, .225); poc.add(pface);
+        for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.026, 6, 4), ink); e.position.set(s * .038, 1.84, .26); poc.add(e); const pin = new THREE.Mesh(new THREE.SphereGeometry(.007, 4, 3), basic(0xf4f0e0)); pin.position.set(s * .038, 1.84, .284); poc.add(pin); }
+        for (const [y, x, z] of [[.5, .2, .24], [1.15, -.18, .26], [.3, -.12, -.25]]) { const stain = new THREE.Mesh(new THREE.SphereGeometry(.07, 6, 4), basic(0x9a8a6c)); stain.scale.set(1, 1.4, .25); stain.position.set(x, y, z); poc.add(stain); }
         poc.visible = false; scene.add(noRay(poc));
         // Red eyes in the trees.
         const eyeTex = (() => { const e = document.createElement('canvas'); e.width = 64; e.height = 32; const eg = e.getContext('2d'); for (const x of [16, 48]) { const r = eg.createRadialGradient(x, 16, 1, x, 16, 12); r.addColorStop(0, 'rgba(255,60,40,1)'); r.addColorStop(1, 'rgba(255,0,0,0)'); eg.fillStyle = r; eg.fillRect(0, 0, 64, 32); } const t = new THREE.CanvasTexture(e); t.colorSpace = THREE.SRGBColorSpace; return t; })();
@@ -190,7 +235,8 @@ export class CemeteryNight {
         fig.visible = d > 13 && d < 60;
         if (!fig.visible) return;
         const ax = p.x - tree[0], az = p.z - tree[1], ad = Math.hypot(ax, az) || 1;
-        fig.position.set(tree[0] + ax / ad * .9, .78 + Math.sin(performance.now() / 900) * .05, tree[1] + az / ad * .9);
+        fig.position.set(tree[0] + ax / ad * .9, .18 + Math.sin(performance.now() / 900) * .06, tree[1] + az / ad * .9);
+        this.sway();
         fig.rotation.y = Math.atan2(ax, az);
         // Her laugh: faint when she's near, loud when she's far (so the stories go).
         this.giggleIn -= dt;
@@ -206,9 +252,9 @@ export class CemeteryNight {
             // stories say): right in your face whatever the camera is doing.
             const camera = this.world.camera, cam = camera.position, fwd = camera.getWorldDirection(new THREE.Vector3());
             fig.position.copy(cam).addScaledVector(fwd, 3.4);
-            fig.position.y = cam.y - .74 * 1.5;
+            fig.position.y = cam.y - fig.userData.faceY * 1.25;
             fig.rotation.y = Math.atan2(cam.x - fig.position.x, cam.z - fig.position.z);
-            fig.visible = true; fig.scale.setScalar(1.5);
+            fig.visible = true; fig.scale.setScalar(1.25);
             sc.until = now + 900;
             this.world.audio?.play?.('stinger', { volume: 1, randomizePitch: false });
             this.world.triggerScreenShake?.(.25, .35);
@@ -219,7 +265,7 @@ export class CemeteryNight {
         } else if (sc.until) {
             // hold her there, in front of the lens, until it's over
             const camera = this.world.camera, fwd = camera.getWorldDirection(new THREE.Vector3());
-            fig.position.copy(camera.position).addScaledVector(fwd, 3.4); fig.position.y = camera.position.y - .74 * 1.5;
+            fig.position.copy(camera.position).addScaledVector(fwd, 3.4); fig.position.y = camera.position.y - fig.userData.faceY * 1.25; this.sway(3);
             fig.rotation.y = Math.atan2(camera.position.x - fig.position.x, camera.position.z - fig.position.z);
             fig.visible = true;
         }
@@ -253,8 +299,17 @@ export class CemeteryNight {
         const d = Math.hypot(p.x - path.x, p.z - path.z);
         if (path.hops > 9 || d < 9 || Math.abs(path.x - c.cx) > c.half - 1 || Math.abs(path.z - c.cz) > c.half - 1) { pc.userData.path = null; pc.visible = false; return; }
         pc.visible = true;
-        pc.position.set(path.x, Math.sin(Math.min(1, phase / .6) * Math.PI) * .5, path.z);
+        const air = Math.sin(Math.min(1, phase / .6) * Math.PI);
+        pc.position.set(path.x, air * .5, path.z);
+        pc.scale.set(1 + (1 - air) * .06, 1 - (1 - air) * .08 + air * .04, 1 + (1 - air) * .06);
         pc.rotation.y = Math.atan2(p.x - path.x, p.z - path.z);
+    }
+
+    // Her hair drifts as if there's a wind only she can feel.
+    sway(k = 1) {
+        const t = performance.now() / 1000;
+        (this.strands || []).forEach((st, i) => { st.rotation.x = Math.sin(t * 1.3 + i) * .07 * k + .04; st.rotation.z = Math.sin(t * .9 + i * 1.7) * .05 * k; });
+        if (this.ghostHead) this.ghostHead.rotation.z = .28 + Math.sin(t * .6) * .05 * k;
     }
 
     // ---- sounds ------------------------------------------------------------------

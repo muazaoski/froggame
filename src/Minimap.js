@@ -139,6 +139,9 @@ export class Minimap {
         g.fillStyle = '#5a5d68'; g.fillRect(-882, -41, 544, 22);
         g.fillStyle = '#ffc83a'; g.fillRect(-882, -30.6, 544, 1.2);
         g.fillStyle = '#e8202a'; g.fillRect(-436, -42, 12, 24); // toll plaza
+        // the jungle cemetery and its track
+        g.beginPath(); [[-882, -200], [-912, -212], [-950, -219]].forEach(([x, z], i) => i ? g.lineTo(x, z) : g.moveTo(x, z)); g.strokeStyle = '#b5582e'; g.lineWidth = 3; g.stroke();
+        g.fillStyle = '#9fc98a'; g.fillRect(-969, -259, 38, 38); g.strokeStyle = INK; g.lineWidth = 1.2; g.strokeRect(-969, -259, 38, 38);
         for (const h of (this.world.city?.houses || []).filter(h => h.kampung)) { g.fillStyle = 'rgba(21,19,28,.35)'; g.fillRect(h.door.x - 3, h.door.z - 3, 6, 6); }
     }
 
@@ -274,7 +277,7 @@ export class Minimap {
         // District name + wanted flashing rim.
         const i = Math.round(pp.x / CITY.pitch), j = Math.round(pp.z / CITY.pitch);
         const area = this.world.city?.areaAt?.(pp.x, pp.z);
-        let name = area === 'highway' ? 'Lebuhraya E99' : area === 'kampung' ? 'Kampung Hijau' : pp.z > CITY.shoreZ ? 'Beach' : DISTRICT[this.world.city?.blockKind?.(i, j)] || '';
+        let name = area === 'cemetery' ? 'Tanah Perkuburan' : area === 'highway' ? 'Lebuhraya E99' : area === 'kampung' ? 'Kampung Hijau' : pp.z > CITY.shoreZ ? 'Beach' : DISTRICT[this.world.city?.blockKind?.(i, j)] || '';
         if (pp.z > CITY.beachEndZ + 6) name = 'Open Water';
         if (name !== this.district) { this.district = name; this.place.textContent = name; }
         const wanted = Math.ceil(this.world.wanted?.level || 0) > 0;

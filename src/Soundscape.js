@@ -173,7 +173,7 @@ export class Soundscape {
         // How green it is around you (gardens, parks, the cemetery, the seafront).
         let green = .3;
         if (p && w.city?.blockKind) {
-            const bi = Math.round(p.x / 60), bj = Math.round(p.z / 60), area = w.city.areaAt?.(p.x, p.z), kind = area === 'kampung' ? 'kampung' : area === 'highway' ? 'midtown' : w.city.blockKind(bi, bj);
+            const bi = Math.round(p.x / 60), bj = Math.round(p.z / 60), area = w.city.areaAt?.(p.x, p.z), kind = area === 'cemetery' ? 'cemetery' : area === 'kampung' ? 'kampung' : area === 'highway' ? 'midtown' : w.city.blockKind(bi, bj);
             green = { kampung: 1.2, park: 1, cemetery: 1, houses: .85, seaside: .7, skate: .5, midtown: .4, downtown: .25, plaza: .35 }[kind] ?? .3;
         }
         const heat = smooth(.55, .9, day) * (1 - smooth(.1, .4, wet));

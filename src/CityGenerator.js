@@ -438,7 +438,6 @@ export class CityGenerator {
     blockKind(i, j) {
         const d = Math.max(Math.abs(i), Math.abs(j));
         if (i === 0 && j === 0) return 'plaza';
-        if (i === -4 && j === -3) return 'cemetery';
         if ((i === 3 && j === -3) || (i === -4 && j === 2) || (i === 2 && j === 3) || (i === -2 && j === -4)) return 'park';
         if ((i === -3 && j === 0) || (i === 4 && j === -1)) return 'skate';
         if (j === 4) return 'seaside';

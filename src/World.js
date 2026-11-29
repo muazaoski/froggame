@@ -47,6 +47,7 @@ import {EnvironmentCycle} from './EnvironmentCycle.js';
 import { Soundscape } from './Soundscape.js';
 import { Flood } from './Flood.js';
 import { Market } from './Market.js';
+import { heightAt, LAND } from './Countryside.js';
 import { Wildlife } from './Wildlife.js';
 import { RouteTraffic } from './RouteTraffic.js';
 import { CemeteryNight } from './CemeteryNight.js';
@@ -1488,6 +1489,14 @@ transform - origin: right center;
             if (this.localFrog.isUnderwater !== isUnderwater) {
                 this.localFrog.isUnderwater = isUnderwater;
             }
+        }
+
+        // Hills (Countryside.js): a fast fall can tunnel through the heightfield;
+        // anything that ends up under the surface is put back on top of it.
+        for (const b of [this.localFrog?.body, this.myScooter?.body]) {
+            if (!b || b.position.x > LAND.x1) continue;
+            const g = heightAt(b.position.x, b.position.z);
+            if (g > .05 && b.position.y < g - .25) { b.position.y = g + .55; if (b.velocity.y < 0) b.velocity.y = 0; }
         }
 
         // Fell out of the world: put the frog back on the plaza.
