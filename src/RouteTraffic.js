@@ -8,7 +8,7 @@
 // with two instanced meshes.
 import * as THREE from 'three/webgpu';
 import { toonMaterial, PALETTE as P } from './ToonStyle.js';
-import { TYPES, MAX_PARTS } from './TrafficSystem.js';
+import { TYPES, MAX_PARTS, DEFAULT_WHEEL } from './TrafficSystem.js';
 import { HIGHWAY, ROADS } from './Countryside.js';
 import { FLYOVER, offsetLine } from './Elevated.js';
 
@@ -66,6 +66,10 @@ export class RouteTraffic {
         for (let i = 0; i < MAX * WHEELS; i++) this.wheels.setMatrixAt(i, this.zero);
         this.m = new THREE.Matrix4(); this.pm = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.c = new THREE.Color();
         this.wheelQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+        this.e = new THREE.Euler(); this.q0 = new THREE.Quaternion();
+        // Colour per instance from the start (white until a car is placed): a
+        // mesh first drawn without it gets a shader without it (white cars).
+        this.parts.setColorAt(0, this.c.setHex(0xffffff)); this.wheels.setColorAt(0, this.c.setHex(0x22222a));
         this.spawnIn = 0;
     }
 
@@ -165,18 +169,19 @@ export class RouteTraffic {
     draw() {
         const { parts, wheels, m, pm, q, v, s } = this;
         for (const car of this.cars) {
-            q.setFromEuler(new THREE.Euler(car.pos.pitch || 0, car.pos.yaw, 0, 'YXZ'));
+            q.setFromEuler(this.e.set(car.pos.pitch || 0, car.pos.yaw, 0, 'YXZ'));
             m.compose(v.set(car.pos.x, car.pos.y || 0, car.pos.z), q, s.set(1, 1, 1));
             for (let k = 0; k < MAX_PARTS; k++) {
                 const part = car.parts[k];
                 if (!part) { parts.setMatrixAt(car.slot * MAX_PARTS + k, this.zero); continue; }
-                pm.compose(v.set(part[0], part[1], part[2]), new THREE.Quaternion(), s.set(part[3], part[4], part[5]));
+                pm.compose(v.set(part[0], part[1], part[2]), this.q0, s.set(part[3], part[4], part[5]));
                 parts.setMatrixAt(car.slot * MAX_PARTS + k, pm.premultiply(m));
             }
             for (let k = 0; k < WHEELS; k++) {
                 const wh = car.spec.wheels[k];
                 if (!wh) { wheels.setMatrixAt(car.slot * WHEELS + k, this.zero); continue; }
-                pm.compose(v.set(wh[0], .42, wh[1]), this.wheelQ, s.set(.84, .36, .84));
+                const ws = car.spec.wheel || DEFAULT_WHEEL;
+                pm.compose(v.set(wh[0], ws[0] / 2, wh[1]), this.wheelQ, s.set(ws[0], ws[1], ws[0]));
                 wheels.setMatrixAt(car.slot * WHEELS + k, pm.premultiply(m));
             }
         }

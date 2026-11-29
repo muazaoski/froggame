@@ -2233,7 +2233,11 @@ transition: opacity 0.3s ease;
             const status = document.getElementById('loading-status');
             if (status) status.textContent = 'Warming up the graphics... (quicker next time)';
             this.ensureAura();
-            const objs = [], mats = new Map();
+            const objs = [], mats = new Map(), white = new THREE.Color(0xffffff);
+            // An InstancedMesh drawn before it has per-instance colours is built
+            // without them, and colours set later never show (the highway cars
+            // went white). Give every one a white default first (no visual change).
+            this.scene.traverse(o => { if (o.isInstancedMesh && !o.instanceColor) { o.setColorAt(0, white); o.instanceColor.needsUpdate = true; } });
             this.scene.traverse(o => {
                 objs.push([o, o.visible, o.frustumCulled]);
                 o.visible = true; o.frustumCulled = false;

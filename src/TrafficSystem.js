@@ -33,10 +33,34 @@ const HONK_LINES = ['Come ON!', 'Move it!', 'Any day now!', 'Ugh, traffic...', '
 
 const LANE = 3.8;          // lane centre offset from road centre line
 const STOP_BACK = 9;       // lane segment ends this far before the crossing centre
-export const MAX_PARTS = 14, MAX_WHEELS = 6;
+export const MAX_PARTS = 26, MAX_WHEELS = 6;
 
 const GLASS = P.glass, LIGHT = 0xfff3b0, TAIL = 0xff4d4d, INK = P.ink, RIDER = 0x58c25a;
 const CAR_COLORS = [P.tomato, P.sky, P.teal, P.pink, P.white, P.grape, P.mint, P.cobalt, P.coral, 0x9ad7ff];
+
+// A kapchai (step-through bike) and its frog rider. The jacket and helmet
+// colours follow the bike's colour, so every rider looks a bit different.
+// (Malaysian riders often wear the jacket back to front against the wind.)
+const JACKETS = [0xe8503a, 0x2f6fd0, 0xf2c14e, 0x3a3a44, 0xf4f1ea, 0x8e44ad, 0x1f9e7a];
+const HELMETS = [0xffffff, 0xd94848, 0x222b4a, 0xf2c14e, 0x2f6fd0, 0xff8ac0];
+function kapchaiParts(c) {
+    const jacket = JACKETS[((c >>> 4) ^ c) % JACKETS.length], helmet = HELMETS[((c >>> 9) + c) % HELMETS.length];
+    const skin = RIDER, pants = 0x2f3a5a;
+    return [
+        // the bike: floorboard, leg shield, mudguard, rear body, seat, bars, lamps
+        [0, .42, 0, .3, .12, 1.02, INK], [0, .8, .52, .44, .64, .14, c], [0, .66, .7, .17, .06, .42, c],
+        [0, .8, -.42, .42, .36, .72, c], [0, 1.01, -.36, .36, .1, .7, INK], [0, 1.25, .5, .74, .05, .05, INK],
+        [0, 1.13, .6, .24, .17, .1, c], [0, 1.13, .66, .17, .11, .03, LIGHT], [0, .86, -.79, .2, .08, .04, TAIL],
+        // the rider: jacket, legs, arms to the bars, a frog head, half-shell helmet, big eyes
+        [0, 1.42, -.2, .46, .56, .36, jacket],
+        [-.13, 1.09, 0, .15, .14, .44, pants], [.13, 1.09, 0, .15, .14, .44, pants],
+        [-.13, .79, .2, .13, .42, .13, pants], [.13, .79, .2, .13, .42, .13, pants],
+        [-.25, 1.36, .17, .11, .11, .56, jacket], [.25, 1.36, .17, .11, .11, .56, jacket],
+        [0, 1.86, -.12, .48, .34, .44, skin], [0, 2.03, -.2, .52, .16, .38, helmet],
+        [-.13, 1.99, .1, .16, .16, .14, P.white], [.13, 1.99, .1, .16, .16, .14, P.white],
+        [-.13, 1.99, .17, .08, .09, .03, INK], [.13, 1.99, .17, .08, .09, .03, INK],
+    ];
+}
 
 // Local space: +z forward, y up, origin at road level centre.
 export const TYPES = {
@@ -76,15 +100,13 @@ export const TYPES = {
     },
     // Kapchai: the little step-through motorbikes that swarm Malaysian roads.
     kapchai: {
-        w: .8, l: 1.9, h: 1.85, cruise: [9, 15], weight: 4,
-        parts: c => [[0, .58, .05, .34, .3, 1.3, c], [0, .8, -.25, .36, .14, .75, INK], [0, .92, .55, .26, .42, .22, c], [0, 1.15, .62, .74, .06, .06, INK],
-            [0, .98, .7, .18, .14, .05, LIGHT], [0, .74, -.78, .16, .1, .05, TAIL],
-            [0, 1.3, -.18, .62, .55, .5, RIDER], [0, 1.7, -.12, .52, .32, .5, c], [-.14, 1.63, .14, .13, .12, .05, P.white], [.14, 1.63, .14, .13, .12, .05, P.white]],
+        w: .8, l: 1.9, h: 2.2, cruise: [9, 15], weight: 4, wheel: [.62, .16],
+        parts: c => kapchaiParts(c),
         wheels: [[0, .66], [0, -.66]],
     },
     // The roti man: a slow kapchai with a big bread box on the back.
     rotiman: {
-        w: .95, l: 2.1, h: 2.1, cruise: [5, 7], weight: 1, color: 0x3d9bf5,
+        w: .95, l: 2.1, h: 2.3, cruise: [5, 7], weight: 1, color: 0x3d9bf5, wheel: [.62, .16],
         parts: c => [...TYPES.kapchai.parts(c), [0, 1.28, -.78, .92, .72, .66, c], [0, 1.3, -.78, .94, .16, .68, P.sun], [0, 1.72, -.78, .6, .16, .3, 0xd9a25f]],
         wheels: [[0, .66], [0, -.66]],
     },
@@ -107,6 +129,7 @@ const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // N E S W (x, z)
 const _m = new THREE.Matrix4(), _part = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _t = new THREE.Vector3();
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _pitchE = new THREE.Euler();
+export const DEFAULT_WHEEL = [.84, .36]; // diameter, width
 const _wheelRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
 const _yAxis = new THREE.Vector3(0, 1, 0), _zAxis = new THREE.Vector3(0, 0, 1), _rockQ = new THREE.Quaternion();
 
@@ -1166,7 +1189,8 @@ export class TrafficSystem {
             for (let k = 0; k < MAX_WHEELS; k++) {
                 const w = wheels[k];
                 if (!w) { this.wheels.setMatrixAt(v.slot * MAX_WHEELS + k, _zero); continue; }
-                _part.compose(_t.set(w[0], .42, w[1]), _wheelRot, _s.set(.84, .36, .84));
+                const ws = v.spec.wheel || DEFAULT_WHEEL;
+                _part.compose(_t.set(w[0], ws[0] / 2, w[1]), _wheelRot, _s.set(ws[0], ws[1], ws[0]));
                 this.wheels.setMatrixAt(v.slot * MAX_WHEELS + k, _part.premultiply(_m));
             }
         }
