@@ -1,0 +1,14 @@
+{
+  "rate": 0.12,
+  "stations": [
+    { "name": "Hop Plaza", "x": 9, "z": 20.4 },
+    { "name": "Menara Berkembar", "x": 39.6, "z": -52 },
+    { "name": "Pekan Lama", "x": -9, "z": 140.4 },
+    { "name": "Katak City Mall", "x": -120, "z": 199.5 },
+    { "name": "Stadium Katak", "x": 318, "z": 104 },
+    { "name": "PPR Katak Jaya", "x": 159.6, "z": 128 },
+    { "name": "Bukit Katak", "x": -219.6, "z": -232 },
+    { "name": "Plaza Tol Katak", "x": -452, "z": -46 },
+    { "name": "Warung Kampung Hijau", "x": -522, "z": 84 }
+  ]
+}

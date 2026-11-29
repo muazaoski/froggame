@@ -469,8 +469,9 @@ export class Scooter {
         const eng = this.engineSound?.source;
         if (eng && this.engineSound.isPlaying) {
             const k = Math.min(1.25, Math.abs(this.velocity || 0) / Config.scooterSpeed), t = this.engineSound.context.currentTime;
-            eng.playbackRate.setTargetAtTime(.78 + k * .55, t, .1);
-            this.engineSound.gain.gain.setTargetAtTime((.16 + k * .16) * .5, t, .15);
+            const loud = this.rider?.isLocal && this.world?.deliveries?.effects?.exhaust; // Ekzos Racing: lower, louder, angrier
+            eng.playbackRate.setTargetAtTime((loud ? .66 : .78) + k * (loud ? .75 : .55) + (this.nos?.burst > 0 ? .25 : 0), t, .1);
+            this.engineSound.gain.gain.setTargetAtTime((.16 + k * .16) * (loud ? 1.1 : .5), t, .15);
         }
         // Parked on the garage turntable: the garage poses it.
         if (this.showroom) { this.velocity = 0; return; }
@@ -559,7 +560,7 @@ export class Scooter {
         if (surface !== null && this.body.position.y < surface - .25) {
             this.world?.showToast?.('Splash! Your scooter is in the water. Call another from your phone.');
             this.world?.audio?.playSpatial?.('splash_step', this.mesh.position.clone(), { volume: 1 });
-            this.wipeout(null, 2);
+            this.wipeout(null, 2, true);
             return;
         }
 
@@ -569,13 +570,24 @@ export class Scooter {
         const turn = !control ? 0 : input.keys.left ? 1 : (input.keys.right ? -1 : 0);
         const jump = control && input.keys.jump;
 
+        // Upgrades (garage): nitro, disc brakes, rain tyres, racing exhaust; the battery.
+        const fx = this.world?.deliveries?.effects || {}, battery = this.world?.battery;
+        const rain = this.world?.environment?.state?.rain || 0, wet = fx.tyres ? 0 : rain;
+        const nosOn = this.updateNitro(dt, fx, control && input.keys.dive, battery);
+        const flat = battery?.empty;
+        const boost = (fx.scooter || 1) * (fx.exhaust ? 1.06 : 1) * (nosOn ? 1.45 : 1) * (flat ? .25 : 1);
+        const push = nosOn ? 1 : forward; // nitro drives you on even off the throttle
+        const before = this.velocity;
         // Acceleration/Deceleration
-        if (forward !== 0) {
-            const boost = this.world?.deliveries?.effects?.scooter || 1; // Turbo Scooter upgrade
-            this.velocity += forward * Config.scooterAcceleration * boost * dt;
-            this.velocity = THREE.MathUtils.clamp(this.velocity, -Config.scooterSpeed * 0.5, Config.scooterSpeed * boost);
-            // Flood water: the scooter crawls (a swimming frog is faster).
-            if ((this.world?.flood?.depthAt(this.mesh.position.x, this.mesh.position.z) || 0) > .3) this.velocity = THREE.MathUtils.clamp(this.velocity, -2, Config.scooterSpeed * .3);
+        if (push !== 0) {
+            const braking = Math.sign(push) !== Math.sign(this.velocity) && Math.abs(this.velocity) > .3;
+            const rate = braking ? Config.scooterAcceleration * [1, 2.2, 3][fx.brakes || 0] * (1 - .4 * wet) : Config.scooterAcceleration * (fx.scooter || 1) * (nosOn ? 2.6 : 1);
+            this.velocity += push * rate * dt;
+            const top = Config.scooterSpeed * boost;
+            if (this.velocity > top) this.velocity = Math.max(top, before - 7 * dt); // after a nitro burst: ease back down
+            this.velocity = Math.max(-Config.scooterSpeed * 0.5, this.velocity);
+            // Flood water: the scooter crawls (a swimming frog is faster); rain tyres push through.
+            if ((this.world?.flood?.depthAt(this.mesh.position.x, this.mesh.position.z) || 0) > .3) this.velocity = THREE.MathUtils.clamp(this.velocity, -2, Config.scooterSpeed * (fx.tyres ? .65 : .3));
         } else {
             // Decelerate
             if (Math.abs(this.velocity) > 0.1) {
@@ -585,10 +597,14 @@ export class Scooter {
             }
         }
 
-        // Steering (only when moving)
+        // Battery: what you ride comes off the charge (nitro x3, the exhaust a bit more).
+        battery?.drain(Math.abs(this.velocity) * dt, (nosOn ? 3 : 1) * (fx.exhaust ? 1.1 : 1));
+        if (fx.exhaust) this.exhaustEffects(dt);
+
+        // Steering (only when moving); worn tyres slip in the rain
         if (Math.abs(this.velocity) > 0.5) {
             const turnDir = this.velocity > 0 ? 1 : -1;
-            this.facingAngle += turn * Config.scooterTurnSpeed * dt * turnDir;
+            this.facingAngle += turn * Config.scooterTurnSpeed * dt * turnDir * (1 - .3 * wet);
         }
 
         // Store current steering for leg animation
@@ -751,8 +767,74 @@ export class Scooter {
         if (vn > 7 && this.rider) this.rider.hurt?.((vn - 7) * 2.2, 'crash');
     }
 
+    // Nitro (garage upgrade): a full charge gives a burst; it refills after.
+    // Returns whether it's burning right now.
+    updateNitro(dt, fx, pressed, battery) {
+        const lvl = fx.nitro || 0;
+        this.nos ||= { charge: 1, burst: 0 };
+        const n = this.nos;
+        if (!lvl) { n.burst = 0; this.nitroFlame(false, dt); return false; }
+        const dur = [0, 2, 2.6, 3.2][lvl], refill = [0, 15, 12, 9][lvl];
+        if (n.burst > 0) { n.burst -= dt; n.charge = Math.max(0, n.burst / dur); }
+        else n.charge = Math.min(1, n.charge + dt / refill);
+        if (pressed && n.burst <= 0 && n.charge >= 1 && !battery?.empty) {
+            n.burst = dur;
+            this.audio?.playSpatial?.('car_by', this.mesh.position, { volume: 1.1, playbackRate: 1.5 });
+            this.world?.triggerScreenShake?.(.1, .25);
+        }
+        const on = n.burst > 0;
+        this.nitroFlame(on, dt);
+        return on;
+    }
+    // Blue flames out of the exhaust while it burns.
+    nitroFlame(on, dt) {
+        if (!this.flame && on && this.mesh) {
+            const g = this.flame = new THREE.Group();
+            const outer = new THREE.MeshBasicNodeMaterial({ color: 0x3aa8ff }), inner = new THREE.MeshBasicNodeMaterial({ color: 0xe8fbff });
+            for (const [mat, r, l] of [[outer, .16, .9], [inner, .08, .55]]) {
+                const cone = new THREE.Mesh(new THREE.ConeGeometry(r, l, 8).rotateX(-Math.PI / 2).translate(0, 0, -l / 2), mat);
+                cone.raycast = () => {}; g.add(cone);
+            }
+            g.position.set(.22, .32, -.78);
+            this.mesh.add(g);
+        }
+        if (!this.flame) return;
+        this.flame.visible = on;
+        if (on) this.flame.scale.set(1, 1, .8 + Math.random() * .6);
+    }
+    // Ekzos Racing: frogs nearby jump out of the way; a cop nearby may take an interest.
+    exhaustEffects(dt) {
+        this.exhaustIn = (this.exhaustIn || 0) - dt;
+        if (this.exhaustIn > 0 || Math.abs(this.velocity) < 6) return;
+        this.exhaustIn = .6;
+        const w = this.world, pos = this.mesh.position, npcs = w?.npcs;
+        npcs?.emitEvent?.({ type: 'panic', position: pos.clone(), severity: 0, radius: 7, priority: 0 });
+        if (Math.abs(this.velocity) < 12 || performance.now() < (this.noticedAt || 0)) return;
+        const near = (npcs?.cops || []).some(c => c.active && c.body.position.distanceTo(pos) < 25)
+            || (w?.traffic?.vehicles || []).some(v => v.active && v.type === 'police' && Math.hypot(v.pos.x - pos.x, v.pos.z - pos.z) < 35);
+        if (near) {
+            this.noticedAt = performance.now() + 45000;
+            w.wanted?.report?.('exhaust-' + Date.now(), 1);
+            w.showToast?.('🚓 Ekzos bising! The police noticed you.');
+        }
+    }
+    // Crash Guard (garage upgrade): bars that take a hit that would have
+    // thrown you off. Returns true if it saved you.
+    guardSaves(strength, n) {
+        const lvl = this.world?.deliveries?.effects?.guard || 0;
+        if (!lvl || !this.rider || strength > [0, 14, 21, 30][lvl]) return false;
+        this.velocity *= .3; this.stun = Math.max(this.stun, .55);
+        if (n) this.push.set(n.x * 5, 0, n.z * 5);
+        this.kickWobble(-.08, (Math.random() - .5) * .3);
+        this.particles?.spawnPunchImpact?.(this.mesh.position.clone(), new THREE.Vector3(0, 1, 0));
+        this.audio?.playSpatial?.('crash', this.mesh.position, { volume: .7 });
+        if (performance.now() > (this.guardToastAt || 0)) { this.guardToastAt = performance.now() + 6000; this.world?.showToast?.('🛡️ Crash Guard saved you!'); }
+        return true;
+    }
+
     // Too hard: the rider goes over the handlebars and the scooter cartwheels.
-    wipeout(n, strength) {
+    wipeout(n, strength, force = false) {
+        if (!force && this.guardSaves(strength, n)) return;
         const frog = this.rider;
         const fwd = new THREE.Vector3(Math.sin(this.facingAngle), 0, Math.cos(this.facingAngle));
         const speed = Math.max(Math.abs(this.velocity), strength);

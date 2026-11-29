@@ -21,6 +21,12 @@ const SHOP = {
     divider: { name: 'Insulated Divider', icon: '🧊', desc: 'Your dividers block heat: hot and cold can sit either side. Comes with one divider.', prices: [220] },
     vest:    { name: 'Hi-Vis Vest',   icon: '🦺', desc: 'Reflective vest: drivers spot you twice as far away at night and in storms.', prices: [180] },
     legs:    { name: 'Spring Legs',   icon: '🦵', desc: 'Jump higher: +10% per level.', prices: [200, 600] },
+    nitro:   { name: 'Nitro (NOS)',   icon: '🔥', desc: 'Shift while riding: a burst of speed. Longer burst, quicker refill per level. Drinks battery.', prices: [250, 600, 1200] },
+    brakes:  { name: 'Brek Cakera',   icon: '🛑', desc: 'Disc brakes: stop much faster, and hard braking jolts the food less.', prices: [120, 320] },
+    tyres:   { name: 'Tayar Hujan',   icon: '🌧️', desc: 'Rain tyres: full grip and braking in the wet, and you push through floods.', prices: [150] },
+    exhaust: { name: 'Ekzos Racing',  icon: '📢', desc: 'Loud racing exhaust: +6% top speed, frogs jump out of your way. Police hear you coming.', prices: [220] },
+    guard:   { name: 'Crash Guard',   icon: '🛡️', desc: 'Crash bars: shrug off bumps that would throw you off. Stronger per level.', prices: [180, 450, 900] },
+    battery: { name: 'Bateri Besar',  icon: '🔋', desc: 'Bigger battery: +40% range per level.', prices: [160, 400, 900] },
     charm:   { name: 'Lucky Charm',   icon: '🍀', desc: '+20% tips on every delivery.', prices: [300] },
     // Garage parts for your personal scooter (bought and fitted in the garage).
     p_lights:  { name: 'Headlight',     icon: '🔦', desc: 'A real headlight, in the colour you pick.', prices: [90], part: true },
@@ -102,6 +108,8 @@ const MAX_SPEED = 45;           // faster than any legal way of moving (scooter,
 
 // Getting busted: fine by wanted stars (index = stars).
 const POLICE_FINES = [0, 5, 10, 18, 28, 40];
+// Charging stations (shared with the client): price per % of battery.
+const STATIONS = require('./stations.json');
 const SPECIAL_PAY = { durian: 10, crab: 7, goldfish: 7 };
 const MAX_DEBT = 100;             // unpaid fines / bills can take you down to -$100
 // Dying: Hop General's bill is $8 plus 10% of the cash you have, at most $50.
@@ -298,6 +306,26 @@ function attach(io, db, { auth, players }) {
             reply({ ok: true, item: itemId, level: w.upgrades[itemId] || 0, price });
             socket.emit('econ:state', state(s));
             if (itemId === 'vest' || item.part) shareLook(s);
+        });
+
+        // Stesen Cas: pay for the battery % that went in, at the station.
+        socket.on('econ:charge', (d, cb) => {
+            const s = session(), p = players[socket.id], reply = typeof cb === 'function' ? cb : () => {};
+            if (!s || !p || !d) return reply({ ok: false, error: 'Not signed in' });
+            const st = STATIONS.stations[d.station | 0], pct = Math.round(Number(d.pct));
+            if (!st || !Number.isFinite(pct) || pct < 1 || pct > 100) return reply({ ok: false, error: 'Bad charge' });
+            if (Math.hypot(p.x - st.x, p.z - st.z) > 9) return reply({ ok: false, error: 'Not at the station' });
+            const now = Date.now();
+            if (now - (s.lastCharge || 0) < 1500) return reply({ ok: false, error: 'Too fast' });
+            const cost = Math.ceil(pct * STATIONS.rate);
+            const w = load(s);
+            if (w.money < cost) return reply({ ok: false, error: 'Not enough cash' });
+            s.lastCharge = now;
+            w.money -= cost;
+            save(s, w);
+            q.log.run(s.owner, s.userId, -cost, `Stesen Cas · ${st.name} (${pct}%)`, 'purchase');
+            reply({ ok: true, cost });
+            socket.emit('econ:state', state(s));
         });
 
         // UNIHOP: buy an item into your closet (once), then wear what you own.

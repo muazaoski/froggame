@@ -173,6 +173,7 @@ export class Deliveries {
             suspension: [1, .7, .5, .35][u.suspension || 0],     // softer jolts
             wrap: [1, .65, .35][u.wrap || 0],                    // Bubble Wrap: less damage per hit
             cupholder: !!u.cupholder, divider: !!u.divider, drybag: !!u.drybag,
+            nitro: u.nitro || 0, brakes: u.brakes || 0, tyres: !!u.tyres, exhaust: !!u.exhaust, guard: u.guard || 0, battery: u.battery || 0,
             pockets: Math.max(u.pockets || 0, u.divider ? 1 : 0),   // movable bag dividers
         };
     }
@@ -295,7 +296,9 @@ export class Deliveries {
             let ax = (v.x - prev.x) / h, ay = (v.y - prev.y) / h, az = (v.z - prev.z) / h;
             if (Math.hypot(v.x - prev.x, v.y - prev.y, v.z - prev.z) > 60) ax = ay = az = 0; // teleport/respawn, not a bump
             this._prevVel = { x: v.x, y: v.y, z: v.z };
-            const fa = (frog.isRidingScooter && frog.currentScooter ? frog.currentScooter.facingAngle : frog.facingAngle) || 0, fwd = ax * Math.sin(fa) + az * Math.cos(fa);
+            const fa = (frog.isRidingScooter && frog.currentScooter ? frog.currentScooter.facingAngle : frog.facingAngle) || 0;
+            let fwd = ax * Math.sin(fa) + az * Math.cos(fa);
+            if (fwd < 0 && frog.isRidingScooter) fwd *= [1, .6, .4][this.upgrades?.brakes || 0]; // disc brakes: smooth stops
             const sm = this._acc ||= { fwd: 0, up: 0 };
             sm.fwd += (fwd - sm.fwd) * .5; sm.up += (ay - sm.up) * .5; // light smoothing
             this.bag.step(dt, sm, kick);

@@ -170,6 +170,7 @@ export class MapView {
             if (city?.cemetery) pin(city.cemetery.cx, city.cemetery.cz, '#5a6b52', '🪦', 'Tanah Perkuburan');
             pin(30, 60, w.market?.open ? '#ff8a3d' : '#9a8f80', '🏮', w.market?.open ? 'Pasar Malam (open!)' : 'Pasar Malam (nights)');
             for (const r of (city?.restaurants || []).filter(r => r.kampung)) pin(r.door.x, r.door.z, '#23b5a5', '🍛', r.address.split(',')[0]);
+            for (const s of w.battery?.stations || []) pin(s.x, s.z, '#1f9e5b', '⚡', 'Stesen Cas');
         }
         // other frogs, and cops if you're wanted
         if (this.filters.frogs) {

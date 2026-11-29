@@ -2625,9 +2625,10 @@ export class Frog {
         const now = performance.now();
         if (now < (this.vehicleHitUntil || 0)) return false;
         this.vehicleHitUntil = now + 650;
+        const scooter = this.isRidingScooter ? this.currentScooter : null;
+        if (scooter?.guardSaves?.(impactSpeed * 1.4, normal)) { this.hurt(4 + impactSpeed * 1.2, 'vehicle'); return true; } // Crash Guard took it
         this.hurt(12 + impactSpeed * 4.2, 'vehicle');
         if (this.isDead) return true;
-        const scooter = this.isRidingScooter ? this.currentScooter : null;
         if (scooter) {
             scooter.dismount();
             // The scooter gets ploughed away too.

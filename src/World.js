@@ -55,6 +55,7 @@ import { InstanceIndex } from './InstanceIndex.js';
 import { HelmetThrows } from './HelmetThrow.js';
 import { NightRoads } from './NightRoads.js';
 import { Speedometer } from './Speedometer.js';
+import { Battery } from './Battery.js';
 import { Wildlife } from './Wildlife.js';
 import { RouteTraffic } from './RouteTraffic.js';
 import { CemeteryNight } from './CemeteryNight.js';
@@ -231,6 +232,7 @@ export class World {
         this.helmets = new HelmetThrows(this);
         this.nightRoads = new NightRoads(this);
         this.speedo = new Speedometer(this);
+        this.battery = new Battery(this);
         this.market = new Market(this);
         this.waypointMarker = new Waypoint(this);
         this.lrt = new LrtTrain(this);
@@ -1462,6 +1464,7 @@ transform - origin: right center;
         this.flood?.update(dt);
         this.helmets?.update(dt);
         this.nightRoads?.update(dt);
+        this.battery?.update(dt);
         this.speedo?.update(dt);
         this.market?.update(dt);
         this.waypointMarker?.update();
@@ -1584,7 +1587,9 @@ transform - origin: right center;
         if (input && input.consumeDismount && input.consumeDismount()) {
             if (this.localFrog && this.localFrog.isRidingScooter) {
                 // Dismount
-                if (this.localFrog.currentScooter) {
+                const ridingIt = (this.interactables || []).find(it => it.riding && it.test(this.localFrog?.body?.position));
+                if (ridingIt) ridingIt.act(); // e.g. charge at a Stesen Cas without getting off
+                else if (this.localFrog.currentScooter) {
                     this.localFrog.currentScooter.dismount();
                     this.showToast("Dismounted! 🐸");
                 }

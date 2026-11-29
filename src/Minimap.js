@@ -4,6 +4,7 @@
 // around the player, rotated, and draw traffic, cops, other frogs and you on
 // top. The rim flashes red/blue while you're wanted.
 import { CITY } from './CityGenerator.js';
+import STATIONS from '../server/stations.json';
 import { blockLevel, LEMBAH, BUKIT, RIVER, inRiver, LANDMARKS, landmarkRect, landmarkAt } from './CityTerrain.js';
 
 const PX = 1.5;                 // offscreen pixels per world unit
@@ -183,6 +184,12 @@ export class Minimap {
         if (lrt) {
             g.beginPath(); g.moveTo(lrt.x, lrt.z0); g.lineTo(lrt.x, lrt.z1); g.strokeStyle = INK; g.lineWidth = 7; g.stroke(); g.strokeStyle = '#2c4fa3'; g.lineWidth = 4.5; g.stroke();
             for (const s of lrt.stations) { g.fillStyle = '#fff'; g.fillRect(lrt.x - 6, s.z - 9, 12, 18); g.strokeStyle = '#2c4fa3'; g.lineWidth = 2; g.strokeRect(lrt.x - 6, s.z - 9, 12, 18); }
+        }
+        // Stesen Cas (Battery.js): green squares with a yellow bolt.
+        for (const s of STATIONS.stations) {
+            g.fillStyle = '#1f9e5b'; g.fillRect(s.x - 5, s.z - 5, 10, 10); g.lineWidth = 1.4; g.strokeStyle = INK; g.strokeRect(s.x - 5, s.z - 5, 10, 10);
+            g.beginPath(); g.moveTo(s.x + 1.2, s.z - 3.8); g.lineTo(s.x - 2.2, s.z + .6); g.lineTo(s.x + .2, s.z + .6); g.lineTo(s.x - 1.2, s.z + 3.8); g.lineTo(s.x + 2.2, s.z - .6); g.lineTo(s.x - .2, s.z - .6); g.closePath();
+            g.fillStyle = '#ffd23a'; g.fill();
         }
         return c;
     }

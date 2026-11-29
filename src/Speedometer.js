@@ -131,6 +131,11 @@ export function drawSpeedo(g, skin, kmh, o = {}) {
     if (reverse && skin !== 'digital') { g.fillStyle = '#ff7a1a'; g.font = '900 14px Outfit, Arial'; g.textAlign = 'center'; g.fillText('R', 0, -56); }
     if (skin !== 'digital') { g.fillStyle = skin === 'retro' || skin === 'classic' ? '#555' : '#bbb'; g.font = '700 10px Outfit, Arial'; g.textAlign = 'center'; g.fillText(`${trip.toFixed(1)} km`, 0, 70); }
 }
+function bar(g, x, y, w, h, k, color, label) {
+    g.fillStyle = 'rgba(21,19,28,.8)'; roundRect(g, x - 2, y - 2, w + 4, h + 4, (h + 4) / 2); g.fill();
+    g.fillStyle = color; if (k > 0) { roundRect(g, x, y, Math.max(h, w * Math.min(1, k)), h, h / 2); g.fill(); }
+    g.fillStyle = '#fff'; g.font = `800 ${h >= 16 ? 14 : 11}px Outfit, Arial`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, x + w / 2, y + h / 2 + .5);
+}
 function disc(g, r, fill, x = 0, y = 0) { g.fillStyle = fill; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
@@ -140,7 +145,7 @@ export class Speedometer {
         this.kmh = 0; this.trip = 0; this.t = 0; this.shown = false; this.drawIn = 0;
         if (typeof document === 'undefined') return;
         const c = this.canvas = document.createElement('canvas');
-        c.id = 'speedo'; c.width = 220; c.height = 220; c.setAttribute('aria-hidden', 'true');
+        c.id = 'speedo'; c.width = 220; c.height = 266; c.setAttribute('aria-hidden', 'true');
         document.body.appendChild(c);
         this.g = c.getContext('2d');
     }
@@ -158,7 +163,11 @@ export class Speedometer {
         if (this.drawIn > 0) return;
         this.drawIn = 1 / 30; // 30 fps is plenty for a dial
         const top = (w.deliveries?.effects?.scooter || 1) * 18 * 3.6;
-        const g = this.g; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 220, 220); g.translate(110, 114);
+        const g = this.g; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 220, 266); g.translate(110, 114);
         drawSpeedo(g, sc.look?.speedo && SPEEDOS[sc.look.speedo] ? sc.look.speedo : 'classic', this.kmh, { t: this.t, trip: this.trip, reverse: v < -.3, top });
+        // battery, and nitro if fitted
+        const bat = w.battery?.pct ?? 100, nos = w.deliveries?.effects?.nitro ? sc.nos : null;
+        bar(g, -92, 112, 184, 19, bat / 100, bat < 15 ? (Math.floor(this.t * 3) % 2 ? '#ff3b3b' : '#7a1a1a') : bat < 35 ? '#ffb020' : '#36d17a', `🔋 ${Math.round(bat)}%${w.battery?.charging ? ' ⚡' : ''}`);
+        if (nos) bar(g, -92, 137, 184, 13, nos.charge, nos.burst > 0 ? '#9be8ff' : nos.charge >= 1 ? '#3aa8ff' : '#2b5a8a', nos.burst > 0 ? 'NOS!' : nos.charge >= 1 ? 'NOS · Shift' : 'NOS');
     }
 }
