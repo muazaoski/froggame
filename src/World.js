@@ -451,11 +451,14 @@ this.ppUniforms = {
             }
         };
 
-        this.loadingManager.onLoad = () => {
+        // The screen stays up until the model files are in AND the GPU has
+        // built the city's shaders (warmUpGPU), or 25 s at the most.
+        this.warmedUp = new Promise(res => { this._warmed = res; });
+        this.loadingManager.onLoad = async () => {
             console.log('Loading complete!');
             if (loadingStatus) loadingStatus.textContent = 'Painting the city...';
+            await Promise.race([this.warmedUp, new Promise(res => setTimeout(res, 25000))]);
 
-            // Give a tiny moment for instancing to happen if needed
             setTimeout(() => {
                 if (loadingScreen) {
                     loadingScreen.classList.add('fade-out');
@@ -2213,6 +2216,62 @@ transition: opacity 0.3s ease;
         animatePreview();
     }
 
+    ensureAura() {
+        if (this.localAura) return;
+        this.localAura = new THREE.PointLight(Config.auraColor, 0, Config.auraDistance);
+        this.localAura.position.set(0, -50, 0);
+        this.scene.add(this.localAura);
+    }
+
+    // Behind the loading screen: draw everything once (every city chunk, the
+    // rooms off the map, night-only materials, shadows) so the GPU builds
+    // every shader pipeline and uploads every buffer now, instead of the
+    // first time each thing comes into view (a hitch every new area).
+    async warmUpGPU() {
+        try {
+            if (!this.renderer || !this.rendererReady) return;
+            const status = document.getElementById('loading-status');
+            if (status) status.textContent = 'Warming up the graphics... (quicker next time)';
+            this.ensureAura();
+            const objs = [], mats = new Map();
+            this.scene.traverse(o => {
+                objs.push([o, o.visible, o.frustumCulled]);
+                o.visible = true; o.frustumCulled = false;
+                const list = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+                for (const m of list) if (!mats.has(m)) { mats.set(m, m.visible); m.visible = true; }
+            });
+            const started = performance.now();
+            try {
+                const device = this.renderer.backend?.device;
+                // Compile in parallel, off the main thread (createRenderPipelineAsync),
+                // for the target the scene really renders into (the post-processing pass).
+                const target = this.scenePass?.renderTarget || null, keep = this.renderer.getRenderTarget();
+                if (target) { // the pass sizes its target on its first render; it isn't rendered yet
+                    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+                    target.setSize(size.x, size.y);
+                }
+                if (this.renderer.compileAsync) {
+                    // (not the water: its depth-based shader copies the depth buffer,
+                    // which isn't valid outside a real frame; the frame below builds it)
+                    const water = this.waterMeshes || [];
+                    for (const m of water) m.visible = false;
+                    this.renderer.setRenderTarget(target);
+                    try { await this.renderer.compileAsync(this.scene, this.camera); }
+                    finally { this.renderer.setRenderTarget(keep); for (const m of water) m.visible = true; }
+                }
+                this._warmCompiled = Math.round(performance.now() - started);
+                // Then one real frame: the shadow pass and anything compileAsync missed.
+                if (this.postProcessing) this.postProcessing.render(); else this.renderer.render(this.scene, this.camera);
+                if (device) await device.queue.onSubmittedWorkDone();
+            } finally {
+                for (const [o, v, f] of objs) { o.visible = v; o.frustumCulled = f; }
+                for (const [m, v] of mats) m.visible = v;
+            }
+            console.log(`🔥 GPU warm-up: ${objs.length} objects, ${mats.size} materials: compiled in ${this._warmCompiled} ms, done in ${Math.round(performance.now() - started)} ms`);
+        } catch (e) { console.warn('GPU warm-up skipped', e); }
+        finally { this._warmed?.(); }
+    }
+
     updateLocalFrogAura() {
         if (!this.localFrog || !this.localFrog.mesh) return;
 
@@ -2220,17 +2279,13 @@ transition: opacity 0.3s ease;
         this._auraUpdateFrame = (this._auraUpdateFrame || 0) + 1;
         if (this._auraUpdateFrame % 4 !== 0) return;
 
-        // Create aura light if it doesn't exist
-        if (!this.localAura) {
-            this.localAura = new THREE.PointLight(Config.auraColor, Config.auraIntensity, Config.auraDistance);
-            this.scene.add(this.localAura);
-        }
+        this.ensureAura();
 
-        // Only show aura if frog is not dead
+        // Dimmed while dead, never hidden: adding, removing or hiding a light
+        // changes the light set, and WebGPU then rebuilds every lit shader.
         if (this.localFrog.isDead) {
-            this.localAura.visible = false;
+            this.localAura.intensity = 0;
         } else {
-            this.localAura.visible = true;
             // Update position to follow frog (slightly above)
             this.localAura.position.copy(this.localFrog.mesh.position);
             this.localAura.position.y += 0.5;

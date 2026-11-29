@@ -118,6 +118,42 @@ export function buildCountryside(city) {
     city.group.add(ground); city.groundMeshes.push(ground);
     const data = [];
     for (let i = 0; i <= NX; i++) { const row = []; for (let j = 0; j <= NZ; j++) row.push(heightAt(LAND.x0 + i * ES, LAND.z1 - j * ES)); data.push(row); }
+    // Raycasts (the tongue, the camera, the cursor) march along the ray over
+    // this height grid instead of testing all ~53,000 triangles: three.js's
+    // default took ~10 ms per ray here, several rays a frame in the kampung.
+    const gridH = (x, z) => {
+        const fi = (x - LAND.x0) / ES, fj = (LAND.z1 - z) / ES;
+        const i = Math.max(0, Math.min(NX - 1, Math.floor(fi))), j = Math.max(0, Math.min(NZ - 1, Math.floor(fj)));
+        const u = Math.min(1, Math.max(0, fi - i)), v = Math.min(1, Math.max(0, fj - j));
+        return (data[i][j] * (1 - u) + data[i + 1][j] * u) * (1 - v) + (data[i][j + 1] * (1 - u) + data[i + 1][j + 1] * u) * v;
+    };
+    let maxH = 0; for (const row of data) for (const h of row) maxH = Math.max(maxH, h);
+    ground.raycast = function (raycaster, intersects) {
+        const o = raycaster.ray.origin, d = raycaster.ray.direction;
+        let t0 = raycaster.near, t1 = Math.min(raycaster.far, 3000);
+        for (const [oa, da, lo, hi] of [[o.x, d.x, LAND.x0, LAND.x1], [o.z, d.z, LAND.z0, LAND.z1], [o.y, d.y, -60, maxH + .5]]) {
+            if (Math.abs(da) < 1e-9) { if (oa < lo || oa > hi) return; continue; }
+            let a = (lo - oa) / da, b = (hi - oa) / da; if (a > b) [a, b] = [b, a];
+            t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+            if (t0 > t1) return;
+        }
+        const above = t => o.y + d.y * t - gridH(o.x + d.x * t, o.z + d.z * t);
+        let ta = t0;
+        if (above(ta) < 0) return; // starting underground
+        for (let t = t0 + 1; ; t += 1) {
+            const tb = Math.min(t, t1);
+            if (above(tb) <= 0) {
+                let lo = ta, hi = tb;
+                for (let k = 0; k < 12; k++) { const m = (lo + hi) / 2; if (above(m) > 0) lo = m; else hi = m; }
+                const point = new THREE.Vector3().copy(d).multiplyScalar(hi).add(o), e = .5;
+                const normal = new THREE.Vector3(gridH(point.x - e, point.z) - gridH(point.x + e, point.z), 2 * e, gridH(point.x, point.z - e) - gridH(point.x, point.z + e)).normalize();
+                intersects.push({ distance: hi, point, object: this, face: { a: 0, b: 0, c: 0, normal, materialIndex: 0 }, faceIndex: 0 });
+                return;
+            }
+            if (tb >= t1) return;
+            ta = tb;
+        }
+    };
     const field = new CANNON.Body({ mass: 0, material: city.physics.groundMaterial, collisionFilterGroup: city.physics.FILTER_TERRAIN });
     field.addShape(new CANNON.Heightfield(data, { elementSize: ES }));
     field.quaternion.setFromEuler(-Math.PI / 2, 0, 0);   // cannon's heights point along local z

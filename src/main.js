@@ -2177,6 +2177,9 @@ function setupPoseEditor(frog) {
         window.world = world;
         window.game = { world, input, network, get isAuthenticated() { return isAuthenticated; } };
 
+        // Build every shader and upload every buffer behind the loading screen.
+        await world.warmUpGPU();
+
         gameReady = true;
         console.log('🐸 Frog Game initialized with WebGPU!');
 
