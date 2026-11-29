@@ -287,6 +287,8 @@ export class Minimap {
         if (uh) dot(uh.x, uh.z, 4.2, '#e8202a');
         // Pasar malam (when it's on): a string of warm dots down the closed street.
         if (this.world.market?.open) for (let z = 40; z <= 80; z += 8) dot(30, z, 2.6, blink ? '#ffd23f' : '#ff8a3d');
+        const rb = this.world.nightRoads?.roadblock;
+        if (rb) dot(rb.x, rb.z, 5, blink ? '#2b5bff' : '#ff2b2b');
         for (const other of Object.values(this.world.frogs || {})) {
             if (other === frog || !other?.mesh || other.awayInGarage) continue;
             dot(other.mesh.position.x, other.mesh.position.z, 3.4, '#ffd23f');

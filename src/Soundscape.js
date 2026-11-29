@@ -147,7 +147,7 @@ export class Soundscape {
         if (!inside && under === 1) {
             this.spotIn -= .15;
             if (this.spotIn <= 0) {
-                this.spotIn = (night > .5 ? 14 : 6) + Math.random() * 10;
+                this.spotIn = this.world.nightRoads?.rush ? 1.5 + Math.random() * 3 : (night > .5 ? 14 : 6) + Math.random() * 10;
                 const r = Math.random(), quiet = 1 - .5 * night;
                 if (r < .4) this.spot('far_honk', .1 * quiet);
                 else if (r < .6) this.spot('far_horn', .08 * quiet, { rate: .8 + Math.random() * .2 });

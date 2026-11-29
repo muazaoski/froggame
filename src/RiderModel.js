@@ -17,6 +17,11 @@ const SEAT = new THREE.Matrix4().compose(
     new THREE.Vector3(0, 1.44, 0),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(.12, 0, 0)),
     new THREE.Vector3(.62, .62, .62));
+// The mat rempit "Superman": lying flat along the seat, chin over the bars.
+export const SUPERMAN = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, 1.22, -.32),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(1.25, 0, 0)),
+    new THREE.Vector3(.62, .62, .62));
 // The bike's handlebar grips (bike frame; TrafficSystem's kapchaiParts draws the bar there).
 export const GRIPS = { x: .34, y: 1.25, z: .36 };
 
@@ -169,9 +174,9 @@ export class RiderInstances {
     }
     // Put rider `slot` on a bike whose world matrix is `bike`, wearing helmet
     // `helmet` ({ style, color, accent }) or bare-headed if null (thrown it).
-    set(slot, bike, color, helmet = null) {
+    set(slot, bike, color, helmet = null, pose = SEAT) {
         if (!this.ensure()) return;
-        this.m.multiplyMatrices(bike, SEAT);
+        this.m.multiplyMatrices(bike, pose);
         this.skin.setMatrixAt(slot, this.m); this.eyes.setMatrixAt(slot, this.m);
         const style = helmet ? helmet.style : -1, prev = this.slotStyle[slot];
         if (prev >= 0 && prev !== style) { this.helmets[prev].shell.setMatrixAt(slot, this.zero); this.helmets[prev].accent.setMatrixAt(slot, this.zero); }

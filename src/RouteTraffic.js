@@ -9,11 +9,12 @@
 import * as THREE from 'three/webgpu';
 import { toonMaterial, PALETTE as P } from './ToonStyle.js';
 import { TYPES, MAX_PARTS, DEFAULT_WHEEL } from './TrafficSystem.js';
-import { RiderInstances, RIDER_COLORS, randomHelmet } from './RiderModel.js';
+import { RiderInstances, RIDER_COLORS, randomHelmet, SUPERMAN } from './RiderModel.js';
 import { HIGHWAY, ROADS } from './Countryside.js';
 import { FLYOVER, offsetLine } from './Elevated.js';
 
-const MAX = 22, WHEELS = 6;
+const MAX = 36, WHEELS = 6, CAP = 22, RUSH_CAP = 34; // slots; cars on the road normally / in the rush
+const REMPIT_COLORS = [0x9bff3a, 0xff3ad1, 0x2ef2ff, 0x1b1b1f, 0xffffff, 0xff7a1a, 0xffe14d];
 const COLORS = [P.tomato, P.sky, P.teal, P.white, P.grape, P.mint, P.cobalt, 0x9ad7ff, 0xc0c4cc, 0x2a2a30];
 const rnd = (a, b) => a + Math.random() * (b - a);
 
@@ -47,8 +48,9 @@ export class RouteTraffic {
             for (const tail of [north, south]) {
                 const out = sideOffset(tail, 1.3).slice(1), back = sideOffset([...tail].reverse(), 1.3).slice(0, -1);
                 const speed = lane < 4 ? 26 : 22;
-                this.routes.push(makeRoute([...outOfTown, [x1 - 2, Z - lane, 0], ...out], speed, hwTypes, 3));
-                this.routes.push(makeRoute([...back, [x1 - 2, Z + lane, 0], ...intoTown], speed, hwTypes, 3));
+                for (const r of [makeRoute([...outOfTown, [x1 - 2, Z - lane, 0], ...out], speed, hwTypes, 3), makeRoute([...back, [x1 - 2, Z + lane, 0], ...intoTown], speed, hwTypes, 3)]) {
+                    r.e99 = true; r.lane = lane; this.routes.push(r);
+                }
             }
         }
         // Kampung roads, both directions, keeping to the right.
@@ -102,7 +104,8 @@ export class RouteTraffic {
         if (!show) { if (this.cars.length) this.clear(); return; }
         // Keep the roads busy around you: spawn out of sight, recycle far away.
         this.spawnIn -= dt;
-        if (this.spawnIn <= 0 && this.cars.length < MAX) { this.spawnIn = .35; this.spawn(p); }
+        const rush = w.nightRoads?.rush;
+        if (this.spawnIn <= 0 && this.cars.length < (rush ? RUSH_CAP : CAP)) { this.spawnIn = rush ? .15 : .35; this.spawn(p); }
         for (const car of this.cars) this.drive(car, dt, p, frog);
         this.cars = this.cars.filter(c => !c.done);
         this.draw();
@@ -123,18 +126,89 @@ export class RouteTraffic {
             if (slot < 0) return;
             this.cars.push({ route, s, speed: route.speed * rnd(.8, 1.05), cruise: route.speed * rnd(.85, 1.1), type, spec, parts: spec.parts(color), color, slot, pos, honkAt: 0, done: false,
                 riderColor: RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)], helmet: randomHelmet() });
-            const car = this.cars[this.cars.length - 1];
-            car.parts.forEach((part, i) => this.parts.setColorAt(slot * MAX_PARTS + i, this.c.setHex(part[6])));
-            for (let i = 0; i < WHEELS; i++) this.wheels.setColorAt(slot * WHEELS + i, this.c.setHex(0x22222a));
-            this.parts.instanceColor.needsUpdate = true; this.wheels.instanceColor.needsUpdate = true;
+            this.paint(this.cars[this.cars.length - 1]);
             return;
         }
+    }
+    paint(car) {
+        car.parts.forEach((part, i) => this.parts.setColorAt(car.slot * MAX_PARTS + i, this.c.setHex(part[6])));
+        for (let i = 0; i < WHEELS; i++) this.wheels.setColorAt(car.slot * WHEELS + i, this.c.setHex(0x22222a));
+        this.parts.instanceColor.needsUpdate = true; this.wheels.instanceColor.needsUpdate = true;
+    }
+
+    // A mat rempit gang (NightRoads.js): kapchai in a pack on the E99's fast
+    // lane, 110-200 m from you, all at the gang's speed.
+    spawnGang(gang, p) {
+        const routes = this.routes.filter(r => r.e99 && r.lane < 4);
+        for (let tries = 0; tries < 24; tries++) {
+            const route = routes[Math.floor(Math.random() * routes.length)];
+            const s0 = rnd(60, route.len * .8), pos = this.at(route, s0, {});
+            const d = Math.hypot(pos.x - p.x, pos.z - p.z);
+            if (d < 110 || d > 200) continue;
+            for (let k = 0; k < gang.size; k++) {
+                const slot = this.freeSlot();
+                if (slot < 0) break;
+                const s = s0 - k * 6.5 - Math.random() * 2, spec = TYPES.kapchai, color = REMPIT_COLORS[Math.floor(Math.random() * REMPIT_COLORS.length)];
+                const car = { route, s, speed: gang.speed, cruise: gang.speed, type: 'kapchai', spec, parts: spec.parts(color), color, slot, pos: this.at(route, s, {}), honkAt: 0, done: false, active: true,
+                    gang, phase: Math.random() * 6.28, amp: rnd(.8, 2.2), lat: 0, wheelie: 0, stunt: null, stuntIn: rnd(.5, 4), hitCd: 0,
+                    riderColor: RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)], helmet: Math.random() < .45 ? null : randomHelmet() };
+                this.cars.push(car); gang.cars.push(car); this.paint(car);
+            }
+            return gang.cars.length > 0;
+        }
+        return false;
+    }
+
+    // Rempit: no braking for anyone, weaving across the lanes, stunts, and a
+    // swerve at a frog in the road. Stopped dead by a police roadblock.
+    driveGang(car, dt, p, frog) {
+        const route = car.route, nr = this.world.nightRoads, rb = nr?.roadblock;
+        let want = car.gang.speed;
+        if (rb && Math.abs((car.pos.y || 0) - rb.y) < 3.5 && Math.abs(car.pos.z - rb.z) < rb.half + 2) {
+            const d = Math.abs(car.pos.x - rb.x);
+            if (d < 70) want = Math.min(want, Math.max(0, (d - 14) * .9));
+            if (d < 30) { nr.gangCaught(car); car.caughtStop = true; }
+        }
+        const rate = want < car.speed ? 18 : 6;
+        car.speed += Math.max(-rate * dt, Math.min(rate * dt, want - car.speed));
+        if (car.caughtStop && car.speed < .5) { car.caughtT = (car.caughtT || 0) + dt; if (car.caughtT > 9 && Math.hypot(car.pos.x - p.x, car.pos.z - p.z) > 60) { car.done = true; car.active = false; this.hideSlot(car.slot); return; } }
+        car.s += car.speed * dt;
+        if (car.s >= route.len) { car.done = true; car.active = false; this.hideSlot(car.slot); return; }
+        this.at(route, car.s, car.pos);
+        const yaw = car.pos.yaw, cy = Math.cos(yaw), sy = Math.sin(yaw);
+        // weave, or swerve at the frog
+        const fx = p.x - car.pos.x, fz = p.z - car.pos.z, ahead = fx * sy + fz * cy, side = fx * cy - fz * sy;
+        let target = Math.sin(nr ? nr.t * 1.4 + car.phase : car.phase) * car.amp;
+        if (!frog.isDead && ahead > 2 && ahead < 24 && Math.abs(side) < 5 && Math.abs(p.y - (car.pos.y || 0) - .6) < 2.2) target = Math.max(-3.5, Math.min(3.5, side));
+        if (car.caughtStop) target = 0;
+        car.lat += (target - car.lat) * Math.min(1, dt * 2.6);
+        car.pos.x += cy * car.lat; car.pos.z -= sy * car.lat;
+        // wheelies and the Superman
+        car.stuntIn -= dt;
+        if (!car.stunt && car.stuntIn <= 0 && !car.caughtStop) { car.stunt = Math.random() < .3 ? 'superman' : 'wheelie'; car.stuntT = rnd(1.4, 3); }
+        if (car.stunt) { car.stuntT -= dt; if (car.stuntT <= 0 || car.caughtStop) { car.stunt = null; car.stuntIn = rnd(1.5, 6); } }
+        car.wheelie += ((car.stunt === 'wheelie' ? 1 : 0) - car.wheelie) * Math.min(1, dt * 5);
+        // clip the frog; a shout as they go by
+        const d = Math.hypot(p.x - car.pos.x, p.z - car.pos.z);
+        car.hitCd -= dt;
+        if (!frog.isDead && d < 1.4 && Math.abs(p.y - (car.pos.y || 0) - .6) < 1.7 && car.hitCd <= 0 && car.speed > 4) { car.hitCd = 2; nr?.clip(car, frog); }
+        if (!car.gang.shouted && d < 18) { car.gang.shouted = true; nr?.gangShout(car); }
+        if (d > 300) { car.done = true; car.active = false; this.hideSlot(car.slot); }
     }
     freeSlot() { for (let i = 0; i < MAX; i++) if (!this.cars.some(c => c.slot === i)) return i; return -1; }
 
     drive(car, dt, p, frog) {
-        const route = car.route;
+        if (car.gang) return this.driveGang(car, dt, p, frog);
+        const route = car.route, nr = this.world.nightRoads;
         let want = car.cruise;
+        // Police roadblock: everyone crawls through the cones.
+        const rb = nr?.roadblock;
+        if (rb && Math.abs((car.pos.y || 0) - rb.y) < 3.5 && Math.abs(car.pos.z - rb.z) < rb.half + 2) {
+            const d = Math.abs(car.pos.x - rb.x);
+            if (d < 45) want = Math.min(want, 3.5 + Math.max(0, d - 8) * .35);
+        }
+        // Rush hour: the E99 goes stop-and-go.
+        if (nr?.rush && route.e99) want = Math.min(want, nr.jamSpeed(car));
         // Toll plaza: everyone slows to tap their card.
         if (Math.abs(car.pos.x - HIGHWAY.toll) < 26 && Math.abs(car.pos.z - HIGHWAY.z) < HIGHWAY.half + 1) want = Math.min(want, 5 + Math.abs(car.pos.x - HIGHWAY.toll) * .5);
         // Kampung roads (and off the end of the expressway): take it gently.
@@ -173,9 +247,10 @@ export class RouteTraffic {
     draw() {
         const { parts, wheels, m, pm, q, v, s } = this;
         for (const car of this.cars) {
-            q.setFromEuler(this.e.set(car.pos.pitch || 0, car.pos.yaw, 0, 'YXZ'));
-            m.compose(v.set(car.pos.x, car.pos.y || 0, car.pos.z), q, s.set(1, 1, 1));
-            if (car.spec.rider) this.riders.set(car.slot, m, car.riderColor, car.helmet); else this.riders.hide(car.slot);
+            const wh = car.wheelie ? car.wheelie * .45 : 0; // front wheel up, pivoting on the back one
+            q.setFromEuler(this.e.set((car.pos.pitch || 0) - wh, car.pos.yaw, 0, 'YXZ'));
+            m.compose(v.set(car.pos.x, (car.pos.y || 0) + Math.sin(wh) * .66, car.pos.z), q, s.set(1, 1, 1));
+            if (car.spec.rider) this.riders.set(car.slot, m, car.riderColor, car.helmet, car.stunt === 'superman' ? SUPERMAN : undefined); else this.riders.hide(car.slot);
             for (let k = 0; k < MAX_PARTS; k++) {
                 const part = car.parts[k];
                 if (!part) { parts.setMatrixAt(car.slot * MAX_PARTS + k, this.zero); continue; }

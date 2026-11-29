@@ -686,7 +686,7 @@ export class TrafficSystem {
             const S = STYLES[panic ? 'rush' : v.style] || STYLES.normal;
             const env = this.world.environment?.state;
             const weatherSlow = env ? 1 - .15 * env.rain - .3 * env.fog : 1; // careful in rain and fog
-            const cruise = (panic ? Math.min(26, v.cruise * 1.6) : now < (v.angryUntil || 0) ? Math.min(24, v.cruise * 1.35) : v.cruise) * (v.police?.chasing ? 1 : weatherSlow);
+            const cruise = (panic ? Math.min(26, v.cruise * 1.6) : now < (v.angryUntil || 0) ? Math.min(24, v.cruise * 1.35) : v.cruise) * (v.police?.chasing ? 1 : weatherSlow * (this.world.nightRoads?.cityJam ?? 1));
             let target = v.seg.kind === 'curve' && v.seg.turning ? Math.min(cruise, v.police?.chasing ? 12 : S.turn) : cruise;
             if (gap < 28) target = Math.min(target, Math.max(0, (gap - S.gap) * S.k));
             const stopLine = this.approachCrossing(v);
@@ -1092,7 +1092,7 @@ export class TrafficSystem {
 
     placeShout(s) {
         const v = s.v, c = this.world.localFrog?.mesh?.position || this.world.camera.position;
-        s.obj.position.set(v.pos.x, v.spec.h + .5, v.pos.z);
+        s.obj.position.set(v.pos.x, (v.pos.y || 0) + v.spec.h + .5, v.pos.z);
         const d2 = (v.pos.x - c.x) ** 2 + (v.pos.z - c.z) ** 2;
         s.obj.visible = d2 < Config.chatBubbleDistance * Config.chatBubbleDistance;
     }
