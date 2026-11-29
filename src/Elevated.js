@@ -86,7 +86,7 @@ function pathColliders(city, path, halfWidth, thick, lift = 0, uOff = 0) {
         body.addShape(new CANNON.Box(new CANNON.Vec3(halfWidth, thick / 2, Math.hypot(len, dy) / 2 + .15)));
         body.position.set((a[0] + b[0]) / 2 + lx * uOff, (a[2] + b[2]) / 2 + lift - thick / 2, (a[1] + b[1]) / 2 + lz * uOff);
         body.quaternion.setFromEuler(pitch, yaw, 0, 'YXZ');
-        phys.world.addBody(body); city.alwaysBodies.push(body);
+        city.stream(body);
     }
 }
 

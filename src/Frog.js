@@ -2142,6 +2142,15 @@ export class Frog {
         const mouth = this.getMouthPosition();
         const range = Config.swingRange;
         _raycaster.near = 0;
+        // Only the instances within reach (InstanceIndex.js), plus any plain meshes.
+        const idx = world.anchorIndex, extras = world.anchorExtras || [];
+        const nearby = idx ? idx.near(mouth, range + 1, this._anchorCands ||= []) : null;
+        const cast = () => {
+            if (!idx) return _raycaster.intersectObjects(blockers, false);
+            const hits = idx.raycast(_raycaster, nearby);
+            if (extras.length) { hits.push(..._raycaster.intersectObjects(extras, false)); hits.sort((a, b) => a.distance - b.distance); }
+            return hits;
+        };
 
         const forward = new THREE.Vector3();
         camera.getWorldDirection(forward); forward.y = 0;
@@ -2152,7 +2161,7 @@ export class Frog {
         // in front of it (rays can also clip buildings behind the frog).
         _raycaster.setFromCamera(input.mouse, camera);
         _raycaster.far = range + camera.position.distanceTo(mouth);
-        const aimedHits = _raycaster.intersectObjects(blockers, false);
+        const aimedHits = cast();
         _raycaster.far = Infinity;
         for (const hit of aimedHits) {
             const ahead = (hit.point.x - mouth.x) * forward.x + (hit.point.z - mouth.z) * forward.z;
@@ -2180,7 +2189,7 @@ export class Frog {
                 dir.normalize();
                 _raycaster.set(mouth, dir);
                 _raycaster.far = range;
-                const hit = _raycaster.intersectObjects(blockers, false)[0];
+                const hit = cast()[0];
                 // Airborne swings may anchor about level with you (you drop into
                 // the arc); from the street the anchor must be clearly above.
                 const above = this.onGround ? 2.5 : 0.5;

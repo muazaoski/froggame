@@ -51,6 +51,7 @@ import { Waypoint } from './MapView.js';
 import { LrtTrain } from './Elevated.js';
 import { heightAt, LAND } from './Countryside.js';
 import { groundY, waterSurfaceAt } from './CityTerrain.js';
+import { InstanceIndex } from './InstanceIndex.js';
 import { Wildlife } from './Wildlife.js';
 import { RouteTraffic } from './RouteTraffic.js';
 import { CemeteryNight } from './CemeteryNight.js';
@@ -242,7 +243,9 @@ export class World {
         }
 
         // Create and init WebGPU Renderer
-        this.renderer = new WebGPURenderer({ antialias: false });
+        // ?gputime=1: GPU timestamp queries (renderer.info.render.timestamp) for profiling.
+        const gpuTime = typeof location !== 'undefined' && new URLSearchParams(location.search).has('gputime');
+        this.renderer = new WebGPURenderer({ antialias: false, trackTimestamp: gpuTime });
         await this.renderer.init();
 
         this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -554,6 +557,9 @@ this.ppUniforms = {
         this.wallMeshes = [];
         this.cameraBlockers = this.city.solidMeshes;
         this.swingAnchors = [...this.city.solidMeshes, ...this.city.canopyMeshes];
+        // A grid over their instances: the tongue's anchor search only tests what's near (InstanceIndex.js).
+        this.anchorIndex = new InstanceIndex(this.swingAnchors);
+        this.anchorExtras = this.swingAnchors.filter(m => !m.isInstancedMesh);
         this.setupWaterMaterial(this.city.water);
         this.waterMeshes.push(this.city.water);
         this.city.updateStreaming([new THREE.Vector3(0, 0, 0)]);
@@ -1737,7 +1743,12 @@ transform - origin: right center;
     updateColliderStreaming() {
         if (!this.city) return;
         this._streamFrame = (this._streamFrame || 0) + 1;
-        if (this._streamFrame % 15 !== 1) return;
+        // Every 15 frames, or at once after a jump in position (a lift, the
+        // LRT, a respawn) so the floor is there before the frog lands on it.
+        const fp = this.localFrog?.body?.position, last = this._streamAt;
+        const jumped = fp && last && Math.hypot(fp.x - last.x, fp.z - last.z) > 20;
+        if (this._streamFrame % 15 !== 1 && !jumped) return;
+        if (fp) this._streamAt = { x: fp.x, z: fp.z };
         const points = [];
         if (this.localFrog?.body) points.push(this.localFrog.body.position);
         if (this.ball?.body) points.push(this.ball.body.position);

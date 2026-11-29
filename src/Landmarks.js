@@ -33,9 +33,7 @@ function tiltBody(city, x, y, z, sx, sy, sz, rx, ry) {
     const b = new CANNON.Body({ mass: 0, material: city.physics.groundMaterial, collisionFilterGroup: city.physics.FILTER_TERRAIN });
     b.addShape(new CANNON.Box(new CANNON.Vec3(sx / 2, sy / 2, sz / 2)));
     b.position.set(x, y, z); b.quaternion.setFromEuler(rx, ry, 0, 'YXZ');
-    const key = city.cellKey(x, z);
-    if (!city.cells.has(key)) city.cells.set(key, []);
-    city.cells.get(key).push(b);
+    city.stream(b);
 }
 
 // Paving over a whole superblock, its old roads included, with a curb.

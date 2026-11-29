@@ -217,11 +217,26 @@ export class CityGenerator {
         body.addShape(shape);
         body.position.set(x, y + this.yOff, z);
         if (ry) body.quaternion.setFromEuler(0, ry, 0);
-        if (always) { this.physics.world.addBody(body); this.alwaysBodies.push(body); return body; }
-        const key = this.cellKey(x, z);
-        if (!this.cells.has(key)) this.cells.set(key, []);
-        this.cells.get(key).push(body);
+        this.stream(body);
         return body;
+    }
+    // Register a static body with the collider streaming: in every cell its
+    // bounding box overlaps, so it's in the solver whenever anything that moves
+    // is near any part of it. Only the huge pieces (ground slabs, the river bed,
+    // the boundary walls, the hills) stay in the world all the time.
+    // (`always` used to mean "never stream": 1100 bodies, half of them far
+    // away, cost ~4 ms a frame in cannon's per-body bookkeeping.)
+    stream(body) {
+        body.aabbNeedsUpdate = true; body.updateAABB();
+        const lo = body.aabb.lowerBound, hi = body.aabb.upperBound, C = CITY.colliderCell;
+        if (hi.x - lo.x > 240 || hi.z - lo.z > 240 || body.shapes.some(s => s.type === CANNON.Shape.types.HEIGHTFIELD)) {
+            this.physics.world.addBody(body); this.alwaysBodies.push(body); return;
+        }
+        for (let cx = Math.floor(lo.x / C); cx <= Math.floor(hi.x / C); cx++) for (let cz = Math.floor(lo.z / C); cz <= Math.floor(hi.z / C); cz++) {
+            const key = cx + ',' + cz;
+            if (!this.cells.has(key)) this.cells.set(key, []);
+            this.cells.get(key).push(body);
+        }
     }
     boxBody(x, y, z, sx, sy, sz, ry = 0, always = false) {
         return this.body(new CANNON.Box(new CANNON.Vec3(sx / 2, sy / 2, sz / 2)), x, y, z, ry, always);
@@ -236,12 +251,21 @@ export class CityGenerator {
             const cx = Math.floor(p.x / CITY.colliderCell), cz = Math.floor(p.z / CITY.colliderCell);
             for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) need.add((cx + dx) + ',' + (cz + dz));
         }
+        // A body can sit in several cells: count how many active cells hold it.
+        const refs = this.bodyRefs ||= new Map(), world = this.physics.world;
         for (const key of this.activeCells) if (!need.has(key)) {
-            for (const b of this.cells.get(key) || []) this.physics.world.removeBody(b);
+            for (const b of this.cells.get(key) || []) {
+                const n = (refs.get(b) || 1) - 1;
+                if (n > 0) refs.set(b, n); else { refs.delete(b); world.removeBody(b); }
+            }
             this.activeCells.delete(key);
         }
         for (const key of need) if (!this.activeCells.has(key)) {
-            for (const b of this.cells.get(key) || []) this.physics.world.addBody(b);
+            for (const b of this.cells.get(key) || []) {
+                const n = (refs.get(b) || 0) + 1;
+                refs.set(b, n);
+                if (n === 1) world.addBody(b);
+            }
             this.activeCells.add(key);
         }
     }
@@ -762,7 +786,7 @@ export class CityGenerator {
         { const len = Math.hypot(rampL, D), b = new CANNON.Body({ mass: 0, material: this.physics.groundMaterial, collisionFilterGroup: this.physics.FILTER_TERRAIN });
           b.addShape(new CANNON.Box(new CANNON.Vec3(rampW / 2, .3, len / 2)));
           b.position.set(rx, -D / 2 - .3, rz); b.quaternion.setFromEuler(-Math.atan2(D, rampL), -Math.PI / 2, 0, 'YXZ');
-          const key = this.cellKey(rx, rz); if (!this.cells.has(key)) this.cells.set(key, []); this.cells.get(key).push(b); }
+          this.stream(b); }
         // rail along the top of the pit, open where the steps and the ramp come up
         const rail = (x0, z0, x1, z1) => {
             const len = Math.hypot(x1 - x0, z1 - z0), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, ry = Math.atan2(x1 - x0, z1 - z0);
@@ -1342,9 +1366,7 @@ export class CityGenerator {
             body.addShape(new CANNON.Box(new CANNON.Vec3(width / 2, .25, l / 2)));
             body.position.set(cx + x, y, cz + z);
             body.quaternion.setFromEuler(-angle, ry, 0, 'YXZ');
-            const key = this.cellKey(cx + x, cz + z);
-            if (!this.cells.has(key)) this.cells.set(key, []);
-            this.cells.get(key).push(body);
+            this.stream(body);
             // Deck behind the ramp top.
             const bx = cx + x - s * (len / 2 + 2) * -1, bz = cz + z - c * (len / 2 + 2) * -1;
             this.batches.solid.add(bx, rise / 2, bz, width, rise, 4, P.stucco, ry);
@@ -1484,7 +1506,7 @@ export class CityGenerator {
             body.addShape(new CANNON.Box(new CANNON.Vec3(sx / 2, .3, len / 2)));
             const n = Math.cos(Math.atan2(hi - lo, L)) * .3;
             body.position.set(x, (lo + hi) / 2 - n, z); body.quaternion.setFromEuler(-Math.atan2(hi - lo, L), up, 0, 'YXZ');
-            const key = this.cellKey(x, z); if (!this.cells.has(key)) this.cells.set(key, []); this.cells.get(key).push(body);
+            this.stream(body);
         };
         for (let kx = 0; kx <= NX; kx++) for (let kz = 0; kz <= NZ; kz++) {
             const x = nodeX(kx), z = nodeZ(kz), h = nodeLevel(kx, kz);
