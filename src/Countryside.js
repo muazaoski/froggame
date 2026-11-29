@@ -15,7 +15,7 @@ import * as CANNON from 'cannon-es';
 import { toonMaterial, PALETTE as P } from './ToonStyle.js';
 
 export const LAND = { x0: -1010, x1: -338, z0: -338, z1: 290 };
-export const HIGHWAY = { z: -30, x0: -338, x1: -880, half: 11, toll: -430 };
+export const HIGHWAY = { z: -30, x0: -338, x1: -880, half: 11, toll: -430, ramp: -425 }; // east of `ramp` the E99 climbs onto the city flyover (Elevated.js)
 // Kampung roads: winding polylines, 5 m wide.
 export const ROADS = [
     { name: 'Jalan Kampung Hijau', pts: [[-880, -290], [-884, -200], [-878, -120], [-880, -40], [-882, 40], [-876, 130], [-881, 250]] },
@@ -128,7 +128,7 @@ export function buildCountryside(city) {
     // ---- the expressway ------------------------------------------------------------------
     const Z = HIGHWAY.z, half = HIGHWAY.half, x1 = HIGHWAY.x1;
     const ASPHALT = 0x3b3d46, LINE = P.white, YELLOW = 0xffc83a, CONCRETE = 0xd7d3c8, STEEL = 0xa9b0b8;
-    for (let x = HIGHWAY.x0; x > x1; x -= 40) {
+    for (let x = HIGHWAY.ramp; x > x1; x -= 40) {
         const len = Math.min(40, x - x1), mx = x - len / 2;
         B.flat.add(mx, .03, Z, len + .2, .06, half * 2, ASPHALT);
         // lane dashes, yellow lines beside the median, white edge lines
@@ -150,7 +150,7 @@ export function buildCountryside(city) {
         city.boxBody(mx, .5, Z, len, 1, .6);
     }
     // tall twin-arm lamps on the median
-    for (let x = HIGHWAY.x0 - 30; x > x1 + 10; x -= 45) {
+    for (let x = HIGHWAY.ramp - 45; x > x1 + 10; x -= 45) {
         B.cyl.add(x, 5, Z, .25, 10, .25, 0x80868e);
         for (const s of [-1, 1]) { B.detail.add(x, 10, Z + s * 1.6, .16, .16, 3.2, 0x80868e); B.ball.add(x, 9.85, Z + s * 3.1, .7, .28, .9, 0xfff3b0); }
     }
@@ -166,7 +166,7 @@ export function buildCountryside(city) {
         f.plane(city.atlas.sign(text, 0x1e7a3c, P.white, sub), 0, 6, .3, 8, 2);
         f.put('detail', 0, 6, 0, 8.3, 2.2, .2, 0x166030);
     };
-    gantry(-372, -1, 'KAMPUNG HIJAU', 'E99 · Lebuhraya Katak · Tol 1 km');
+    gantry(-470, 1, 'PUSAT BANDAR', 'Tol ahead · E99 naik ke bandar');
     gantry(-560, -1, 'KELUAR · KG HIJAU', 'Exit 9 · Jalan Sawah ↘');
     gantry(-850, 1, 'PUSAT BANDAR', 'Unfrog City · E99 →');
 
@@ -186,6 +186,18 @@ export function buildCountryside(city) {
         for (const lx of [-4, 4]) B.cyl.add(T + lx, 3.2, Z + zi, .3, 6.4, .3, P.white);
         // boom gate arm (striped), angled up
         B.detail.add(T - 2.4, 1.6, Z + zi + (zi > 0 ? -1.9 : 1.9), .14, .14, 3.4, 0xe8202a, 0, .9);
+    }
+
+    // Jalan Lama: the old road into town at ground level, under the flyover ramp.
+    {
+        const pts = [[-424, -12], [-396, -11], [-370, -14], [-350, -24], [-336, -30]];
+        for (let i = 1; i < pts.length; i++) {
+            const [ax, az] = pts[i - 1], [bx, bz] = pts[i], len = Math.hypot(bx - ax, bz - az);
+            B.flat.add((ax + bx) / 2, .04, (az + bz) / 2, 8, .06, len + 3, 0x4a4b52, Math.atan2(bx - ax, bz - az));
+        }
+        const f = city.frame(-410, -4, -Math.PI / 2);
+        f.put('cyl', 0, 1.2, 0, .12, 2.4, .12, 0x9aa1a9);
+        f.plane(city.atlas.sign('JALAN LAMA', 0x2c4fa3, P.white, 'Bandar · bawah jejantas'), 0, 2.6, .1, 2.6, .65);
     }
 
     // ---- kampung roads -------------------------------------------------------------------

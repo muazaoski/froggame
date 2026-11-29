@@ -121,6 +121,18 @@ export class Minimap {
         g.lineWidth = 2.5; g.strokeStyle = INK;
         g.beginPath(); g.moveTo(-E, -E); g.lineTo(E, -E); g.lineTo(E, CITY.shoreZ); g.lineTo(-E, CITY.shoreZ); g.stroke();
         this.paintCountryside(g);
+        // Up in the air: the elevated E99 (grey band, yellow edges) and the LRT (blue).
+        const fly = this.world.city?.flyover;
+        if (fly) {
+            g.lineCap = 'round'; g.lineJoin = 'round';
+            const line = (w, col) => { g.beginPath(); fly.forEach(([x, z], i) => i ? g.lineTo(x, z) : g.moveTo(x, z)); g.strokeStyle = col; g.lineWidth = w; g.stroke(); };
+            line(19, INK); line(16, '#7b7f8a'); line(1.4, '#ffc83a');
+        }
+        const lrt = this.world.city?.lrt;
+        if (lrt) {
+            g.beginPath(); g.moveTo(lrt.x, lrt.z0); g.lineTo(lrt.x, lrt.z1); g.strokeStyle = INK; g.lineWidth = 7; g.stroke(); g.strokeStyle = '#2c4fa3'; g.lineWidth = 4.5; g.stroke();
+            for (const s of lrt.stations) { g.fillStyle = '#fff'; g.fillRect(lrt.x - 6, s.z - 9, 12, 18); g.strokeStyle = '#2c4fa3'; g.lineWidth = 2; g.strokeRect(lrt.x - 6, s.z - 9, 12, 18); }
+        }
         return c;
     }
 

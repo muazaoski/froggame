@@ -14,6 +14,7 @@ import {
     PALETTE as P, toonMaterial, checkerTexture, cloudTexture, SignAtlas
 } from './ToonStyle.js';
 import { buildCountryside, areaAt } from './Countryside.js';
+import { buildElevated } from './Elevated.js';
 
 export const CITY = {
     seed: 20261128,
@@ -305,6 +306,8 @@ export class CityGenerator {
         // West of the wall: the E99 expressway and Kampung Hijau (Countryside.js).
         this.countryside = buildCountryside(this);
         this.areaAt = areaAt;
+        // Up in the air: the elevated E99 through town and the LRT (Elevated.js).
+        buildElevated(this);
         this.buildSky();
 
         this.buildQuads(this.signQuads, toonMaterial({ map: this.atlas.texture }), 'City signs');

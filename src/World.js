@@ -48,6 +48,7 @@ import { Soundscape } from './Soundscape.js';
 import { Flood } from './Flood.js';
 import { Market } from './Market.js';
 import { Waypoint } from './MapView.js';
+import { LrtTrain } from './Elevated.js';
 import { heightAt, LAND } from './Countryside.js';
 import { Wildlife } from './Wildlife.js';
 import { RouteTraffic } from './RouteTraffic.js';
@@ -221,6 +222,7 @@ export class World {
         this.flood = new Flood(this);
         this.market = new Market(this);
         this.waypointMarker = new Waypoint(this);
+        this.lrt = new LrtTrain(this);
         this.wildlife = new Wildlife(this);
         this.routeTraffic = new RouteTraffic(this);
         this.cemeteryNight = new CemeteryNight(this);
@@ -1440,6 +1442,7 @@ transform - origin: right center;
         this.flood?.update(dt);
         this.market?.update(dt);
         this.waypointMarker?.update();
+        this.lrt?.update(dt);
         this.wildlife?.update(dt);
         if (!this.inGarage) this.routeTraffic?.update(dt);
         this.cemeteryNight?.update(dt);
@@ -1556,6 +1559,8 @@ transform - origin: right center;
                     this.localFrog.currentScooter.dismount();
                     this.showToast("Dismounted! 🐸");
                 }
+            } else if ((this.interactables || []).some(it => it.test(this.localFrog?.body?.position) && (it.act(), true))) {
+                // a generic interaction (LRT lift / board / get off) handled it
             } else if (this.store?.nearDoor(this.localFrog?.body?.position)) {
                 this.store.enter();
             } else {
@@ -1761,6 +1766,7 @@ transform - origin: right center;
         // At the UNIHOP doors: go in.
         const lf = this.localFrog;
         if (lf && !lf.isRidingScooter && this.store?.nearDoor(lf.body?.position)) { input?.setInteractionAvailable(true, false, 'Enter UNIHOP · E'); return; }
+        for (const it of this.interactables || []) { const label = lf && it.test(lf.body?.position); if (label) { input?.setInteractionAvailable(true, false, label); return; } }
         let available = !!this.localFrog?.isRidingScooter;
         input?.setInteractionAvailable(available, available);
         if (!this.localFrog || !this.localFrog.mesh) return;

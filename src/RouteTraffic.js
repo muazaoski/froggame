@@ -10,6 +10,7 @@ import * as THREE from 'three/webgpu';
 import { toonMaterial, PALETTE as P } from './ToonStyle.js';
 import { TYPES, MAX_PARTS } from './TrafficSystem.js';
 import { HIGHWAY, ROADS } from './Countryside.js';
+import { FLYOVER, offsetLine } from './Elevated.js';
 
 const MAX = 22, WHEELS = 6;
 const COLORS = [P.tomato, P.sky, P.teal, P.white, P.grape, P.mint, P.cobalt, 0x9ad7ff, 0xc0c4cc, 0x2a2a30];
@@ -21,7 +22,7 @@ function sideOffset(pts, off) {
         const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
         const dx = b[0] - a[0], dz = b[1] - a[1], d = Math.hypot(dx, dz) || 1;
         // right-hand side of the direction of travel (as in the city)
-        return [p[0] - dz / d * off, p[1] + dx / d * off];
+        return [p[0] - dz / d * off, p[1] + dx / d * off, p[2] || 0];
     });
 }
 function makeRoute(pts, speed, types, weight) {
@@ -38,13 +39,15 @@ export class RouteTraffic {
         const hwTypes = ['car', 'car', 'car', 'taxi', 'van', 'bus', 'foodtruck', 'kapchai'];
         const kgTypes = ['kapchai', 'kapchai', 'kapchai', 'car', 'van', 'rotiman'];
         this.routes = [];
+        // The E99: from the tunnel at the north edge of town, along the flyover,
+        // down the ramp past the toll, out to the kampung (and back the other way).
         for (const lane of [2.2, 5.8]) {
-            // westbound (out of town) then up or down the kampung main road; eastbound back into town
+            const intoTown = offsetLine(FLYOVER, lane), outOfTown = offsetLine([...FLYOVER].reverse(), lane);
             for (const tail of [north, south]) {
                 const out = sideOffset(tail, 1.3).slice(1), back = sideOffset([...tail].reverse(), 1.3).slice(0, -1);
                 const speed = lane < 4 ? 26 : 22;
-                this.routes.push(makeRoute([[x0, Z - lane], [x1 - 2, Z - lane], ...out], speed, hwTypes, 3));
-                this.routes.push(makeRoute([...back, [x1 - 2, Z + lane], [x0, Z + lane]], speed, hwTypes, 3));
+                this.routes.push(makeRoute([...outOfTown, [x1 - 2, Z - lane, 0], ...out], speed, hwTypes, 3));
+                this.routes.push(makeRoute([...back, [x1 - 2, Z + lane, 0], ...intoTown], speed, hwTypes, 3));
             }
         }
         // Kampung roads, both directions, keeping to the right.
@@ -72,13 +75,16 @@ export class RouteTraffic {
         for (const g of route.segs) if (s <= g.s0 + g.l) { seg = g; break; }
         const t = Math.max(0, Math.min(1, (s - seg.s0) / seg.l));
         out.x = seg.a[0] + (seg.b[0] - seg.a[0]) * t; out.z = seg.a[1] + (seg.b[1] - seg.a[1]) * t;
+        const ya = seg.a[2] || 0, yb = seg.b[2] || 0;
+        out.y = ya + (yb - ya) * t;
         out.yaw = Math.atan2(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]);
+        out.pitch = -Math.atan2(yb - ya, seg.l || 1);
         return out;
     }
 
     update(dt) {
         const w = this.world, frog = w.localFrog, p = frog?.body?.position;
-        const show = !!p && p.x < -250 && !w.inGarage;
+        const show = !!p && !w.inGarage;
         this.parts.visible = this.wheels.visible = show;
         if (!show) { if (this.cars.length) this.clear(); return; }
         // Keep the roads busy around you: spawn out of sight, recycle far away.
@@ -126,9 +132,9 @@ export class RouteTraffic {
         }
         // A frog in the road ahead: brake, and lean on the horn.
         const fx = p.x - car.pos.x, fz = p.z - car.pos.z, ahead = fx * Math.sin(car.pos.yaw) + fz * Math.cos(car.pos.yaw), side = Math.abs(fx * Math.cos(car.pos.yaw) - fz * Math.sin(car.pos.yaw));
-        if (!frog.isDead && ahead > 0 && ahead < 8 + car.speed * 1.1 && side < car.spec.w / 2 + 1 && p.y < 3) {
+        if (!frog.isDead && ahead > 0 && ahead < 8 + car.speed * 1.1 && side < car.spec.w / 2 + 1 && Math.abs(p.y - (car.pos.y || 0) - .6) < 2.4) {
             want = 0;
-            if (performance.now() > car.honkAt) { car.honkAt = performance.now() + 2500; this.world.audio?.playSpatial?.('far_honk', new THREE.Vector3(car.pos.x, 1, car.pos.z), { volume: 1, refDistance: 12 }); }
+            if (performance.now() > car.honkAt) { car.honkAt = performance.now() + 2500; this.world.audio?.playSpatial?.('far_honk', new THREE.Vector3(car.pos.x, (car.pos.y || 0) + 1, car.pos.z), { volume: 1, refDistance: 12 }); }
         }
         const rate = want < car.speed ? 14 : 4;
         car.speed += Math.max(-rate * dt, Math.min(rate * dt, want - car.speed));
@@ -138,7 +144,7 @@ export class RouteTraffic {
         // Recycle cars that have wandered far from you.
         if (Math.hypot(car.pos.x - p.x, car.pos.z - p.z) > 260) { car.done = true; this.hideSlot(car.slot); return; }
         // Hit the frog.
-        if (!frog.isDead && car.speed > 3.5 && Math.abs(ahead) < car.spec.l / 2 + .4 && side < car.spec.w / 2 + .4 && p.y < car.spec.h + .5) {
+        if (!frog.isDead && car.speed > 3.5 && Math.abs(ahead) < car.spec.l / 2 + .4 && side < car.spec.w / 2 + .4 && p.y - (car.pos.y || 0) < car.spec.h + .5 && p.y - (car.pos.y || 0) > -.6) {
             const dir = new THREE.Vector3(Math.sin(car.pos.yaw), 0, Math.cos(car.pos.yaw));
             const n = new THREE.Vector3(fx, 0, fz).normalize();
             if (frog.hitByVehicle?.(dir.clone().multiplyScalar(car.speed), n, car.speed)) {
@@ -151,8 +157,8 @@ export class RouteTraffic {
     draw() {
         const { parts, wheels, m, pm, q, v, s } = this;
         for (const car of this.cars) {
-            q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), car.pos.yaw);
-            m.compose(v.set(car.pos.x, 0, car.pos.z), q, s.set(1, 1, 1));
+            q.setFromEuler(new THREE.Euler(car.pos.pitch || 0, car.pos.yaw, 0, 'YXZ'));
+            m.compose(v.set(car.pos.x, car.pos.y || 0, car.pos.z), q, s.set(1, 1, 1));
             for (let k = 0; k < MAX_PARTS; k++) {
                 const part = car.parts[k];
                 if (!part) { parts.setMatrixAt(car.slot * MAX_PARTS + k, this.zero); continue; }
