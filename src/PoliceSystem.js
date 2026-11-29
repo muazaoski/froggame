@@ -18,7 +18,7 @@ export class PoliceSystem {
         this.buildBanner();
         world.wanted?.onChange((kind) => {
             if (kind === 'evaded') this.showBanner('LOST THEM', 'evaded');
-            if (kind === 'evaded' || kind === 'busted') this.standDown();
+            if (kind === 'evaded' || kind === 'busted' || kind === 'died') this.standDown();
         });
     }
 

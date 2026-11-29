@@ -193,8 +193,8 @@ export class Network {
             if (frog) {
                 frog.respawn(true);
                 frog.health = data.health;
-                // Teleport to respawn position
-                if (frog.body) {
+                // Teleport to respawn position (not out of a hospital bed)
+                if (frog.body && !(frog.isLocal && this.world.hospital?.inside)) {
                     frog.body.position.set(data.x, data.y, data.z);
                     frog.body.velocity.set(0, 0, 0);
                 }

@@ -20,7 +20,8 @@ export const GARAGE = { x: 0, y: 0, z: -1500, w: 16, d: 12, h: 5.4 };
 export const STORE_ROOM = { x: 0, y: 0, z: -1750, w: 24, d: 18, h: 7.5 };
 // Inside any interior (your garage, the UNIHOP store): hidden from other players.
 export const CELL_Z = -2000; // the HopPD holding cell (Jail.js)
-export const inGarageZone = (p) => !!p && Math.abs(p.x) < 40 && ((Math.abs(p.z - GARAGE.z) < 30) || Math.abs(p.z - STORE_ROOM.z) < 30 || Math.abs(p.z - CELL_Z) < 30);
+export const HOSPITAL_Z = -2250; // Hop General's ward (Hospital.js)
+export const inGarageZone = (p) => !!p && Math.abs(p.x) < 40 && ((Math.abs(p.z - GARAGE.z) < 30) || Math.abs(p.z - STORE_ROOM.z) < 30 || Math.abs(p.z - CELL_Z) < 30 || Math.abs(p.z - HOSPITAL_Z) < 30);
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TABS = [['upgrades', '⚙️', 'Upgrades'], ['paint', '🎨', 'Paint'], ['lights', '💡', 'Lights'], ['horns', '📯', 'Horns'], ['box', '🥡', 'Food Box'], ['addons', '🦆', 'Add-ons']];
@@ -121,7 +122,7 @@ export class Garage {
     // ---- enter / leave ---------------------------------------------------------------
     enter(doorPoint) {
         const w = this.world, frog = w.localFrog, sc = w.myScooter;
-        if (this.inside || !frog?.body || !sc || w.jail?.inside) return false;
+        if (this.inside || !frog?.body || !sc || w.jail?.inside || w.hospital?.inside) return false;
         this.build();
         this.door = doorPoint ? { ...doorPoint } : { x: frog.body.position.x, z: frog.body.position.z, a: frog.facingAngle || 0 };
         if (frog.isRidingScooter) frog.currentScooter?.dismount();

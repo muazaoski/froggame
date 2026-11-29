@@ -277,6 +277,7 @@ export class Phone {
     teleportHome() {
         const frog = this.world.localFrog, h = this.homeHouse();
         if (this.world.jail?.inside) { this.world.showToast?.("You're in a cell. Nice try, frog."); return; }
+        if (this.world.hospital?.inside) { this.world.showToast?.('Doctor says: stay in bed.'); return; }
         if (!frog?.body || !h || (this.world.wanted?.level || 0) > 0 || this.cooldowns.home) return;
         if (frog.isRidingScooter && frog.currentScooter) frog.currentScooter.dismount();
         frog.finishTongue?.(true);

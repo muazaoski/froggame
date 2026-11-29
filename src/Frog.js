@@ -3123,6 +3123,8 @@ export class Frog {
     }
 
     respawn(isNetworked = false) {
+        // Already up and in a hospital bed (the server's respawn can arrive after ours).
+        if (this.isLocal && !this.isDead && this.world?.hospital?.inside) return;
         this.lastGroundTime = this.jumpBufferedUntil = -Infinity;
         this.jumpCooldown = 0;
         this.isDead = false;
@@ -3155,6 +3157,8 @@ export class Frog {
         if (this.isLocal && !isNetworked && this.world && this.world.network) {
             this.world.network.sendRespawn();
         }
+        // Local frog: wake up in Hop General instead of the plaza.
+        if (this.isLocal) this.world?.hospital?.admit();
     }
 
     setHidden(isHidden) {

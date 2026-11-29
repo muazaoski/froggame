@@ -1111,3 +1111,22 @@ body.in-garage #interact-btn, body.in-garage .interact-button { display: none !i
 @media (max-width: 640px) { #cell-ui { top: 8px; padding: 9px 12px 10px; } #cell-ui .cx-time { font-size: 20px; } }
 #money-hud.debt .mh-amount { color: #ff5a5a; }
 #cell-ui .cx-debt { margin-top: 4px; font: 700 12px var(--hud-font); color: #b3261e; }
+
+/* ---------- Hospital ward (Hospital.js) ---------- */
+#ward-ui {
+    position: fixed; left: 50%; top: 16px; transform: translateX(-50%) rotate(-1deg); z-index: 2300;
+    width: min(340px, calc(100vw - 24px)); box-sizing: border-box; padding: 12px 16px 14px; text-align: center;
+    background: var(--paper); color: var(--ink); border: 3px solid var(--ink); border-radius: 20px; box-shadow: 5px 5px 0 var(--ink);
+    font-family: var(--hud-font); pointer-events: none;
+}
+#ward-ui[hidden] { display: none; }
+#ward-ui .cx-title { display: inline-block; font: 900 18px var(--hud-font); color: #fff; background: #23b5a5; border: 2px solid var(--ink); border-radius: 999px; padding: 3px 14px; }
+#ward-ui .cx-stars { margin-top: 6px; font-size: 18px; color: #ffd23f; -webkit-text-stroke: 1.5px var(--ink); letter-spacing: 2px; }
+#ward-ui .cx-fine { margin-top: 4px; font: 800 16px var(--hud-font); }
+#ward-ui .cx-fine b { color: #e8202a; }
+#ward-ui .cx-time { margin-top: 8px; font: 900 24px var(--hud-font); }
+#ward-ui .cx-bar { margin-top: 6px; height: 12px; border: 2px solid var(--ink); border-radius: 999px; background: var(--paper-2); overflow: hidden; }
+#ward-ui .cx-bar i { display: block; height: 100%; width: 0; background: #45d36a; transition: width .25s linear; }
+#ward-ui .cx-line { margin-top: 8px; font: 700 13px var(--hud-font); opacity: .75; }
+@media (max-width: 640px) { #ward-ui { top: 8px; padding: 9px 12px 10px; } #ward-ui .cx-time { font-size: 20px; } }
+#ward-ui .cx-debt { margin-top: 4px; font: 700 12px var(--hud-font); color: #b3261e; }

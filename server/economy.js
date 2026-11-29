@@ -92,7 +92,9 @@ const MAX_SPEED = 45;           // faster than any legal way of moving (scooter,
 
 // Getting busted: fine by wanted stars (index = stars).
 const POLICE_FINES = [0, 5, 10, 18, 28, 40];
-const MAX_DEBT = 100;             // unpaid fines can take you down to -$100
+const MAX_DEBT = 100;             // unpaid fines / bills can take you down to -$100
+// Dying: Hop General's bill is $8 plus 10% of the cash you have, at most $50.
+const hospitalBill = (money) => Math.min(50, 8 + Math.round(Math.max(0, money) * .1));
 const tripPay = (trip) => ({ base: Math.round(10 + trip * .12), tipMax: Math.round(4 + trip * .05), timeLimit: Math.round(trip / 6.5 + 22) });
 const finite = (...v) => v.every(n => typeof n === 'number' && Number.isFinite(n));
 const weekStartUtc = () => {
@@ -341,6 +343,24 @@ function attach(io, db, { auth, players }) {
                 q.log.run(s.owner, s.userId, -fine, `Police fine · ${'★'.repeat(st)}`, 'fine');
             }
             reply({ ok: true, fine, charged: POLICE_FINES[st], stars: st, money: w.money, maxDebt: MAX_DEBT });
+            socket.emit('econ:state', state(s));
+        });
+
+        // Died: the hospital bill. Like fines, it can push you into debt.
+        socket.on('econ:hospital', (cb) => {
+            const s = session(), reply = typeof cb === 'function' ? cb : () => {};
+            if (!s) return reply({ ok: false, bill: 0 });
+            const now = Date.now();
+            if (now - (s.lastHospital || 0) < 8000) return reply({ ok: false, bill: 0 });
+            s.lastHospital = now;
+            const w = load(s), charged = hospitalBill(w.money);
+            const after = Math.max(-MAX_DEBT, Math.min(w.money, w.money - charged)), bill = w.money - after;
+            if (bill > 0) {
+                w.money = after;
+                save(s, w);
+                q.log.run(s.owner, s.userId, -bill, 'Hop General · medical bill', 'hospital');
+            }
+            reply({ ok: true, bill, charged, money: w.money, maxDebt: MAX_DEBT });
             socket.emit('econ:state', state(s));
         });
 

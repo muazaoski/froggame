@@ -1420,6 +1420,7 @@ transform - origin: right center;
         this.garage?.update(dt);
         this.store?.update(dt);
         this.jail?.update(dt);
+        this.hospital?.update(dt);
         this.horns?.update();
         this.soundscape?.update(dt);
         this.blood?.update(dt);
