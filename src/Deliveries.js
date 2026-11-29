@@ -12,6 +12,7 @@ import { FoodBag, makeOrder } from './FoodBag.js';
 import { PackingPanel, BagHud } from './PackingUI.js';
 import { JobPopup } from './JobPopup.js';
 import { JobExtras, NOTES, pickNote } from './JobExtras.js';
+import { rideReview } from './Sidecar.js';
 export { NOTES };
 
 export const APP_NAME = 'HopEats';
@@ -36,6 +37,7 @@ export const money = fmt;
 // Pay preview (the server computes the real pay with the same formula).
 // What the order is, for cards and toasts: "🍕 Pizza box" or "4 items 🍕🥤🥚🍕".
 export function orderLabel(j) {
+    if (j.kind === 'ride') return `🛺 Ride to ${j.to}`;
     const it = j.items;
     if (!it?.length) return `${j.qty}× ${j.item}`;
     return it.length === 1 ? `${it[0].emoji} ${it[0].name}` : `${it.length} items ${it.map(i => i.emoji).join('')}`;
@@ -173,7 +175,16 @@ export class Deliveries {
     get bag() { return this.job?.bag || null; }
     // How many orders fit: one, two with the Double-Decker Box.
     get capacity() { return 1 + (this.upgrades?.doublebox ? 1 : 0); }
-    get full() { return this.jobs.length >= this.capacity; }
+    get foodJobs() { return this.jobs.filter(j => j.kind !== 'ride'); }
+    get full() { return this.foodJobs.length >= this.capacity; }
+    // HopRide: one passenger at a time, with the Sidecar.
+    get rideFree() { return !!this.upgrades?.sidecar && !this.jobs.some(j => j.kind === 'ride'); }
+    getRideOffers() {
+        if (this.rideOffers?.length && performance.now() - this.rideOffersAt < 45000) return this.rideOffers;
+        this.rideOffers = this.world.sidecar?.offers(this.player(), CUSTOMERS, tripPay) || [];
+        this.rideOffersAt = performance.now();
+        return this.rideOffers;
+    }
     stopOf(j) { return j.stage === 'pickup' ? j.restaurant.door : j.house.door; }
     // Point at whichever stop is nearest (sticky, so it doesn't flicker).
     pickFocus(p) {
@@ -272,12 +283,13 @@ export class Deliveries {
     }
 
     accept(offer) {
-        if (this.full) return false;
+        if (offer.kind === 'ride' ? !this.rideFree : this.full) return false;
         const j = { ...offer, stage: 'pickup', timeLeft: offer.timeLimit, quality: 100 };
         if (j.note === 'balcony' && this.jobs.some(x => x.note === 'balcony')) j.note = null; // one balcony drop at a time
         this.jobs.push(j);
         if (this.jobs.length === 1) this.focus = j;
         this.offers = this.offers.filter(o => o !== offer);
+        if (this.rideOffers) this.rideOffers = this.rideOffers.filter(o => o !== offer);
         this.extras.onAccept(j);
         this.popup?.show({ kind: 'accept', title: 'Order accepted', sub: `Pick up at ${offer.restaurant.name}`, detail: `${orderLabel(offer)} · ${money(offer.pay)} + tip` });
         this.changed();
@@ -332,6 +344,22 @@ export class Deliveries {
             for (const j of this.jobs) if (j.bag && j.stage !== 'pickup') { j.bag.step(dt, sm, kick); j.quality = j.bag.quality; }
             this.bagHud?.draw();
         } else this.lastHealth = frog?.health;
+        // Passengers feel the ride: hard braking, bumps, big drops and crashes cost comfort.
+        for (const j of this.jobs) if (j.kind === 'ride' && j.stage === 'dropoff' && frog?.isRidingScooter) {
+            const sm = this._acc || { fwd: 0, up: 0 }, hit = frog.health < (j.hp ?? frog.health) ? (j.hp - frog.health) : 0;
+            j.hp = frog.health;
+            j.quality = Math.max(0, j.quality - (Math.max(0, Math.abs(sm.fwd) - 7) * .9 + Math.max(0, Math.abs(sm.up) - 14) * .35) * dt - hit * .6);
+            if (!this.jobs.some(x => x.bag && x.stage !== 'pickup')) { // no bag doing it: work out the acceleration here
+                const v = frog.body.velocity, prev = this._prevVel || { x: v.x, y: v.y, z: v.z }, h = Math.max(dt, 1 / 240);
+                const fa = frog.currentScooter?.facingAngle || 0, ok = Math.hypot(v.x - prev.x, v.y - prev.y, v.z - prev.z) < 60;
+                const s2 = this._acc ||= { fwd: 0, up: 0 };
+                let f2 = ok ? ((v.x - prev.x) * Math.sin(fa) + (v.z - prev.z) * Math.cos(fa)) / h : 0;
+                if (f2 < 0) f2 *= [1, .6, .4][this.upgrades?.brakes || 0]; // disc brakes: smooth stops
+                s2.fwd += (f2 - s2.fwd) * .5;
+                s2.up += ((ok ? (v.y - prev.y) / h : 0) - s2.up) * .5;
+                this._prevVel = { x: v.x, y: v.y, z: v.z };
+            }
+        }
         this.jobs.forEach((j, i) => this.updateJob(dt, j, p, i === 0));
         if (hudDue || !this.jobs.length) this.renderHud();
     }
@@ -339,6 +367,7 @@ export class Deliveries {
     updateJob(dt, j, p, first) {
         this.extras.update(dt, j, p, first);
         const waiting = performance.now() < (j.retryAt || 0);
+        if (j.kind === 'ride') return this.updateRide(dt, j, p, waiting);
         if (j.stage === 'pickup') {
             if (!waiting && !this.packing && Math.hypot(p.x - j.restaurant.door.x, p.z - j.restaurant.door.z) < PICKUP_RADIUS && Math.abs(p.y - 1 - (j.restaurant.door.y || 0)) < 4) this.startPacking(j);
         } else if (j.stage === 'packed') {
@@ -358,10 +387,36 @@ export class Deliveries {
         }
     }
 
+    // A HopRide passenger: ride up to them, they hop in; ride them there.
+    updateRide(dt, j, p, waiting) {
+        const frog = this.world.localFrog, riding = !!frog?.isRidingScooter && !!frog.currentScooter?.look?.sidecar;
+        const at = (d) => Math.hypot(p.x - d.x, p.z - d.z) < 4.5 && Math.abs(p.y - 1 - (d.y || 0)) < 4;
+        if (j.stage === 'pickup') {
+            if (!at(j.restaurant.door)) return;
+            if (!riding) { if (!j.toldRide) { j.toldRide = true; this.world.showToast?.(`🛺 ${j.customer}: "Where's the sidecar? Come on your scooter!"`); } return; }
+            j.stage = 'packed'; j.hp = frog.health; j.quality = 100;
+            this.world.audio?.play?.('doorbell', { volume: .6, randomizePitch: false });
+            this.popup?.show({ kind: 'packed', title: `${j.customer} hopped in 🛺`, sub: `Ride to ${j.to}`, detail: 'Smooth riding = bigger tip' });
+            this.focus = j;
+        } else if (j.stage === 'packed') {
+            if (!waiting) {
+                j.stage = 'dropoff';
+                if (!j.clockStarted) { j.timeLeft = j.timeLimit; j.clockStarted = true; }
+                this.socket?.emit('econ:pickup', { id: j.id, kind: 'ride', restaurant: j.customer, rx: j.restaurant.door.x, rz: j.restaurant.door.z, hx: j.house.door.x, hz: j.house.door.z });
+                this.changed();
+            }
+        } else if (j.stage === 'dropoff') {
+            j.timeLeft -= dt;
+            if (!waiting && riding && at(j.house.door)) this.complete(j);
+            else if (j.timeLeft < -45) this.cancel('timeout', j);
+        }
+    }
+
     // At the door: the server checks where we are and pays (or says why not).
     complete(j = this.job) {
         j.stage = 'delivering';
         if (!this.socket?.connected) { this.world.showToast?.(`${APP_NAME}: offline - can't get paid`); j.stage = 'dropoff'; return; }
+        if (j.kind === 'ride') j.packGrade = { grade: j.quality >= 92 ? 'B' : 'C' }; // a comfy ride tips like a well-packed bag
         this.socket.emit('econ:deliver', { id: j.id, quality: Math.round(j.quality), grade: j.packGrade?.grade || 'C', special: j.special || undefined, woke: j.woke === true, chat: j.note === 'chatty' });
     }
 
@@ -371,7 +426,7 @@ export class Deliveries {
         const rating = '⭐'.repeat(review.stars);
         this.wallet.pop(r.total);
         const extras = [r.tip ? `tip ${money(r.tip)}` : r.woke ? 'woke the baby 😭' : r.late ? 'late' : '', r.special ? `special cargo +${money(r.special)}` : '', r.chat ? 'Aunty tipped extra ☕' : '', r.proPacker ? 'Pro Packer!' : ''].filter(Boolean).join(' · ');
-        this.popup?.show({ kind: 'done', title: 'Delivered!', amount: r.total, sub: `${rating}  ${review.customer}`, detail: extras || `“${review.text}”` });
+        this.popup?.show({ kind: 'done', title: j?.kind === 'ride' ? 'Dropped off!' : 'Delivered!', amount: r.total, sub: `${rating}  ${review.customer}`, detail: extras || `“${review.text}”` });
         setTimeout(() => this.world.showToast?.(`${review.customer}: “${review.text}”`), 2600);
         if (r.badge) this.popup?.show({ kind: 'badge', title: 'Smooth Operator!', sub: '10 perfect deliveries in a row' });
         // Ding-dong at the door, then the till.
@@ -436,7 +491,7 @@ export class Deliveries {
             bumped: ['Did you ride through a war zone?', 'The box looks like it fought a car.', 'Food was... shaken. Not stirred.'],
             ok: ['Thanks, frog!', 'Good enough. Ribbit.', 'Food arrived. That\'s the job.'],
         };
-        const text = r.late ? pick(LINES.late) : q >= 95 ? pick(LINES.perfect) : worst && sum[worst] > 8 ? pick(LINES[worst] || LINES.ok) : pick(LINES.ok);
+        const text = j?.kind === 'ride' ? rideReview(r) : r.late ? pick(LINES.late) : q >= 95 ? pick(LINES.perfect) : worst && sum[worst] > 8 ? pick(LINES[worst] || LINES.ok) : pick(LINES.ok);
         const review = { stars, text, customer: j?.customer || 'Customer', restaurant: j?.restaurant?.name || '', at: Date.now() };
         this.reviews.unshift(review);
         this.reviews.length = Math.min(this.reviews.length, 20);
@@ -502,19 +557,19 @@ export class Deliveries {
         } else {
             const d = j.stage === 'pickup' ? j.restaurant.door : j.house.door;
             const dist = p ? Math.round(Math.hypot(p.x - d.x, p.z - d.z)) : 0;
-            const step = j.stage === 'pickup' ? `Pick up · <b>${j.restaurant.name}</b>` : `Deliver · <b>${j.customer}</b>`;
+            const step = j.kind === 'ride' ? (j.stage === 'pickup' ? `Pick up · <b>🧍 ${j.customer}</b>` : `Drop off · <b>${j.to}</b>`)
+                : j.stage === 'pickup' ? `Pick up · <b>${j.restaurant.name}</b>` : `Deliver · <b>${j.customer}</b>`;
             const timer = j.stage === 'dropoff' ? Math.ceil(j.timeLeft) : null;
             const timeTxt = timer === null ? '' : timer >= 0 ? `${Math.floor(timer / 60)}:${String(timer % 60).padStart(2, '0')}` : 'LATE';
             html = `<div class="ms-head"><span class="ms-app">${APP_NAME}</span><span class="ms-item">${orderLabel(j)}</span></div>
                 <div class="ms-step ${j.stage}">${step}</div>${j.note ? `<div class="ms-note">${j.note === 'sleeping' && j.woke ? '😭 Baby awake: no tip' : `${NOTES[j.note].icon} ${NOTES[j.note].short}`}</div>` : ''}${this.extras.carryingDurian(j) ? '<div class="ms-note">🍈 Durian on board: people will run</div>' : ''}
                 <div class="ms-meta"><span>📍 ${dist} m</span>${timeTxt ? `<span class="ms-timer ${timer < 10 ? 'hot' : ''}">⏱ ${timeTxt}</span>` : `<span>💵 ${money(j.pay)}</span>`}
-                <span class="ms-food" title="Food condition">🥡 ${Math.round(j.quality)}%</span></div>`;
+                <span class="ms-food" title="${j.kind === 'ride' ? 'Passenger comfort' : 'Food condition'}">${j.kind === 'ride' ? '😊' : '🥡'} ${Math.round(j.quality)}%</span></div>`;
         }
         // the other order in the box
-        const other = this.jobs.find(x => x !== j);
-        if (other && p) {
+        for (const other of j && p ? this.jobs.filter(x => x !== j) : []) {
             const s = this.stopOf(other), dd = Math.round(Math.hypot(p.x - s.x, p.z - s.z));
-            html += `<div class="ms-also">📦 +1 · ${other.stage === 'pickup' ? `pick up ${other.restaurant.name}` : `deliver ${other.customer}`} · ${dd} m</div>`;
+            html += `<div class="ms-also">${other.kind === 'ride' ? `🛺 ${other.stage === 'pickup' ? `pick up ${other.customer}` : `drop ${other.customer} at ${other.to}`}` : `📦 ${other.stage === 'pickup' ? `pick up ${other.restaurant.name}` : `deliver ${other.customer}`}`} · ${dd} m</div>`;
         }
         if (force || html !== this._last) { this.hud.innerHTML = html; this._last = html; }
         this.hud.classList.toggle('active', !!j);

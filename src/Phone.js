@@ -160,7 +160,7 @@ export class Phone {
     view_hopeats() {
         const d = this.deliveries;
         let body = d.jobs.map((j, k) => {
-            const stage = j.stage === 'pickup' ? `Pick up at <b>${esc(j.restaurant.name)}</b><br><small>${esc(j.restaurant.address)}</small>` : `Deliver to <b>${esc(j.customer)}</b><br><small>${esc(j.house.address)}</small>`;
+            const stage = j.kind === 'ride' ? (j.stage === 'pickup' ? `Pick up <b>🧍 ${esc(j.customer)}</b><br><small>${esc(j.restaurant.address)}</small>` : `Drop ${esc(j.customer)} at <b>${esc(j.to)}</b>`) : j.stage === 'pickup' ? `Pick up at <b>${esc(j.restaurant.name)}</b><br><small>${esc(j.restaurant.address)}</small>` : `Deliver to <b>${esc(j.customer)}</b><br><small>${esc(j.house.address)}</small>`;
             const t = Math.ceil(j.timeLeft);
             return `<div class="ph-card current">
                 <div class="ph-tag">${d.jobs.length > 1 ? `ORDER ${k + 1} · ` : ''}${j.stage === 'pickup' ? '1 · PICK UP' : '2 · DELIVER'}</div>
@@ -169,10 +169,18 @@ export class Phone {
                 <div class="ph-row"><span>💵 ${money(j.pay)} + tip</span><span>${j.stage === 'dropoff' ? `⏱ ${t >= 0 ? t + 's' : 'LATE'}` : `⏱ ${j.timeLimit}s`}</span><span>🥡 ${Math.round(j.quality)}%</span></div>
                 <button type="button" class="ph-btn ghost" data-act="cancel" data-arg="${k}">Cancel order</button></div>`;
         }).join('');
-        if (d.jobs.length && !d.full) body += `<div class="ph-tag">📦 ROOM FOR ${d.capacity - d.jobs.length} MORE</div>`;
+        if (d.foodJobs.length && !d.full) body += `<div class="ph-tag">📦 ROOM FOR ${d.capacity - d.foodJobs.length} MORE</div>`;
+        if (d.rideFree) {
+            const rides = d.getRideOffers();
+            body += `<div class="ph-tag">🛺 HOPRIDE · PASSENGERS</div>` + (rides.length ? rides.map((o, i) => `<div class="ph-card ride">
+                <div class="ph-row top"><b>🧍 ${esc(o.customer)}</b><span class="ph-pay">${money(o.pay)}</span></div>
+                <div class="ph-order">To ${esc(o.to)}</div>
+                <div class="ph-row"><span>📍 ${Math.round(o.toShop)} m away</span><span>🛺 ${Math.round(o.trip)} m ride</span><span>⏱ ${o.timeLimit}s</span></div>
+                <button type="button" class="ph-btn" data-act="ride" data-arg="${i}">Pick up</button></div>`).join('') : '<p class="ph-empty">Nobody needs a ride nearby.</p>');
+        }
         if (!d.full) {
             const offers = d.getOffers();
-            body = offers.length ? offers.map((o, i) => `<div class="ph-card">
+            body += offers.length ? offers.map((o, i) => `<div class="ph-card">
                 <div class="ph-row top"><b>${esc(o.restaurant.name)}</b><span class="ph-pay">${money(o.pay)}</span></div>
                 <div class="ph-order">${o.items ? o.items.map(i => i.emoji).join(' ') : esc(o.item)} <small>${o.qty} item${o.qty > 1 ? 's' : ''}</small></div>
                 ${o.special ? `<div class="ph-note">${{ durian: '🍈 Durian: pays extra, people run from you', crab: '🦀 Live crab: it pinches, fence it in', goldfish: '🐠 Goldfish bag: brake gently' }[o.special]}</div>` : ''}${o.note ? `<div class="ph-note">${NOTES[o.note].icon} ${NOTES[o.note].text}</div>` : ''}
@@ -296,6 +304,7 @@ export class Phone {
         }
         if (action === 'board-tab') { this.boardTab = arg === 'all' ? 'all' : 'weekly'; return this.render(); }
         if (action === 'accept') { const o = this.deliveries.getOffers()[+arg]; if (o) this.deliveries.accept(o); this.render(); return; }
+        if (action === 'ride') { const o = this.deliveries.getRideOffers()[+arg]; if (o) this.deliveries.accept(o); this.render(); return; }
         if (action === 'cancel') { this.deliveries.cancel('cancelled', this.deliveries.jobs[+arg || 0]); this.render(); return; }
         if (action === 'refresh') { this.deliveries.offersAt = 0; this.render(); return; }
         if (action === 'tp-home') return this.teleportHome();

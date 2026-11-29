@@ -57,6 +57,7 @@ import { NightRoads } from './NightRoads.js';
 import { Speedometer } from './Speedometer.js';
 import { Battery } from './Battery.js';
 import { Gps } from './Gps.js';
+import { Sidecar } from './Sidecar.js';
 const FPV_MIN = 1, FPV_AT = 2.4; // scroll in past the normal limit: first person below 2.4 m
 import { Wildlife } from './Wildlife.js';
 import { RouteTraffic } from './RouteTraffic.js';
@@ -236,6 +237,7 @@ export class World {
         this.speedo = new Speedometer(this);
         this.battery = new Battery(this);
         this.gps = new Gps(this);
+        this.sidecar = new Sidecar(this);
         this.market = new Market(this);
         this.waypointMarker = new Waypoint(this);
         this.lrt = new LrtTrain(this);
@@ -1503,6 +1505,7 @@ transform - origin: right center;
         this.nightRoads?.update(dt);
         this.battery?.update(dt);
         this.gps?.update(dt);
+        this.sidecar?.update(dt);
         this.speedo?.update(dt);
         this.market?.update(dt);
         this.waypointMarker?.update();

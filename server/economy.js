@@ -27,6 +27,7 @@ const SHOP = {
     exhaust: { name: 'Ekzos Racing',  icon: '📢', desc: 'Loud racing exhaust: +6% top speed, frogs jump out of your way. Police hear you coming.', prices: [220] },
     guard:   { name: 'Crash Guard',   icon: '🛡️', desc: 'Crash bars: shrug off bumps that would throw you off. Stronger per level.', prices: [180, 450, 900] },
     doublebox: { name: 'Double-Decker Box', icon: '📦', desc: 'A second food box stacked on top: take two orders at once.', prices: [500] },
+    sidecar: { name: 'Sidecar', icon: '🛺', desc: 'A sidecar for HopRide passengers: pick them up, drop them off, earn fares. Smooth riding earns tips.', prices: [650] },
     gps:     { name: 'Phone Holder + GPS', icon: '📱', desc: 'A phone on your handlebar shows the next turn, and arrows on the road lead you to the job or your map pin.', prices: [140] },
     battery: { name: 'Bateri Besar',  icon: '🔋', desc: 'Bigger battery: +40% range per level.', prices: [160, 400, 900] },
     charm:   { name: 'Lucky Charm',   icon: '🍀', desc: '+20% tips on every delivery.', prices: [300] },
@@ -76,7 +77,7 @@ function sanitizeRide(raw, up) {
         horn: HORNS.includes(r.horn) && (r.horn === 'beep' || up['hn_' + r.horn]) ? r.horn : 'beep',
         speedo: SPEEDOS.includes(r.speedo) && (r.speedo === 'classic' || up['sp_' + r.speedo]) ? r.speedo : 'classic',
         addons: Array.isArray(r.addons) ? [...new Set(r.addons.filter(a => ADDONS.includes(a) && up['p_' + a]))] : [],
-        double: !!up.doublebox,
+        double: !!up.doublebox, sidecar: !!up.sidecar,
         stickers: Array.isArray(r.stickers) ? r.stickers.slice(0, 12).filter(st => st && STICKER_IDS.includes(st.s)).map(st => ({
             s: st.s, f: [0, 1, 2].includes(st.f) ? st.f : 1, u: num(st.u, 0, 1, .5), v: num(st.v, 0, 1, .5), r: num(st.r, -3.2, 3.2, 0), k: num(st.k, .5, 1.8, 1),
         })) : undefined,
@@ -103,12 +104,14 @@ function sanitizeFit(raw, closet) {
     }
     return out;
 }
-const lookOf = (w) => ({ vest: !!w.upgrades.vest && !w.upgrades._vestOff, ride: w.upgrades._ride || w.upgrades.doublebox ? sanitizeRide(w.upgrades._ride, w.upgrades) : null, fit: sanitizeFit(w.upgrades._fit, w.upgrades._closet) });
+const lookOf = (w) => ({ vest: !!w.upgrades.vest && !w.upgrades._vestOff, ride: w.upgrades._ride || w.upgrades.doublebox || w.upgrades.sidecar ? sanitizeRide(w.upgrades._ride, w.upgrades) : null, fit: sanitizeFit(w.upgrades._fit, w.upgrades._closet) });
 
 const NEAR = 9;                 // metres: server position must be this close to the door
 const MIN_GAP_MS = 4000;        // at most one delivery every 4 s (two orders can share a street)
 // How many orders you can carry: one, plus the Double-Decker Box.
 const maxJobs = (w) => 1 + (w?.upgrades?.doublebox ? 1 : 0);
+// ... and one HopRide passenger with the Sidecar.
+const maxRides = (w) => (w?.upgrades?.sidecar ? 1 : 0);
 const MAX_SPEED = 45;           // faster than any legal way of moving (scooter, swings)
 
 // Getting busted: fine by wanted stars (index = stars).
@@ -245,8 +248,9 @@ function attach(io, db, { auth, players }) {
             const trip = Math.hypot(d.hx - d.rx, d.hz - d.rz);
             if (trip < 30 || trip > 700) return socket.emit('econ:reject', 'Bad order', id);
             s.jobs = s.jobs.filter(j => j.id !== id);
-            if (s.jobs.length >= maxJobs(load(s))) return socket.emit('econ:reject', 'Your box is full', id);
-            s.jobs.push({ id, rx: d.rx, rz: d.rz, hx: d.hx, hz: d.hz, trip, pickedAt: Date.now(), restaurant: String(d.restaurant || 'Order').slice(0, 24),
+            const ride = d.kind === 'ride', w = load(s);
+            if (s.jobs.filter(j => j.ride === ride).length >= (ride ? maxRides(w) : maxJobs(w))) return socket.emit('econ:reject', ride ? 'No seat free' : 'Your box is full', id);
+            s.jobs.push({ id, ride, rx: d.rx, rz: d.rz, hx: d.hx, hz: d.hz, trip, pickedAt: Date.now(), restaurant: String(d.restaurant || 'Order').slice(0, 24),
                 path: 0, last: { x: p.x, z: p.z }, teleported: false });
         });
 
@@ -278,7 +282,7 @@ function attach(io, db, { auth, players }) {
             if (now - s.lastDelivery < MIN_GAP_MS) return socket.emit('econ:reject', 'Slow down', id);
             const w = load(s);
             const quality = Math.max(0, Math.min(100, finite(d.quality) ? d.quality : 100)) / 100;
-            const { base, tipMax, timeLimit } = tripPay(j.trip);
+            const tp = tripPay(j.trip), tipMax = tp.tipMax, timeLimit = tp.timeLimit, base = j.ride ? Math.round(tp.base * 1.3) : tp.base; // passengers pay a bit more
             const late = elapsed > timeLimit;
             const charm = w.upgrades.charm ? 1.2 : 1;
             // Pro Packer: a well-packed bag earns a bigger tip (grade from the packing screen).
@@ -296,7 +300,7 @@ function attach(io, db, { auth, players }) {
             const badge = w.upgrades._streak >= 10 && !w.upgrades._smooth;
             if (badge) w.upgrades._smooth = 1;
             save(s, w);
-            q.log.run(s.owner, s.userId, total, `HopEats · ${j.restaurant}`, 'delivery');
+            q.log.run(s.owner, s.userId, total, `${j.ride ? 'HopRide' : 'HopEats'} · ${j.restaurant}`, 'delivery');
             s.jobs = s.jobs.filter(x => x !== j); s.lastDelivery = now;
             socket.emit('econ:paid', { id, total, tip, late, special, woke, chat, quality: Math.round(quality * 100), elapsed: Math.round(elapsed), proPacker: packing > 1.2 && !late, streak: w.upgrades._streak, badge });
             socket.emit('econ:state', state(s));

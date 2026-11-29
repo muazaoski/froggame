@@ -145,6 +145,19 @@ export function buildKit(look) {
     }
     // straps
     for (const x of [-.2, .2]) group.add(mesh(new THREE.BoxGeometry(.05, .02, BAG.d + .02), mat('#3b3548'), x, TOP + .01, BAG.z));
+    // Sidecar: a tub on the right (-x) with its own wheel, joined by two bars.
+    if (look.sidecar) {
+        const sc = new THREE.Group(), body = mat(look.paint), dark = mat('#3b3548'), trim = mat(look.trim);
+        sc.add(mesh(new THREE.BoxGeometry(.66, .34, 1.15), body, 0, -.12, 0));              // tub
+        sc.add(mesh(new THREE.BoxGeometry(.56, .36, .5).translate(0, 0, .25), body, 0, -.1, .55).rotateX(-.35)); // nose
+        sc.add(mesh(new THREE.BoxGeometry(.5, .06, .62), dark, 0, .06, -.2));                // seat opening
+        sc.add(mesh(new THREE.BoxGeometry(.7, .05, 1.2), trim, 0, .06, 0));                  // rim
+        sc.add(mesh(new THREE.CylinderGeometry(.2, .2, .12, 14).rotateZ(Math.PI / 2), dark, -.36, -.3, -.05)); // wheel
+        sc.add(mesh(new THREE.BoxGeometry(.04, .3, .5), mat('#f6f0e4'), .0, .24, -.5));     // backrest
+        sc.position.set(-.92, -.12, -.3);
+        group.add(sc);
+        for (const z of [.15, -.65]) group.add(mesh(new THREE.BoxGeometry(.6, .05, .05), dark, -.52, -.2, z)); // bars to the deck
+    }
 
     const parts = {};
     // Headlight lamp (everyone sees it lit; your own also throws a beam on the road).

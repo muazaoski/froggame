@@ -164,7 +164,7 @@ export class Scooter {
     // Personal ride look (paint, lights, food box, add-ons): see RideLook.js.
     applyLook(look) {
         // your own scooter: the double box comes with the upgrade, whatever the saved look says
-        if (this.mine && this.world?.deliveries) look = { ...(look || {}), double: !!this.world.deliveries.upgrades?.doublebox };
+        if (this.mine && this.world?.deliveries) look = { ...(look || {}), double: !!this.world.deliveries.upgrades?.doublebox, sidecar: !!this.world.deliveries.upgrades?.sidecar };
         const next = fullLook(look);
         const prev = this.look;
         this.look = next;
