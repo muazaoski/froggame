@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { CITY } from './CityGenerator.js';
 import { roadY, slopeAlong, RIVER, mergedAt } from './CityTerrain.js';
+import { RiderInstances, RIDER_COLORS } from './RiderModel.js';
 import { PALETTE as P, toonMaterial } from './ToonStyle.js';
 import { Config } from './Config.js';
 import { HIT_BY_CAR } from './NpcSystem.js';
@@ -33,32 +34,18 @@ const HONK_LINES = ['Come ON!', 'Move it!', 'Any day now!', 'Ugh, traffic...', '
 
 const LANE = 3.8;          // lane centre offset from road centre line
 const STOP_BACK = 9;       // lane segment ends this far before the crossing centre
-export const MAX_PARTS = 26, MAX_WHEELS = 6;
+export const MAX_PARTS = 14, MAX_WHEELS = 6;
 
 const GLASS = P.glass, LIGHT = 0xfff3b0, TAIL = 0xff4d4d, INK = P.ink, RIDER = 0x58c25a;
 const CAR_COLORS = [P.tomato, P.sky, P.teal, P.pink, P.white, P.grape, P.mint, P.cobalt, P.coral, 0x9ad7ff];
 
-// A kapchai (step-through bike) and its frog rider. The jacket and helmet
-// colours follow the bike's colour, so every rider looks a bit different.
-// (Malaysian riders often wear the jacket back to front against the wind.)
-const JACKETS = [0xe8503a, 0x2f6fd0, 0xf2c14e, 0x3a3a44, 0xf4f1ea, 0x8e44ad, 0x1f9e7a];
-const HELMETS = [0xffffff, 0xd94848, 0x222b4a, 0xf2c14e, 0x2f6fd0, 0xff8ac0];
+// A kapchai (step-through bike). Its rider is the game's own frog model,
+// drawn instanced on top (RiderModel.js).
 function kapchaiParts(c) {
-    const jacket = JACKETS[((c >>> 4) ^ c) % JACKETS.length], helmet = HELMETS[((c >>> 9) + c) % HELMETS.length];
-    const skin = RIDER, pants = 0x2f3a5a;
     return [
-        // the bike: floorboard, leg shield, mudguard, rear body, seat, bars, lamps
         [0, .42, 0, .3, .12, 1.02, INK], [0, .8, .52, .44, .64, .14, c], [0, .66, .7, .17, .06, .42, c],
         [0, .8, -.42, .42, .36, .72, c], [0, 1.01, -.36, .36, .1, .7, INK], [0, 1.25, .5, .74, .05, .05, INK],
         [0, 1.13, .6, .24, .17, .1, c], [0, 1.13, .66, .17, .11, .03, LIGHT], [0, .86, -.79, .2, .08, .04, TAIL],
-        // the rider: jacket, legs, arms to the bars, a frog head, half-shell helmet, big eyes
-        [0, 1.42, -.2, .46, .56, .36, jacket],
-        [-.13, 1.09, 0, .15, .14, .44, pants], [.13, 1.09, 0, .15, .14, .44, pants],
-        [-.13, .79, .2, .13, .42, .13, pants], [.13, .79, .2, .13, .42, .13, pants],
-        [-.25, 1.36, .17, .11, .11, .56, jacket], [.25, 1.36, .17, .11, .11, .56, jacket],
-        [0, 1.86, -.12, .48, .34, .44, skin], [0, 2.03, -.2, .52, .16, .38, helmet],
-        [-.13, 1.99, .1, .16, .16, .14, P.white], [.13, 1.99, .1, .16, .16, .14, P.white],
-        [-.13, 1.99, .17, .08, .09, .03, INK], [.13, 1.99, .17, .08, .09, .03, INK],
     ];
 }
 
@@ -100,14 +87,14 @@ export const TYPES = {
     },
     // Kapchai: the little step-through motorbikes that swarm Malaysian roads.
     kapchai: {
-        w: .8, l: 1.9, h: 2.2, cruise: [9, 15], weight: 4, wheel: [.62, .16],
+        w: .8, l: 1.9, h: 2.2, cruise: [9, 15], weight: 4, wheel: [.62, .16], rider: true,
         parts: c => kapchaiParts(c),
         wheels: [[0, .66], [0, -.66]],
     },
     // The roti man: a slow kapchai with a big bread box on the back.
     rotiman: {
-        w: .95, l: 2.1, h: 2.3, cruise: [5, 7], weight: 1, color: 0x3d9bf5, wheel: [.62, .16],
-        parts: c => [...TYPES.kapchai.parts(c), [0, 1.28, -.78, .92, .72, .66, c], [0, 1.3, -.78, .94, .16, .68, P.sun], [0, 1.72, -.78, .6, .16, .3, 0xd9a25f]],
+        w: .95, l: 2.1, h: 2.3, cruise: [5, 7], weight: 1, color: 0x3d9bf5, wheel: [.62, .16], rider: true,
+        parts: c => [...TYPES.kapchai.parts(c), [0, 1.28, -1.02, .92, .72, .66, c], [0, 1.3, -1.02, .94, .16, .68, P.sun], [0, 1.72, -1.02, .6, .16, .3, 0xd9a25f]],
         wheels: [[0, .66], [0, -.66]],
     },
     police: {
@@ -158,6 +145,7 @@ export class TrafficSystem {
         const material = toonMaterial();
         this.parts = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, n * MAX_PARTS);
         this.wheels = new THREE.InstancedMesh(new THREE.CylinderGeometry(.5, .5, 1, 10), material, n * MAX_WHEELS);
+        this.riders = new RiderInstances(world.scene, n); // frogs on the bikes
         for (const mesh of [this.parts, this.wheels]) {
             mesh.name = 'Traffic';
             mesh.frustumCulled = false;
@@ -411,6 +399,7 @@ export class TrafficSystem {
             this.leaveCrossing(v);
             v.nextTurn = null; v.stuckFor = 0; v.stuckTotal = 0; v.triedReroute = false; v.atRed = false; v.parkOffset = 0;
             v.color = spec.color ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
+            v.riderColor = RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)];
             v.active = true;
             this.place(v);
             this.paint(v);
@@ -429,6 +418,7 @@ export class TrafficSystem {
     }
 
     hide(v) {
+        this.riders.hide(v.slot);
         for (let k = 0; k < MAX_PARTS; k++) this.parts.setMatrixAt(v.slot * MAX_PARTS + k, _zero);
         for (let k = 0; k < MAX_WHEELS; k++) this.wheels.setMatrixAt(v.slot * MAX_WHEELS + k, _zero);
         this.beams?.setMatrixAt(v.slot, _zero);
@@ -1171,6 +1161,7 @@ export class TrafficSystem {
                 if (v.rock.t > 1.2) v.rock = null;
             }
             _m.compose(v.pos, _q, _s.set(1, 1, 1));
+            if (v.spec.rider && !v.driverOut && !v.abandoned) this.riders.set(v.slot, _m, v.riderColor); else this.riders.hide(v.slot);
             if (this.beamMaterial?.visible) {
                 // Beam: flat on the road, starting at the front bumper. (Parked
                 // / abandoned cars and stopped drivers-out cars keep lights off.)
@@ -1194,6 +1185,7 @@ export class TrafficSystem {
                 this.wheels.setMatrixAt(v.slot * MAX_WHEELS + k, _part.premultiply(_m));
             }
         }
+        this.riders.flush();
         this.parts.instanceMatrix.needsUpdate = true;
         this.wheels.instanceMatrix.needsUpdate = true;
         if (this.beams) {
