@@ -92,6 +92,7 @@ const MAX_SPEED = 45;           // faster than any legal way of moving (scooter,
 
 // Getting busted: fine by wanted stars (index = stars).
 const POLICE_FINES = [0, 5, 10, 18, 28, 40];
+const MAX_DEBT = 100;             // unpaid fines can take you down to -$100
 const tripPay = (trip) => ({ base: Math.round(10 + trip * .12), tipMax: Math.round(4 + trip * .05), timeLimit: Math.round(trip / 6.5 + 22) });
 const finite = (...v) => v.every(n => typeof n === 'number' && Number.isFinite(n));
 const weekStartUtc = () => {
@@ -321,9 +322,11 @@ function attach(io, db, { auth, players }) {
             reply({ ok: true, fit: w.upgrades._fit });
         });
 
-        // Busted: the police fine scales with your wanted stars, never more
-        // than you have. (The stars are the client's word, but a fine only
-        // ever costs the sender, so there's nothing to gain by lying.)
+        // Busted: the police fine scales with your wanted stars. Can't pay?
+        // It goes on your tab: cash can go negative (down to -MAX_DEBT) and
+        // your next deliveries pay it off; the shops won't sell to you until
+        // you're back above the price. (The stars are the client's word, but a
+        // fine only ever costs the sender, so there's nothing to gain by lying.)
         socket.on('econ:busted', (stars, cb) => {
             const s = session(), reply = typeof cb === 'function' ? cb : () => {};
             if (!s) return reply({ ok: false, fine: 0 });
@@ -331,13 +334,13 @@ function attach(io, db, { auth, players }) {
             if (now - (s.lastBust || 0) < 8000) return reply({ ok: false, fine: 0 });
             s.lastBust = now;
             const st = Math.max(1, Math.min(5, Math.floor(Number(stars)) || 1));
-            const w = load(s), fine = Math.min(Math.max(0, w.money), POLICE_FINES[st]);
+            const w = load(s), after = Math.max(-MAX_DEBT, Math.min(w.money, w.money - POLICE_FINES[st])), fine = w.money - after;
             if (fine > 0) {
-                w.money -= fine;
+                w.money = after;
                 save(s, w);
                 q.log.run(s.owner, s.userId, -fine, `Police fine · ${'★'.repeat(st)}`, 'fine');
             }
-            reply({ ok: true, fine, charged: POLICE_FINES[st], stars: st });
+            reply({ ok: true, fine, charged: POLICE_FINES[st], stars: st, money: w.money, maxDebt: MAX_DEBT });
             socket.emit('econ:state', state(s));
         });
 

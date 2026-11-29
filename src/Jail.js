@@ -205,10 +205,12 @@ export class Jail {
         const f = this.fine, stars = '★'.repeat(this.stars || 1);
         let fineText = 'Counting your fine…';
         if (f) {
+            const owe = f.money < 0 ? ` · you owe <b>${money(-f.money)}</b>` : '';
             if (f.offline) fineText = 'No fine this time.';
-            else if (f.fine >= f.charged) fineText = `Fined <b>${money(f.fine)}</b>`;
-            else if (f.fine > 0) fineText = `Fined <b>${money(f.fine)}</b> (all you had)`;
-            else fineText = "Fine waived: you're broke";
+            else if (f.fine >= f.charged) fineText = `Fined <b>${money(f.fine)}</b>${owe}`;
+            else if (f.fine > 0) fineText = `Fined <b>${money(f.fine)}</b>${owe} (debt limit)`;
+            else fineText = `Already <b>${money(f.maxDebt || 100)}</b> in debt: they let it slide`;
+            if (f.money < 0) fineText += "<div class=\"cx-debt\">Deliveries pay it off. Shops won't sell to you until you're back in the green.</div>";
         }
         this.ui.innerHTML = `<div class="cx-title">🚔 HOLDING CELL</div>
             <div class="cx-stars">${stars}</div>

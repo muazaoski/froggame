@@ -26,7 +26,8 @@ const MENUS = {
 const CUSTOMERS = ['Kermit', 'Lily', 'Hopkins', 'Ribbitson', 'Toadette', 'Pond Auntie', 'Croaky', 'Mr. Puddle', 'Fernanda', 'Tad', 'Bullfrog Bob', 'Aunty Mei'];
 
 const PICKUP_RADIUS = 3.4, DROP_RADIUS = 3.4;
-const fmt = (n) => '$' + Math.round(n).toLocaleString('en-US');
+// Negative cash (unpaid police fines) reads -$28, not $-28.
+const fmt = (n) => (Math.round(n) < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
 export const money = fmt;
 
 // ---------------------------------------------------------------- wallet
@@ -65,7 +66,12 @@ export class Wallet {
         this.render();
     }
 
-    render() { if (this.amountEl) this.amountEl.textContent = fmt(this.money); }
+    render() {
+        if (!this.amountEl) return;
+        this.amountEl.textContent = fmt(this.money);
+        this.el.classList.toggle('debt', this.money < 0);
+        this.el.title = this.money < 0 ? 'You owe the police. Deliveries pay it off.' : '';
+    }
 
     // Visual "+$34" / "-$150" pop (the amount itself comes from the server).
     pop(amount) {

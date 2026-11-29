@@ -1109,3 +1109,5 @@ body.in-garage #interact-btn, body.in-garage .interact-button { display: none !i
 #cell-ui .cx-bar i { display: block; height: 100%; width: 0; background: #45d36a; transition: width .25s linear; }
 #cell-ui .cx-line { margin-top: 8px; font: 700 13px var(--hud-font); opacity: .75; }
 @media (max-width: 640px) { #cell-ui { top: 8px; padding: 9px 12px 10px; } #cell-ui .cx-time { font-size: 20px; } }
+#money-hud.debt .mh-amount { color: #ff5a5a; }
+#cell-ui .cx-debt { margin-top: 4px; font: 700 12px var(--hud-font); color: #b3261e; }
