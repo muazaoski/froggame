@@ -78,6 +78,7 @@ export function groundY(x, z) {
         if (i === LEMBAH.i && j === LEMBAH.j && Math.abs(x - i * P) < LEMBAH.half && Math.abs(z - j * P) < LEMBAH.half) return -LEMBAH.depth;
         return blockLevel(i, j);
     }
+    if (inRiver(x, z)) return RIVER.bed;
     return roadY(x, z);
 }
 
@@ -91,3 +92,24 @@ export function slopeAlong(x, z, fx, fz) {
 export function westEdgeY(z) { return groundY(-CITY.edge + .5, z); }
 
 export function isHilly(x, z) { return groundY(x, z) !== 0; }
+
+// Sungai Katak (phase 3): a concrete-banked river where the north-south road
+// at x = 90 used to be. It comes out of a culvert in the north wall, runs
+// under a bridge at every crossing, under the promenade and across the
+// beach into the sea. Its level rises in a long storm (Flood.js).
+export const RIVER = { x: 90, half: 8, z0: -338, z1: 342, bed: -3.5, base: -1.3, level: -1.3, name: 'Sungai Katak' };
+// Bridges: every east-west road crossing, and the promenade (z 278..292).
+export function onBridge(z) {
+    if (z > 278 - .01 && z < CITY.shoreZ) return true;
+    const k = Math.round(z / P + .5 - CITY.minJ), nz = nodeZ(k);
+    return k >= 0 && k <= CITY.maxJ - CITY.minJ + 1 && Math.abs(z - nz) <= ROAD;
+}
+export function inRiver(x, z) {
+    return Math.abs(x - RIVER.x) < RIVER.half && z > RIVER.z0 && z < RIVER.z1 && !onBridge(z);
+}
+// Where there is water you can swim in, its surface height (or null).
+export function waterSurfaceAt(x, z) {
+    if (Math.abs(x - RIVER.x) < RIVER.half && z > RIVER.z0 && z < RIVER.z1) return z > 282 ? Math.max(RIVER.level, CITY.waterY) : RIVER.level;
+    if (z > CITY.beachEndZ) return CITY.waterY;
+    return null;
+}

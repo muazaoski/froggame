@@ -50,7 +50,7 @@ import { Market } from './Market.js';
 import { Waypoint } from './MapView.js';
 import { LrtTrain } from './Elevated.js';
 import { heightAt, LAND } from './Countryside.js';
-import { groundY } from './CityTerrain.js';
+import { groundY, waterSurfaceAt } from './CityTerrain.js';
 import { Wildlife } from './Wildlife.js';
 import { RouteTraffic } from './RouteTraffic.js';
 import { CemeteryNight } from './CemeteryNight.js';
@@ -1490,7 +1490,8 @@ transform - origin: right center;
         if ((this.waterLevel !== null || this.flood) && this.localFrog && this.localFrog.mesh) {
             const playerY = this.localFrog.mesh.position.y;
             // Below the canal water, or floating in a flooded street (Flood.js).
-            const isUnderwater = playerY < (this.waterLevel ?? -Infinity) || (!!this.localFrog.inFlood && this.localFrog.body.position.y < this.flood.level + .15);
+            const mp = this.localFrog.mesh.position, surface = this.waterLevel === null ? null : waterSurfaceAt(mp.x, mp.z);
+            const isUnderwater = playerY < (surface ?? -Infinity) || (!!this.localFrog.inFlood && this.localFrog.body.position.y < this.flood.level + .15);
 
             // Update frog's underwater state
             if (this.localFrog.isUnderwater !== isUnderwater) {
@@ -1522,7 +1523,7 @@ transform - origin: right center;
 
         // Update Ball
         if (this.ball) {
-            this.ball.update(dt, this.waterLevel);
+            this.ball.update(dt, this.ball.body ? waterSurfaceAt(this.ball.body.position.x, this.ball.body.position.z) : null);
 
             if (this.isBallAuthority && this.network && this.ball.body) {
                 const vel = this.ball.body.velocity;

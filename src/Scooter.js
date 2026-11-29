@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { waterSurfaceAt } from './CityTerrain.js';
 import { hitNormal } from './HitNormal.js';
 import { toonFromStandard } from './ToonStyle.js';
 import * as CANNON from 'cannon-es';
@@ -553,6 +554,14 @@ export class Scooter {
         this.prevVy = vy;
         this.hitNpcs();
         if (!this.rider) return;
+        // Into the river (or the sea): the scooter sinks, the frog swims.
+        const surface = waterSurfaceAt(this.body.position.x, this.body.position.z);
+        if (surface !== null && this.body.position.y < surface - .25) {
+            this.world?.showToast?.('Splash! Your scooter is in the water. Call another from your phone.');
+            this.world?.audio?.playSpatial?.('splash_step', this.mesh.position.clone(), { volume: 1 });
+            this.wipeout(null, 2);
+            return;
+        }
 
         // Get input (none while you're still wobbling from a hit)
         const control = this.stun <= 0;

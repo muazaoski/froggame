@@ -15,7 +15,7 @@ import {
 } from './ToonStyle.js';
 import { buildCountryside, areaAt } from './Countryside.js';
 import { buildElevated } from './Elevated.js';
-import { blockLevel, nodeLevel, nodeX, nodeZ, roadY, groundY, LEMBAH } from './CityTerrain.js';
+import { blockLevel, nodeLevel, nodeX, nodeZ, roadY, groundY, LEMBAH, RIVER, inRiver } from './CityTerrain.js';
 
 export const CITY = {
     seed: 20261128,
@@ -317,6 +317,7 @@ export class CityGenerator {
         }
         this.buildRoads();
         this.buildSeaside();
+        this.buildRiver();
         this.buildBackdrop();
         // West of the wall: the E99 expressway and Kampung Hijau (Countryside.js).
         this.countryside = buildCountryside(this);
@@ -430,9 +431,22 @@ export class CityGenerator {
         // The ground slab, cut around the sunken park (Taman Lembah).
         const hx = LEMBAH.i * CITY.pitch, hz = LEMBAH.j * CITY.pitch, LH = LEMBAH.half;
         const X0 = -CITY.edge, X1 = CITY.edge, Z0 = -CITY.edge, Z1 = CITY.shoreZ;
-        for (const [x0, x1, z0, z1, y, name] of [
-            [X0, hx - LH, Z0, Z1, -1, 'City ground'], [hx + LH, X1, Z0, Z1, -1, 'City ground'],
-            [hx - LH, hx + LH, Z0, hz - LH, -1, 'City ground'], [hx - LH, hx + LH, hz + LH, Z1, -1, 'City ground'],
+        // ... and along Sungai Katak.
+        const RX0 = RIVER.x - RIVER.half, RX1 = RIVER.x + RIVER.half;
+        const cut = (r, a0, a1, b0, b1) => {
+            const [x0, x1, z0, z1] = r;
+            if (a1 <= x0 || a0 >= x1 || b1 <= z0 || b0 >= z1) return [r];
+            const out = [], cx0 = Math.max(x0, a0), cx1 = Math.min(x1, a1);
+            if (a0 > x0) out.push([x0, a0, z0, z1]);
+            if (a1 < x1) out.push([a1, x1, z0, z1]);
+            if (b0 > z0) out.push([cx0, cx1, z0, b0]);
+            if (b1 < z1) out.push([cx0, cx1, b1, z1]);
+            return out;
+        };
+        let pieces = [[X0, X1, Z0, Z1]];
+        for (const h of [[hx - LH, hx + LH, hz - LH, hz + LH], [RX0, RX1, Z0, Z1]]) pieces = pieces.flatMap(r => cut(r, ...h));
+        for (const [x0, x1, z0, z1, y = -1, name = 'City ground'] of [
+            ...pieces,
             [hx - LH, hx + LH, hz - LH, hz + LH, -LEMBAH.depth - 1, 'Taman Lembah floor'],
         ]) {
             const gw = x1 - x0, gd = z1 - z0;
@@ -444,19 +458,24 @@ export class CityGenerator {
         }
 
         // Beach and the slope down to the sea floor.
-        const sand = new THREE.Mesh(new THREE.BoxGeometry(w, 2, CITY.beachEndZ - CITY.shoreZ), toonMaterial({ color: P.sand }));
-        sand.position.set(0, -1, (CITY.shoreZ + CITY.beachEndZ) / 2); sand.receiveShadow = true; sand.name = 'Beach';
-        this.group.add(sand); this.groundMeshes.push(sand);
-        this.boxBody(0, -1, sand.position.z, w, 2, CITY.beachEndZ - CITY.shoreZ, 0, true);
+        // (both cut where the river runs out to sea)
+        const sandMat = toonMaterial({ color: P.sand }), slopeMat = toonMaterial({ color: 0xe9c98a });
         const slopeLen = 24, drop = 6, angle = Math.atan2(drop, slopeLen), len = Math.hypot(drop, slopeLen);
-        const slope = new THREE.Mesh(new THREE.BoxGeometry(w, 2, len), toonMaterial({ color: 0xe9c98a }));
-        slope.position.set(0, -drop / 2 - Math.cos(angle), CITY.beachEndZ + slopeLen / 2 - Math.sin(angle));
-        slope.rotation.x = angle; slope.receiveShadow = true;
-        this.group.add(slope); this.groundMeshes.push(slope);
-        const slopeBody = new CANNON.Body({ mass: 0, material: this.physics.groundMaterial, collisionFilterGroup: this.physics.FILTER_TERRAIN });
-        slopeBody.addShape(new CANNON.Box(new CANNON.Vec3(w / 2, 1, len / 2)));
-        slopeBody.position.copy(slope.position); slopeBody.quaternion.setFromEuler(angle, 0, 0);
-        this.physics.world.addBody(slopeBody); this.alwaysBodies.push(slopeBody);
+        for (const [x0, x1] of [[X0, RX0], [RX1, X1]]) {
+            const sw = x1 - x0, mx = (x0 + x1) / 2;
+            const sand = new THREE.Mesh(new THREE.BoxGeometry(sw, 2, CITY.beachEndZ - CITY.shoreZ), sandMat);
+            sand.position.set(mx, -1, (CITY.shoreZ + CITY.beachEndZ) / 2); sand.receiveShadow = true; sand.name = 'Beach';
+            this.group.add(sand); this.groundMeshes.push(sand);
+            this.boxBody(mx, -1, sand.position.z, sw, 2, CITY.beachEndZ - CITY.shoreZ, 0, true);
+            const slope = new THREE.Mesh(new THREE.BoxGeometry(sw, 2, len), slopeMat);
+            slope.position.set(mx, -drop / 2 - Math.cos(angle), CITY.beachEndZ + slopeLen / 2 - Math.sin(angle));
+            slope.rotation.x = angle; slope.receiveShadow = true;
+            this.group.add(slope); this.groundMeshes.push(slope);
+            const slopeBody = new CANNON.Body({ mass: 0, material: this.physics.groundMaterial, collisionFilterGroup: this.physics.FILTER_TERRAIN });
+            slopeBody.addShape(new CANNON.Box(new CANNON.Vec3(sw / 2, 1, len / 2)));
+            slopeBody.position.copy(slope.position); slopeBody.quaternion.setFromEuler(angle, 0, 0);
+            this.physics.world.addBody(slopeBody); this.alwaysBodies.push(slopeBody);
+        }
         const floorZ = CITY.beachEndZ + slopeLen;
         const seabed = new THREE.Mesh(new THREE.BoxGeometry(1800, 2, 700), toonMaterial({ color: 0x3fa7b8 }));
         seabed.position.set(0, -drop - 1, floorZ + 350); this.group.add(seabed);
@@ -549,6 +568,110 @@ export class CityGenerator {
             for (const h of [.55, 1.08]) this.batches.detail.add(rx, level + h, rz, along ? B - 1 : .08, .08, along ? .08 : B - 1, HILL_RAIL);
             this.yOff = level; this.boxBody(rx, .55, rz, along ? B - 1 : .2, .9, along ? .2 : B - 1); this.yOff = 0;
         }
+    }
+
+    // Sungai Katak: a concrete channel (like the Klang through KL) from a
+    // culvert in the north wall to the sea, bridged at every crossing and
+    // by the promenade. Brown, slow, rising in a long storm (see update).
+    buildRiver() {
+        const R = RIVER, X0 = R.x - R.half, X1 = R.x + R.half, Z0 = R.z0, Z1 = R.z1, bed = R.bed;
+        const CONCRETE = 0xc2bcae, STAIN = 0x8f8877;
+        const len = Z1 - Z0, mz = (Z0 + Z1) / 2;
+        // bed
+        this.batches.solid.add(R.x, bed - 1, mz, X1 - X0, 2, len, 0x6e5f43);
+        this.boxBody(R.x, bed - 1, mz, X1 - X0, 2, len, 0, true);
+        // walls, from the bed up to street level, as far as the end of the beach
+        const wallEnd = CITY.beachEndZ, wl = wallEnd - Z0, wz = (Z0 + wallEnd) / 2;
+        for (const s of [-1, 1]) {
+            const x = R.x + s * (R.half - .3);
+            this.batches.solid.add(x, bed / 2, wz, .6, -bed, wl, CONCRETE);
+            this.boxBody(x, bed / 2, wz, .6, -bed, wl, 0, true);
+            this.batches.trim.add(x - s * .31, -1.05, wz, .03, .5, wl, STAIN);               // tide line
+            for (let z = Z0 + 3; z < wallEnd - 2; z += 4.5) this.batches.detail.add(x - s * .31, -.55, z, .04, .28, .28, 0x34322e); // weep holes
+        }
+        // the culvert it comes out of, in the north wall
+        this.batches.detail.add(R.x, bed / 2, Z0 + .15, X1 - X0, -bed, .3, 0x1b1e24);
+        // bridges: a deck at every east-west crossing, with fascia beams and rails
+        const NZ = CITY.maxJ - CITY.minJ + 1;
+        for (let k = 0; k <= NZ; k++) {
+            const z = nodeZ(k);
+            this.batches.solid.add(R.x, -.25, z, X1 - X0, .5, 16, P.asphalt);
+            this.boxBody(R.x, -.25, z, X1 - X0, .5, 16);
+            for (const s of [-1, 1]) {
+                if (k === NZ && s > 0) continue; // runs straight on into the promenade
+                const ez = z + s * 8;
+                this.batches.trim.add(R.x, -.5, ez, X1 - X0 + .4, .9, .35, 0xd8d2c4);
+                this.rail(X0 + .3, ez - s * .25, X1 - .3, ez - s * .25);
+            }
+            this.batches.trim.add(R.x, .04, z, .3, .02, 14, P.white); // a centre line across
+        }
+        // the promenade bridge (the paving itself is already drawn over it)
+        this.batches.solid.add(R.x, -.25, (278 + CITY.shoreZ) / 2, X1 - X0, .5, CITY.shoreZ - 278, 0xd8d2c4);
+        this.boxBody(R.x, -.25, (278 + CITY.shoreZ) / 2, X1 - X0, .5, CITY.shoreZ - 278);
+        // riverside rails along the sidewalks of the blocks either side
+        // and a flight of steps down each bank (west at the north end of each
+        // stretch, east at the south end) so a swimming frog can climb out.
+        for (let j = CITY.minJ; j <= CITY.maxJ; j++) {
+            const z0 = j * CITY.pitch - CITY.block / 2 + .4, z1 = j * CITY.pitch + CITY.block / 2 - .4;
+            for (const s of [-1, 1]) {
+                const dir = s < 0 ? 1 : -1, zs = s < 0 ? z0 + .1 : z1 - .1;    // landing end, steps run away from it
+                const sx = R.x + s * (R.half - .6 - 1.1);
+                for (let k = 0; k < 6; k++) {
+                    const top = -k * (-bed / 6), zc = zs + dir * (k + .5) * 1.1;
+                    this.batches.solid.add(sx, (top + bed) / 2, zc, 2.2, top - bed, 1.1, k % 2 ? 0xb3ad9f : CONCRETE);
+                    this.boxBody(sx, (top + bed) / 2, zc, 2.2, top - bed, 1.1);
+                }
+                const x = s < 0 ? X0 - .3 : X1 + .3;
+                if (s < 0) this.rail(x, z0 + 1.6, x, z1); else this.rail(x, z0, x, z1 - 1.6);
+            }
+        }
+        // a sign on each bank at the first bridge south of the flyover
+        { const sign = this.atlas.sign('SUNGAI KATAK', 0x2c6e9e, P.white, 'JANGAN BUANG SAMPAH');
+          for (const s of [-1, 1]) {
+              const x = R.x + s * (R.half + 1.6), z = 54, face = s < 0 ? Math.PI / 2 : -Math.PI / 2;
+              this.quad(sign, x - s * .07, 2.2, z, 4.4, 1.1, face); this.quad(sign, x + s * .07, 2.2, z, 4.4, 1.1, face + Math.PI);
+              this.batches.detail.add(x, 2.2, z, .1, 1.2, 4.5, 0x2c6e9e);
+              for (const t of [-1.8, 1.8]) this.batches.cyl.add(x, .8, z + t, .12, 1.6, .12, P.ink);
+          } }
+
+        // The water: one long plane with a scrolling streak texture (it flows
+        // south), two moored sampans and a drifting log that ride on it.
+        const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = '#8c7f57'; g.fillRect(0, 0, 64, 256);
+        for (let k = 0; k < 26; k++) {
+            g.fillStyle = k % 3 ? 'rgba(255,240,200,.16)' : 'rgba(60,50,30,.18)';
+            const x = (k * 37) % 60, y = (k * 71) % 250;
+            g.fillRect(x, y, 2 + (k % 3), 14 + (k * 13) % 30);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(1, len / 22); tex.colorSpace = THREE.SRGBColorSpace;
+        const waterMat = toonMaterial({ map: tex, transparent: true, opacity: .93 });
+        const water = new THREE.Mesh(new THREE.PlaneGeometry(X1 - X0 - 1.2, len), waterMat);
+        water.rotation.x = -Math.PI / 2; water.name = 'Sungai Katak';
+        const float = new THREE.Group(); float.position.set(0, R.level, 0);
+        water.position.set(R.x, 0, mz); float.add(water);
+        const wood = toonMaterial({ color: 0x7a5233 }), blue = toonMaterial({ color: 0x2f6fb0 });
+        for (const [x, z, ry, mat] of [[R.x - 4.6, 125, .04, wood], [R.x + 4.4, -182, -.05, blue]]) {
+            const boat = new THREE.Group();
+            const hull = new THREE.Mesh(new THREE.BoxGeometry(1.5, .45, 4.6), mat); hull.position.y = .05; boat.add(hull);
+            for (const s of [-1, 1]) { const end = new THREE.Mesh(new THREE.BoxGeometry(1.1, .4, .9), mat); end.position.set(0, .22, s * 2.5); end.rotation.x = s * .35; boat.add(end); }
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(1.4, .08, .4), wood); seat.position.y = .3; boat.add(seat);
+            boat.position.set(x, 0, z); boat.rotation.y = ry; boat.traverse(o => { if (o.isMesh) o.castShadow = true; });
+            float.add(boat);
+        }
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(.22, .26, 3.2, 7), wood);
+        log.rotation.z = Math.PI / 2; log.position.set(R.x, .05, 0); float.add(log);
+        this.group.add(float);
+        this.river = { float, tex, log, logZ: -300 };
+    }
+
+    // A railing from (x0, z0) to (x1, z1) on street level, with a low collider.
+    rail(x0, z0, x1, z1) {
+        const len = Math.hypot(x1 - x0, z1 - z0), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, ry = Math.atan2(x1 - x0, z1 - z0);
+        for (let u = 0; u <= len + .01; u += 2.2) this.batches.detail.add(x0 + (x1 - x0) * u / len, .7, z0 + (z1 - z0) * u / len, .1, 1, .1, HILL_RAIL);
+        for (const h of [.6, 1.12]) this.batches.detail.add(mx, h, mz, .08, .08, len, HILL_RAIL, ry);
+        this.boxBody(mx, .6, mz, .2, .9, len, ry, len > CITY.colliderCell);
     }
 
     // Run a builder only for its random numbers: nothing is drawn or collides.
@@ -1238,6 +1361,7 @@ export class CityGenerator {
 
     car(x, z, ry) {
         const color = this.pick(CAR_COLORS), van = this.chance(.25);
+        if (inRiver(x, z) || inRiver(x, z + 2.4) || inRiver(x, z - 2.4)) return;
         const ys = [roadY(x - 2.6, z - 2.6), roadY(x + 2.6, z - 2.6), roadY(x - 2.6, z + 2.6), roadY(x + 2.6, z + 2.6)];
         if (Math.max(...ys) - Math.min(...ys) > .05) return; // on a hill road: no parking
         const keepY = this.yOff; this.yOff = Batch.yOff = ys[0];
@@ -1269,6 +1393,7 @@ export class CityGenerator {
         const x0 = (CITY.minI - .5) * P2 - roadHalf, x1 = (CITY.maxI + .5) * P2 + roadHalf;
         // Road markings lie on the road surface (tilted on the hill roads).
         const mark = (x, y, z, sx, sy, sz, color) => {
+            if (inRiver(x, z)) return;
             const gy = roadY(x, z);
             const tx = Math.atan((roadY(x + 1, z) - roadY(x - 1, z)) / 2), tz = Math.atan((roadY(x, z + 1) - roadY(x, z - 1)) / 2);
             this.batches.flat.add(x, y + gy, z, sx, sy, sz, color, 0, -tz, tx);
@@ -1341,14 +1466,19 @@ export class CityGenerator {
         for (let x = -CITY.edge + 30; x < CITY.edge; x += 60) {
             this.batches.detail.add(x, .3, CITY.shoreZ + .8, 4, .3, 1.6, P.cream);
         }
-        for (let x = -CITY.edge + 10; x < CITY.edge - 5; x += 16) this.palm(x + this.r(-2, 2), promZ0 + 6 + this.r(-1, 1), this.r(.9, 1.2));
+        for (let x = -CITY.edge + 10; x < CITY.edge - 5; x += 16) {
+            const plant = () => this.palm(x + this.r(-2, 2), promZ0 + 6 + this.r(-1, 1), this.r(.9, 1.2));
+            if (Math.abs(x - RIVER.x) < RIVER.half + 4) this.dryRun(plant); else plant();
+        }
         // Beach umbrellas, towels and a lifeguard tower.
         for (let k = 0; k < 26; k++) {
             const x = this.r(-CITY.edge + 8, CITY.edge - 8), z = this.r(CITY.shoreZ + 5, CITY.beachEndZ - 4);
             const c = this.pick([P.coral, P.sky, P.sun, P.teal, P.pink]);
+            const towel = this.pick([P.white, P.sun, P.mint]), turn = this.r(-.4, .4);
+            if (Math.abs(x - RIVER.x) < RIVER.half + 3) continue;
             this.batches.cyl.add(x, 1.4, z, .12, 2.8, .12, P.white);
             this.batches.cone.add(x, 2.9, z, 4, .9, 4, c);
-            this.batches.flat.add(x + 1.6, .03, z + .5, 1.4, .05, 2.6, this.pick([P.white, P.sun, P.mint]), this.r(-.4, .4));
+            this.batches.flat.add(x + 1.6, .03, z + .5, 1.4, .05, 2.6, towel, turn);
         }
         const lx = 40, lz = CITY.shoreZ + 14;
         for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) this.batches.cyl.add(lx + a, 2, lz + b, .2, 4, .2, P.white);
@@ -1430,6 +1560,17 @@ export class CityGenerator {
     }
 
     update(dt) {
+        if (this.river) {
+            const r = this.river, f = this.world.flood;
+            RIVER.level = RIVER.base + Math.min(1, (f?.level || 0) / .85) * 1.1;
+            r.float.position.y += (RIVER.level - r.float.position.y) * Math.min(1, dt * 2);
+            const storm = this.world.environment?.state?.rain || 0;
+            r.tex.offset.y += dt * (.05 + storm * .12);
+            r.logZ += dt * (1.1 + storm * 2.2);
+            if (r.logZ > RIVER.z1 - 30) r.logZ = RIVER.z0 + 10;
+            r.log.position.z = r.logZ; r.log.position.y = .05 + Math.sin(performance.now() * .0015) * .04;
+            r.log.rotation.x = Math.sin(r.logZ * .05) * .3;
+        }
         for (const a of this.animated) {
             if (a.object) a.object.rotation.z -= a.speed * dt;
             else if (a.cloud) {

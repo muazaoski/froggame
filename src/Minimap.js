@@ -4,7 +4,7 @@
 // around the player, rotated, and draw traffic, cops, other frogs and you on
 // top. The rim flashes red/blue while you're wanted.
 import { CITY } from './CityGenerator.js';
-import { blockLevel, LEMBAH, BUKIT } from './CityTerrain.js';
+import { blockLevel, LEMBAH, BUKIT, RIVER, inRiver } from './CityTerrain.js';
 
 const PX = 1.5;                 // offscreen pixels per world unit
 const X0 = -1020, X1 = 380;     // painted world bounds (city + countryside to the west)
@@ -114,6 +114,19 @@ export class Minimap {
             } else if (kind === 'skate') {
                 g.beginPath(); g.ellipse(cx, cz, 13, 8, 0, 0, Math.PI * 2); g.fillStyle = '#f6f0e4'; g.fill(); g.stroke();
             }
+        }
+        // Sungai Katak and its bridges.
+        {
+            const x0 = RIVER.x - RIVER.half, w = RIVER.half * 2;
+            g.fillStyle = '#5aa7c2'; g.fillRect(x0, RIVER.z0, w, CITY.beachEndZ + 2 - RIVER.z0);
+            g.strokeStyle = INK; g.lineWidth = 1;
+            g.beginPath(); g.moveTo(x0, RIVER.z0); g.lineTo(x0, CITY.beachEndZ); g.moveTo(x0 + w, RIVER.z0); g.lineTo(x0 + w, CITY.beachEndZ); g.stroke();
+            for (let j = CITY.minJ; j <= CITY.maxJ + 1; j++) {
+                const z = (j - .5) * CITY.pitch;
+                g.fillStyle = ROAD; g.fillRect(x0 - 1, z - 8, w + 2, 16);
+                g.beginPath(); g.moveTo(x0 - 1, z - 8); g.lineTo(x0 + w + 1, z - 8); g.moveTo(x0 - 1, z + 8); g.lineTo(x0 + w + 1, z + 8); g.stroke();
+            }
+            g.fillStyle = '#f6ead0'; g.fillRect(x0 - 1, 278, w + 2, CITY.shoreZ - 278);
         }
         // Houses: a small roof square at each door, nudged into the lot.
         for (const h of city?.houses || []) {
@@ -303,7 +316,7 @@ export class Minimap {
         const i = Math.round(pp.x / CITY.pitch), j = Math.round(pp.z / CITY.pitch);
         const area = this.world.city?.areaAt?.(pp.x, pp.z);
         const lvl = blockLevel(i, j);
-        let name = i === LEMBAH.i && j === LEMBAH.j && Math.abs(pp.x - i * CITY.pitch) < 26 && Math.abs(pp.z - j * CITY.pitch) < 26 ? LEMBAH.name
+        let name = inRiver(pp.x, pp.z) ? RIVER.name : i === LEMBAH.i && j === LEMBAH.j && Math.abs(pp.x - i * CITY.pitch) < 26 && Math.abs(pp.z - j * CITY.pitch) < 26 ? LEMBAH.name
             : lvl > 0 && !area && Math.abs(pp.x - i * CITY.pitch) < 30 && Math.abs(pp.z - j * CITY.pitch) < 30 ? BUKIT.name
             : area === 'cemetery' ? 'Tanah Perkuburan' : area === 'highway' ? 'Lebuhraya E99' : area === 'kampung' ? 'Kampung Hijau' : pp.z > CITY.shoreZ ? 'Beach' : DISTRICT[this.world.city?.blockKind?.(i, j)] || '';
         if (pp.z > CITY.beachEndZ + 6) name = 'Open Water';
