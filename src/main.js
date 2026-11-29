@@ -34,6 +34,7 @@ import { setupMobileGate, setupServiceWorker } from './MobileGate.js';
 import { Garage } from './Garage.js';
 import { Store } from './Store.js';
 import { Horns } from './Horns.js';
+import { Jail } from './Jail.js';
 
 // Phones/tablets: installed app (PWA) + landscape only. Service worker in production.
 setupMobileGate();
@@ -2213,6 +2214,7 @@ function setupPoseEditor(frog) {
         world.store = new Store(world, world.deliveries);
         world.store.bindPointer();
         // Scooter horns (H / 📯).
+        world.jail = new Jail(world, world.deliveries);
         world.horns = new Horns(world, input, world.deliveries);
         setupBloodToggle(world);
         setupSkyOptions(world);

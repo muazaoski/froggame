@@ -90,6 +90,8 @@ const NEAR = 9;                 // metres: server position must be this close to
 const MIN_GAP_MS = 8000;        // at most one delivery every 8 s
 const MAX_SPEED = 45;           // faster than any legal way of moving (scooter, swings)
 
+// Getting busted: fine by wanted stars (index = stars).
+const POLICE_FINES = [0, 5, 10, 18, 28, 40];
 const tripPay = (trip) => ({ base: Math.round(10 + trip * .12), tipMax: Math.round(4 + trip * .05), timeLimit: Math.round(trip / 6.5 + 22) });
 const finite = (...v) => v.every(n => typeof n === 'number' && Number.isFinite(n));
 const weekStartUtc = () => {
@@ -317,6 +319,26 @@ function attach(io, db, { auth, players }) {
             save(s, w);
             shareLook(s);
             reply({ ok: true, fit: w.upgrades._fit });
+        });
+
+        // Busted: the police fine scales with your wanted stars, never more
+        // than you have. (The stars are the client's word, but a fine only
+        // ever costs the sender, so there's nothing to gain by lying.)
+        socket.on('econ:busted', (stars, cb) => {
+            const s = session(), reply = typeof cb === 'function' ? cb : () => {};
+            if (!s) return reply({ ok: false, fine: 0 });
+            const now = Date.now();
+            if (now - (s.lastBust || 0) < 8000) return reply({ ok: false, fine: 0 });
+            s.lastBust = now;
+            const st = Math.max(1, Math.min(5, Math.floor(Number(stars)) || 1));
+            const w = load(s), fine = Math.min(Math.max(0, w.money), POLICE_FINES[st]);
+            if (fine > 0) {
+                w.money -= fine;
+                save(s, w);
+                q.log.run(s.owner, s.userId, -fine, `Police fine · ${'★'.repeat(st)}`, 'fine');
+            }
+            reply({ ok: true, fine, charged: POLICE_FINES[st], stars: st });
+            socket.emit('econ:state', state(s));
         });
 
         socket.on('econ:leaderboard', (cb) => {

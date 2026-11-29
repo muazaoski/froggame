@@ -159,22 +159,25 @@ export class PoliceSystem {
         v.speed = 0;
     }
 
-    // BUSTED: arrested by a cop. Brief cuffed pause, then released at the plaza.
+    // BUSTED: arrested by a cop. Brief cuffed pause, then a fine and a few
+    // seconds in the holding cell (Jail.js), then released at the plaza.
     bust(cop) {
         if (this.busting) return;
         this.busting = true;
-        const frog = this.world.localFrog;
+        const frog = this.world.localFrog, stars = Math.max(1, this.world.wanted?.level || 1);
         this.world.wanted?.clear('busted');
         this.showBanner('BUSTED', 'busted');
-        cop?.say?.('Book him!', false);
+        cop?.say?.("Book 'em!", false);
+        const pause = this.world.jail ? 1700 : 2600;
         if (frog) {
-            frog.arrestedUntil = performance.now() + 2600;
+            frog.arrestedUntil = performance.now() + pause;
             frog.finishTongue?.(true);
             if (frog.isRidingScooter && frog.currentScooter) frog.currentScooter.dismount();
             frog.body.velocity.set(0, 0, 0);
         }
         setTimeout(() => {
-            if (frog?.body) {
+            if (frog?.body && this.world.jail && !frog.isDead) this.world.jail.lockUp(stars);
+            else if (frog?.body) {
                 const s = this.world.getSpawnPoint();
                 frog.body.position.set(s.x, s.y, s.z);
                 frog.body.velocity.set(0, 0, 0);
@@ -183,7 +186,7 @@ export class PoliceSystem {
             }
             for (const c of [...(this.world.npcs?.cops || [])]) if (c.active) this.world.npcs.removeCop(c);
             this.busting = false;
-        }, 2600);
+        }, pause);
     }
 
     // Two-tone siren synthesised with WebAudio; louder as cruisers get close.

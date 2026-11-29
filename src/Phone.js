@@ -284,6 +284,7 @@ export class Phone {
 
     teleportHome() {
         const frog = this.world.localFrog, h = this.homeHouse();
+        if (this.world.jail?.inside) { this.world.showToast?.("You're in a cell. Nice try, frog."); return; }
         if (!frog?.body || !h || (this.world.wanted?.level || 0) > 0 || this.cooldowns.home) return;
         if (frog.isRidingScooter && frog.currentScooter) frog.currentScooter.dismount();
         frog.finishTongue?.(true);
@@ -308,6 +309,7 @@ export class Phone {
     callScooter() {
         const frog = this.world.localFrog, p = frog?.body?.position;
         if (!p || frog.isRidingScooter || this.cooldowns.scooter) return;
+        if (this.world.inGarage) { this.world.showToast?.(this.world.jail?.inside ? 'No scooters in the cell.' : 'Step outside first.'); return; }
         const free = (this.world.scooters || []).filter(s => !s.rider && s.body);
         if (!free.length) { this.world.showToast?.('No scooters available right now.'); return; }
         free.sort((a, b) => a.body.position.distanceTo(p) - b.body.position.distanceTo(p));

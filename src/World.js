@@ -1417,6 +1417,7 @@ transform - origin: right center;
         if (outside) this.police?.update(dt);
         this.garage?.update(dt);
         this.store?.update(dt);
+        this.jail?.update(dt);
         this.horns?.update();
         this.blood?.update(dt);
         this.updateHealth(dt);
