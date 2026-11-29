@@ -164,6 +164,7 @@ export class CityGenerator {
         this.decalQuads = [];
         this.animated = [];
         this.houses = [];
+        this.frangipanis = [];
         this.restaurants = [];
         this.shops = [];
         this.scooterSpawns = [];
@@ -434,6 +435,7 @@ export class CityGenerator {
     blockKind(i, j) {
         const d = Math.max(Math.abs(i), Math.abs(j));
         if (i === 0 && j === 0) return 'plaza';
+        if (i === -4 && j === -3) return 'cemetery';
         if ((i === 3 && j === -3) || (i === -4 && j === 2) || (i === 2 && j === 3) || (i === -2 && j === -4)) return 'park';
         if ((i === -3 && j === 0) || (i === 4 && j === -1)) return 'skate';
         if (j === 4) return 'seaside';
@@ -457,6 +459,7 @@ export class CityGenerator {
         else if (kind === 'park') this.buildPark(ctx);
         else if (kind === 'skate') this.buildSkatePark(ctx);
         else if (kind === 'houses') this.buildHouseBlock(ctx);
+        else if (kind === 'cemetery') this.buildCemetery(ctx);
         else this.buildTowerBlock(ctx);
         if (kind !== 'plaza') this.buildStreetFurniture(ctx);
     }
@@ -562,6 +565,9 @@ export class CityGenerator {
         f.put('detail', mbx, 1.3, fenceZ - .4, .5, .45, .8, this.pick([P.cobalt, P.tomato, P.teal]));
         for (let b = 0; b < 3; b++) f.put('ball', this.r(-W / 2, W / 2), .55, frontZ + .9, 1.2, 1.1, 1.2, this.pick([P.forest, P.leaf]));
         if (this.chance(.5)) f.put('ball', this.r(-W / 2, W / 2), .45, frontZ + 2.4, .9, .5, .9, this.pick([P.pink, P.sun, P.coral]));
+        // Bougainvillea spilling over the fence, a banana plant in the corner.
+        if (this.chance(.45)) f.put('ball', this.r(-lotW * .4, lotW * .4), 1.3, lotD / 2 - .6, 2.2, 1.1, .9, this.pick([0xd6337f, 0xe0559a, 0xff7ab8]));
+        if (this.chance(.35)) this.banana(f, (this.chance(.5) ? -1 : 1) * (lotW / 2 - 1.4), frontZ + this.r(2, 3.5), this.r(.9, 1.2));
         this.tree(f, (this.chance(.5) ? -1 : 1) * this.r(lotW * .25, lotW * .4), frontZ + this.r(1.8, 3), this.r(.8, 1.15));
         if (this.chance(.6)) this.tree(f, this.r(-lotW * .35, lotW * .35), hz - D / 2 - this.r(2, 4), this.r(.9, 1.3));
 
@@ -597,6 +603,79 @@ export class CityGenerator {
         const green = this.pick([P.leaf, P.forest, 0x7ccf4e]);
         f.put('ball', lx, trunkH + 1.5 * s, lz, 3.6 * s, 3.2 * s, 3.6 * s, green);
         f.put('ball', lx + .9 * s, trunkH + 2.5 * s, lz - .4 * s, 2.4 * s, 2.2 * s, 2.4 * s, green);
+    }
+
+    // Kemboja (frangipani): a short, forked grey trunk, leaf clusters at the
+    // branch tips and white-and-yellow flowers, with fallen flowers below.
+    // The cemetery tree of Malaysia (also called bunga kubur).
+    frangipani(f, lx, lz, s = 1) {
+        f.put('cyl', lx, .9 * s, lz, .32 * s, 1.8 * s, .32 * s, 0x9a8f86);
+        const n = 4;
+        for (let k = 0; k < n; k++) {
+            const a = k / n * Math.PI * 2 + this.r(0, .6), lean = .55;
+            const bx = lx + Math.cos(a) * .65 * s, bz = lz + Math.sin(a) * .65 * s;
+            f.put('cyl', (lx + bx) / 2, 2.1 * s, (lz + bz) / 2, .2 * s, 1.5 * s, .2 * s, 0x9a8f86, -a + Math.PI / 2, lean);
+            f.put('ball', bx, 2.95 * s, bz, 1.5 * s, .9 * s, 1.5 * s, 0x3f7f3a);
+            for (let m = 0; m < 3; m++) f.put('ball', bx + this.r(-.5, .5) * s, 3.25 * s + this.r(0, .15), bz + this.r(-.5, .5) * s, .32 * s, .22 * s, .32 * s, m === 1 ? 0xfff2a8 : 0xfffdf6);
+        }
+        for (let m = 0; m < 6; m++) f.put('flat', lx + this.r(-1.8, 1.8) * s, .19, lz + this.r(-1.8, 1.8) * s, .22, .02, .22, 0xfffdf6);
+        this.frangipanis.push(f.to(lx, lz).concat(s));
+    }
+
+    // Banana plant: a few big paddle leaves on a short green stem.
+    banana(f, lx, lz, s = 1) {
+        f.put('cyl', lx, .8 * s, lz, .26 * s, 1.6 * s, .26 * s, 0x7a9a3a);
+        for (let k = 0; k < 5; k++) {
+            const a = k / 5 * Math.PI * 2 + this.r(0, .5);
+            f.put('detail', lx + Math.cos(a) * .7 * s, 1.75 * s, lz + Math.sin(a) * .7 * s, .55 * s, .06, 2 * s, k % 2 ? 0x5fae3e : 0x7cc24e, -a + Math.PI / 2, .45);
+        }
+    }
+
+    // Tanah perkuburan: a walled burial ground with plain headstones (as
+    // custom asks), sand paths, a wakaf shelter and frangipani trees.
+    buildCemetery(ctx) {
+        const { cx, cz, inner } = ctx, half = inner / 2;
+        this.batches.flat.add(cx, .08, cz, inner, .16, inner, 0x8fbf6a);
+        const f = this.frame(cx, cz, 0);
+        // Sand paths in a cross, the gate on the south side.
+        f.put('flat', 0, .17, 0, 2.6, .04, inner - 1, P.sand);
+        f.put('flat', 0, .17, 0, inner - 1, .04, 2.6, P.sand);
+        // Low white wall with a green cap, open at the gate.
+        const wall = 0xf2efe6, cap = 0x2e8b57, H = 1.1, gate = 2.2;
+        for (const [x, z, w, d] of [[0, -half + .2, inner, .3], [-half + .2, 0, .3, inner], [half - .2, 0, .3, inner],
+            [-(half + gate) / 2, half - .2, half - gate, .3], [(half + gate) / 2, half - .2, half - gate, .3]]) {
+            f.solid(x, H / 2 + .16, z, w, H, d, wall);
+            f.put('detail', x, H + .2, z, w + .06, .1, d + .12, cap);
+        }
+        for (const sx of [-1, 1]) { f.solid(sx * (gate + .2), 1.4, half - .2, .6, 2.8, .6, wall); f.put('detail', sx * (gate + .2), 2.85, half - .2, .75, .14, .75, cap); }
+        f.plane(this.atlas.sign('TANAH PERKUBURAN', cap, P.white, 'Kawasan Tenang'), 0, 3.15, half - .05, 4.8, 1.2);
+        f.put('detail', 0, 2.6, half - .2, 4.9, .14, .3, cap);
+        // Graves in the four quarters: a kerb, pebbles, and plain headstones
+        // (a pair, head and foot, or a single rounded stone).
+        const stones = [0xf6f4ee, 0xe4e2da, 0xcfd2d6, 0x5a5e66];
+        for (const qx of [-1, 1]) for (const qz of [-1, 1]) {
+            for (let gx = 2.6; gx < half - 1.6; gx += 2.3) for (let gz = 2.8; gz < half - 1.8; gz += 3.3) {
+                if (!this.chance(.82)) continue;
+                const x = qx * gx + this.r(-.12, .12), z = qz * gz + this.r(-.15, .15), stone = this.pick(stones);
+                f.put('detail', x, .24, z, 1, .16, 2, this.chance(.5) ? P.white : 0xd9d5cc);
+                f.put('flat', x, .3, z, .8, .05, 1.8, this.chance(.5) ? 0xe9e4d6 : 0x9c8b72);
+                if (this.chance(.6)) {
+                    for (const end of [-.82, .82]) { f.put('detail', x, .62, z + end, .3, .62, .12, stone); f.put('ball', x, .95, z + end, .3, .16, .12, stone); }
+                } else {
+                    f.put('detail', x, .72, z - .82, .62, .8, .14, stone);
+                    f.put('ball', x, 1.12, z - .82, .62, .3, .14, stone);
+                }
+            }
+        }
+        // Frangipani along the paths and in the corners.
+        for (const [x, z] of [[-3.2, -6], [3.2, 6], [-3.2, 9], [3.2, -9], [-half + 2.5, -half + 2.5], [half - 2.5, -half + 2.5], [-half + 2.5, half - 3], [half - 2.5, half - 3], [-9, 3.2], [9, -3.2]]) this.frangipani(f, x, z, this.r(.9, 1.2));
+        // A wakaf (small open shelter) near the gate, with a bench.
+        const wx = -6.5, wz = half - 5;
+        for (const [px, pz] of [[-1.4, -1.1], [1.4, -1.1], [-1.4, 1.1], [1.4, 1.1]]) f.put('cyl', wx + px, 1.2, wz + pz, .14, 2.4, .14, P.wood);
+        f.put('cone', wx, 2.85, wz, 4.6, 1.2, 3.8, 0x9c4a2f, Math.PI / 4);
+        f.put('detail', wx, .55, wz, 2.4, .12, .7, P.wood);
+        this.lamp(cx + 4, cz + half - 2.5);
+        this.cemetery = { cx, cz, half, gate: { x: cx, z: cz + half } };
     }
 
     palm(x, z, s = 1) {
@@ -936,7 +1015,7 @@ export class CityGenerator {
                 for (const side of [-1, 1]) {
                     const x = cx + k * 11, z = cz + side * (half - 1.4);
                     if (ctx.kind === 'seaside') this.palm(x, z, .9);
-                    else this.tree(this.frame(x, z, 0), 0, 0, .85);
+                    else { const r = this.r(0, 1); if (r < .3) this.palm(x, z, .75); else if (r < .45) this.frangipani(this.frame(x, z, 0), 0, 0, .85); else this.tree(this.frame(x, z, 0), 0, 0, .85); }
                 }
             }
         }

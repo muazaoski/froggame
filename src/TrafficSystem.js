@@ -34,7 +34,7 @@ const LANE = 3.8;          // lane centre offset from road centre line
 const STOP_BACK = 9;       // lane segment ends this far before the crossing centre
 const MAX_PARTS = 14, MAX_WHEELS = 6;
 
-const GLASS = P.glass, LIGHT = 0xfff3b0, TAIL = 0xff4d4d, INK = P.ink;
+const GLASS = P.glass, LIGHT = 0xfff3b0, TAIL = 0xff4d4d, INK = P.ink, RIDER = 0x58c25a;
 const CAR_COLORS = [P.tomato, P.sky, P.teal, P.pink, P.white, P.grape, P.mint, P.cobalt, P.coral, 0x9ad7ff];
 
 // Local space: +z forward, y up, origin at road level centre.
@@ -72,6 +72,20 @@ const TYPES = {
             [.85, .95, 5.27, .4, .28, .06, LIGHT], [-.85, .95, 5.27, .4, .28, .06, LIGHT], [.85, 1, -5.27, .4, .28, .06, TAIL], [-.85, 1, -5.27, .4, .28, .06, TAIL],
             [0, 3.05, 5.27, 1.8, .4, .06, INK]],
         wheels: [[1.2, 3.6], [-1.2, 3.6], [1.2, -2.6], [-1.2, -2.6], [1.2, -3.8], [-1.2, -3.8]],
+    },
+    // Kapchai: the little step-through motorbikes that swarm Malaysian roads.
+    kapchai: {
+        w: .8, l: 1.9, h: 1.85, cruise: [9, 15], weight: 4,
+        parts: c => [[0, .58, .05, .34, .3, 1.3, c], [0, .8, -.25, .36, .14, .75, INK], [0, .92, .55, .26, .42, .22, c], [0, 1.15, .62, .74, .06, .06, INK],
+            [0, .98, .7, .18, .14, .05, LIGHT], [0, .74, -.78, .16, .1, .05, TAIL],
+            [0, 1.3, -.18, .62, .55, .5, RIDER], [0, 1.7, -.12, .52, .32, .5, c], [-.14, 1.63, .14, .13, .12, .05, P.white], [.14, 1.63, .14, .13, .12, .05, P.white]],
+        wheels: [[0, .66], [0, -.66]],
+    },
+    // The roti man: a slow kapchai with a big bread box on the back.
+    rotiman: {
+        w: .95, l: 2.1, h: 2.1, cruise: [5, 7], weight: 1, color: 0x3d9bf5,
+        parts: c => [...TYPES.kapchai.parts(c), [0, 1.28, -.78, .92, .72, .66, c], [0, 1.3, -.78, .94, .16, .68, P.sun], [0, 1.72, -.78, .6, .16, .3, 0xd9a25f]],
+        wheels: [[0, .66], [0, -.66]],
     },
     police: {
         w: 2.2, l: 4.6, h: 2.45, cruise: [19, 21], weight: 0, color: P.white,
@@ -679,6 +693,18 @@ export class TrafficSystem {
             if (v.stunned > 0) { v.stunned -= dt; target = 0; }
             // A kicked hothead climbs out after a beat to have words.
             if (v.exitIn > 0) { v.exitIn -= dt; if (v.exitIn <= 0) this.driverGetsOut(v); }
+            // The roti man squeezes his rubber-bulb horn as he rides round: pom-pom!
+            if (v.type === 'rotiman') {
+                v.rotiIn = (v.rotiIn ?? 2) - dt;
+                if (v.rotiIn <= 0) {
+                    v.rotiIn = 7 + Math.random() * 4;
+                    const a = this.world.audio;
+                    a?.playSpatial?.('horn_squeak', v.pos, { volume: .9, refDistance: 10, randomizePitch: false, maxVoices: 6 });
+                    a?.playSpatial?.('horn_squeak', v.pos, { volume: .9, refDistance: 10, randomizePitch: false, delay: .32, maxVoices: 6 });
+                    const fp = this.world.localFrog?.body?.position;
+                    if (fp && Math.hypot(fp.x - v.pos.x, fp.z - v.pos.z) < 35) this.shout(v, pickOne(['Roti! Roti!', 'Roti, kaya, kuih!', 'Bread, bread!', 'Roti fresh!']));
+                }
+            }
             // Impatience: stuck behind someone (not a red light), or a frog in the road.
             const impatient = v.stunned <= 0 && !v.police && ((v.speed < 1.5 && gap < 9 && !v.atRed && !v.inRedQueue) || (v.frogAhead && v.speed < 7));
             v.blockedFor = impatient ? (v.blockedFor || 0) + dt : 0;

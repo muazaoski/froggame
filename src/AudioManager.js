@@ -172,7 +172,7 @@ export class AudioManager {
         if (this.isMuted || !this.sounds[name]) return null;
         const sound = new THREE.Audio(this.listener);
         this.applyOptions(sound, name, options);
-        if (!options.loop && !this.claim(name, sound, options.maxVoices)) return null;
+        if (!options.loop && !options.delay && !this.claim(name, sound, options.maxVoices)) return null; // scheduled sounds skip the flam check
         sound.play(options.delay || 0);
         return sound;
     }
@@ -190,7 +190,7 @@ export class AudioManager {
         if (this.isMuted || !this.sounds[name] || !position) return null;
         const sound = this.positional(options);
         this.applyOptions(sound, name, options);
-        if (!options.loop && !this.claim(name, sound, options.maxVoices)) return null;
+        if (!options.loop && !options.delay && !this.claim(name, sound, options.maxVoices)) return null; // scheduled sounds skip the flam check
 
         // A throwaway holder at the position, removed when the sound ends.
         const tempObj = new THREE.Object3D();
@@ -217,7 +217,7 @@ export class AudioManager {
         if (this.isMuted || !this.sounds[name] || !object3D) return null;
         const sound = this.positional(options);
         this.applyOptions(sound, name, options);
-        if (!options.loop && !this.claim(name, sound, options.maxVoices)) return null;
+        if (!options.loop && !options.delay && !this.claim(name, sound, options.maxVoices)) return null; // scheduled sounds skip the flam check
         object3D.add(sound);
         sound.play();
         sound.userData = { attachedTo: object3D };

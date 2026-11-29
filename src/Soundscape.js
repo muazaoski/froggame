@@ -158,6 +158,98 @@ export class Soundscape {
             this.dripIn -= .15;
             if (this.dripIn <= 0) { this.dripIn = 1.8 + Math.random() * 3.5; this.spot('drip', .22, { pan: .5, muffle: 6000, rate: .95 + Math.random() * .1 }); }
         }
+        this.tropics(s, mix, out, night, day, muffle);
+    }
+
+    // ---- the tropics, by time of day ---------------------------------------------
+    // Cicadas buzz in the heat of the day (loudest near trees and gardens),
+    // koels call at dawn, cicak geckos chirp "chak-chak" at night, and frogs
+    // croak in chorus after the rain and through the night.
+    tropics(s, mix, out, night, day, muffle) {
+        const w = this.world, p = w.localFrog?.body?.position, hour = (s.hour ?? 12) + (s.minute ?? 0) / 60;
+        const wet = mix.rain || 0;
+        // Wet ground memory: frogs keep singing for a while after the rain stops.
+        this.wetness = Math.max(wet, (this.wetness || 0) - .15 / 240);
+        // How green it is around you (gardens, parks, the cemetery, the seafront).
+        let green = .3;
+        if (p && w.city?.blockKind) {
+            const bi = Math.round(p.x / 60), bj = Math.round(p.z / 60), kind = w.city.blockKind(bi, bj);
+            green = { park: 1, cemetery: 1, houses: .85, seaside: .7, skate: .5, midtown: .4, downtown: .25, plaza: .35 }[kind] ?? .3;
+        }
+        const heat = smooth(.55, .9, day) * (1 - smooth(.1, .4, wet));
+        this.set('cicadas', (c) => this.cicadas(c), out * heat * green * .5, muffle);
+        if (!out) return;
+        const T = .15;
+        // Koel at dawn (05:30 to 07:30): "ko-el, ko-el", climbing.
+        this.koelIn = (this.koelIn ?? 3) - T;
+        if (hour > 5.5 && hour < 7.5 && wet < .3 && this.koelIn <= 0) { this.koelIn = 9 + Math.random() * 9; this.koel(); }
+        // Cicak at night.
+        this.cicakIn = (this.cicakIn ?? 5) - T;
+        if (night > .6 && this.cicakIn <= 0) { this.cicakIn = 6 + Math.random() * 14; this.cicak(); }
+        // Frog chorus: after rain, or any night in the green parts of town.
+        const chorus = Math.max(smooth(.1, .5, this.wetness) * (1 - smooth(.5, .9, wet) * .5), night * green * .6);
+        this.croakIn = (this.croakIn ?? 1) - T;
+        if (chorus > .15 && this.croakIn <= 0) { this.croakIn = .15 + Math.random() * (1.1 - chorus * .8); this.croak(chorus); }
+    }
+
+    // White noise, band-passed high, gated fast and swelling slowly.
+    cicadas(ctx) {
+        const src = ctx.createBufferSource(); src.buffer = this.noise(3, false); src.loop = true;
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 5200; bp.Q.value = 6;
+        const gate = ctx.createGain(); gate.gain.value = .6;
+        const fast = ctx.createOscillator(); fast.frequency.value = 46; const fd = ctx.createGain(); fd.gain.value = .4;
+        fast.connect(fd).connect(gate.gain); fast.start();
+        const swell = ctx.createGain(); swell.gain.value = .7;
+        const slow = ctx.createOscillator(); slow.frequency.value = .09; const sd = ctx.createGain(); sd.gain.value = .3;
+        slow.connect(sd).connect(swell.gain); slow.start();
+        src.connect(bp).connect(gate).connect(swell);
+        return { src, chainEnd: swell };
+    }
+
+    // One-shot synth voices into the ambience bus, panned somewhere around you.
+    chirp(build) {
+        const ctx = this.ctx;
+        if (!ctx || this.audio.isMuted) return;
+        const p = ctx.createStereoPanner(); p.pan.value = Math.random() * 1.6 - .8;
+        p.connect(this.audio.ambience);
+        build(ctx, p, ctx.currentTime);
+    }
+    koel() {
+        const n = 3 + Math.floor(Math.random() * 3);
+        this.chirp((ctx, out, t) => {
+            for (let k = 0; k < n; k++) {
+                const lift = 1 + k * .06; // each call a little higher, as koels do
+                for (const [at, f0, f1, len] of [[0, 620, 900, .18], [.24, 700, 1080, .28]]) {
+                    const t0 = t + k * .85 + at, o = ctx.createOscillator(), g = ctx.createGain();
+                    o.type = 'sine'; o.frequency.setValueAtTime(f0 * lift, t0); o.frequency.exponentialRampToValueAtTime(f1 * lift, t0 + len);
+                    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(.05, t0 + .03); g.gain.linearRampToValueAtTime(0, t0 + len);
+                    o.connect(g).connect(out); o.start(t0); o.stop(t0 + len + .02);
+                }
+            }
+        });
+    }
+    cicak() {
+        const n = 5 + Math.floor(Math.random() * 3);
+        this.chirp((ctx, out, t) => {
+            for (let k = 0; k < n; k++) {
+                const t0 = t + k * .13, o = ctx.createOscillator(), g = ctx.createGain();
+                o.type = 'square'; o.frequency.value = 2300 - k * 60;
+                g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(.025, t0 + .004); g.gain.exponentialRampToValueAtTime(.0005, t0 + .04);
+                o.connect(g).connect(out); o.start(t0); o.stop(t0 + .05);
+            }
+        });
+    }
+    croak(level) {
+        this.chirp((ctx, out, t) => {
+            const o = ctx.createOscillator(), am = ctx.createOscillator(), amg = ctx.createGain(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+            const base = 110 + Math.random() * 160, len = .18 + Math.random() * .2;
+            o.type = 'sawtooth'; o.frequency.setValueAtTime(base, t); o.frequency.linearRampToValueAtTime(base * .85, t + len);
+            am.frequency.value = 22 + Math.random() * 18; amg.gain.value = .5;
+            f.type = 'lowpass'; f.frequency.value = 900;
+            g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.03 * level, t + .02); g.gain.linearRampToValueAtTime(0, t + len);
+            am.connect(amg).connect(g.gain);
+            o.connect(f).connect(g).connect(out); o.start(t); am.start(t); o.stop(t + len + .02); am.stop(t + len + .02);
+        });
     }
 
     // Thunder from the storm system: a sample, delayed by distance.
