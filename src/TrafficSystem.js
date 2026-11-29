@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { CITY } from './CityGenerator.js';
 import { roadY, slopeAlong, RIVER, mergedAt } from './CityTerrain.js';
-import { RiderInstances, RIDER_COLORS, HELMET_COLORS } from './RiderModel.js';
+import { RiderInstances, RIDER_COLORS, randomHelmet } from './RiderModel.js';
 import { PALETTE as P, toonMaterial } from './ToonStyle.js';
 import { Config } from './Config.js';
 import { HIT_BY_CAR } from './NpcSystem.js';
@@ -401,7 +401,7 @@ export class TrafficSystem {
             v.nextTurn = null; v.stuckFor = 0; v.stuckTotal = 0; v.triedReroute = false; v.atRed = false; v.parkOffset = 0;
             v.color = spec.color ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
             v.riderColor = RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)];
-            v.helmetColor = HELMET_COLORS[Math.floor(Math.random() * HELMET_COLORS.length)]; v.helmet = true;
+            v.helmetSpec = randomHelmet(); v.helmet = true;
             v.active = true;
             this.place(v);
             this.paint(v);
@@ -964,7 +964,7 @@ export class TrafficSystem {
         const driver = this.world.npcs?.spawnDriver?.(door, v);
         if (!driver) { v.stunned = 2.5; this.honk(v, 1); return; } // can't get out: just honks
         v.driverOut = driver;
-        if (v.spec.rider) { driver.giveHelmet?.(v.helmet ? v.helmetColor : null); v.helmet = false; }
+        if (v.spec.rider) { driver.giveHelmet?.(v.helmet ? v.helmetSpec : null); v.helmet = false; }
         this.leaveCrossing(v);
     }
 
@@ -1172,7 +1172,7 @@ export class TrafficSystem {
                 if (v.rock.t > 1.2) v.rock = null;
             }
             _m.compose(v.pos, _q, _s.set(1, 1, 1));
-            if (v.spec.rider && !v.driverOut && !v.abandoned) this.riders.set(v.slot, _m, v.riderColor, v.helmet ? v.helmetColor : null); else this.riders.hide(v.slot);
+            if (v.spec.rider && !v.driverOut && !v.abandoned) this.riders.set(v.slot, _m, v.riderColor, v.helmet ? v.helmetSpec : null); else this.riders.hide(v.slot);
             if (this.beamMaterial?.visible) {
                 // Beam: flat on the road, starting at the front bumper. (Parked
                 // / abandoned cars and stopped drivers-out cars keep lights off.)

@@ -401,10 +401,10 @@ class Npc {
     }
 
     // A bike rider who got off still has the helmet on (until it's thrown).
-    giveHelmet(color) {
+    giveHelmet(helmet) {
         this.helmetMesh?.removeFromParent(); this.helmetMesh = null;
-        if (color == null) return;
-        this.helmetMesh = makeHelmet(color);
+        if (!helmet) return;
+        this.helmetMesh = makeHelmet(helmet);
         this.bodyGroup.add(this.helmetMesh);
     }
     throwHelmet(frog) {
@@ -412,7 +412,7 @@ class Npc {
         if (!h) return;
         const from = h.getWorldPosition(new THREE.Vector3()); from.y += .9;
         h.removeFromParent(); this.helmetMesh = null;
-        this.system.world.helmets?.throw(from, frog, h.userData.color, this);
+        this.system.world.helmets?.throw(from, frog, h.userData.helmet, this);
         this.say(pick(HELMET_THROW), false);
         this.hopAttack = .25;
     }

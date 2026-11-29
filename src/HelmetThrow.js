@@ -17,11 +17,11 @@ export class HelmetThrows {
 
     floor(x, z) { return x < LAND.x1 ? heightAt(x, z) : groundY(x, z); }
 
-    throw(from, frog, color, thrower) {
+    throw(from, frog, helmet, thrower) {
         const target = frog?.body?.position;
         if (!target) return;
         if (this.list.length >= MAX) this.remove(this.list[0]);
-        const mesh = makeHelmet(color, true); // centred: it spins about its middle
+        const mesh = makeHelmet(helmet, true); // centred: it spins about its middle
         mesh.position.copy(from);
         this.world.scene.add(mesh);
         // aim where the frog will be, in a short arc

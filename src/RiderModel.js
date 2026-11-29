@@ -39,36 +39,67 @@ function legOnGrip(g, side) {
     g.applyMatrix4(m);
 }
 
-// Helmets: a blocky box (to match the blocky frog) around the eyes. Plates
-// on top, at the sides and the back, and a frame at the front with a
-// window the eyes look out of. In the frog model's own space.
-export const HELMET_COLORS = [0xffffff, 0xd94848, 0x222b4a, 0xf2c14e, 0x2f6fd0, 0xff8ac0, 0x1b1b1f, 0x2fa36b];
-let helmetGeo = null, helmetMat = null;
-const helmetMats = new Map();
-export function helmetGeometry() {
-    if (helmetGeo) return helmetGeo;
-    const X = .63, Y0 = .44, Y1 = 1.06, Z0 = -.62, Z1 = .56, T = .08;
-    const plate = (x0, x1, y0, y1, z0, z1) => new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    helmetGeo = mergeGeometries([
-        plate(-X, X, Y1 - T, Y1, Z0, Z1),                 // top
-        plate(-X, -X + T, Y0, Y1, Z0, Z1),                // left side
-        plate(X - T, X, Y0, Y1, Z0, Z1),                  // right side
-        plate(-X, X, Y0, Y1, Z0, Z0 + T),                 // back
-        plate(-X, X, .92, Y1, Z1 - T, Z1),                // brow, over the eyes
-        plate(-X, X, Y0, .52, Z1 - T, Z1),                // chin bar, under the eyes
-        plate(-.03, .03, .52, .92, Z1 - T, Z1),           // a thin bar between the eyes
-    ]);
-    return helmetGeo;
+// Helmets: blocky (to match the blocky frog), around the eyes, in six
+// styles. Each style is a shell (main colour) plus an accent (second
+// colour): a racing stripe, a flip-up visor, a peak and chin straps,
+// a motocross peak and chin guard, goggles, or cat ears. In the frog
+// model's own space; the eyes always look out of the front.
+export const HELMET_STYLES = ['open', 'visor', 'cap', 'moto', 'goggles', 'ears'];
+export const HELMET_COLORS = [0xffffff, 0xd94848, 0x222b4a, 0xf2c14e, 0x2f6fd0, 0xff8ac0, 0x1b1b1f, 0x2fa36b, 0xff8a3d, 0x8e44ad];
+const ACCENT_COLORS = [0xffffff, 0x1b1b1f, 0xf2c14e, 0xd94848, 0x2f6fd0, 0x2a3550, 0xff8ac0, 0x34c3a0];
+const pick = list => list[Math.floor(Math.random() * list.length)];
+export function randomHelmet() {
+    const color = pick(HELMET_COLORS);
+    let accent = pick(ACCENT_COLORS);
+    if (accent === color) accent = color === 0x1b1b1f ? 0xffffff : 0x1b1b1f;
+    return { style: Math.floor(Math.random() * HELMET_STYLES.length), color, accent };
 }
-// A single helmet mesh (worn by a frog who got off, or flying at you).
-let helmetCentered = null;
-export function makeHelmet(color, centered = false) {
-    if (!helmetMats.has(color)) helmetMats.set(color, toonMaterial({ color }));
-    const geo = centered ? (helmetCentered ||= helmetGeometry().clone().center()) : helmetGeometry();
-    const mesh = new THREE.Mesh(geo, helmetMats.get(color));
-    mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'Helmet';
-    mesh.userData.color = color;
-    return mesh;
+
+const X = .63, Y0 = .44, Y1 = 1.06, Z0 = -.62, Z1 = .56, T = .08;
+const plate = (x0, x1, y0, y1, z0, z1) => new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+const tilted = (cx, cy, cz, sx, sy, sz, rx = 0, ry = 0, rz = 0) => new THREE.BoxGeometry(sx, sy, sz)
+    .applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz))).translate(cx, cy, cz);
+// the full box: top, sides, back and a front frame around the eyes
+const boxShell = () => [
+    plate(-X, X, Y1 - T, Y1, Z0, Z1), plate(-X, -X + T, Y0, Y1, Z0, Z1), plate(X - T, X, Y0, Y1, Z0, Z1), plate(-X, X, Y0, Y1, Z0, Z0 + T),
+    plate(-X, X, .92, Y1, Z1 - T, Z1), plate(-X, X, Y0, .52, Z1 - T, Z1), plate(-.03, .03, .52, .92, Z1 - T, Z1),
+];
+// a shallow cap: top, and sides and back that stop above the eyes
+const capShell = () => [plate(-X, X, Y1 - T, Y1, Z0, Z1), plate(-X, -X + T, .8, Y1, Z0, Z1), plate(X - T, X, .8, Y1, Z0, Z1), plate(-X, X, .8, Y1, Z0, Z0 + T)];
+function styleParts(style) {
+    switch (style) {
+        case 'open': return { shell: boxShell(), accent: [plate(-.13, .13, Y1, Y1 + .03, Z0, Z1 + .01)] };
+        case 'visor': return { shell: boxShell(), accent: [tilted(0, 1.1, .68, 1.28, .08, .5, -.42), plate(-X - .01, -X + .03, .86, 1.0, .5, .62), plate(X - .03, X + .01, .86, 1.0, .5, .62)] };               // flipped up, tinted
+        case 'cap': return { shell: capShell(), accent: [tilted(0, .87, .72, .86, .05, .34, .12), plate(-X - .01, -X + .02, Y0 - .04, .82, .02, .1), plate(X - .02, X + .01, Y0 - .04, .82, .02, .1), plate(-X, X, Y0 - .06, Y0 - .02, .02, .1)] };
+        case 'moto': return { shell: [...boxShell(), plate(-.3, .3, Y0, .6, Z1, Z1 + .22)], accent: [tilted(0, 1.09, .82, .98, .05, .6, .16), plate(-X - .01, -X + .02, .62, .72, Z0, Z1), plate(X - .02, X + .01, .62, .72, Z0, Z1)] };
+        case 'goggles': return { shell: capShell(), accent: [
+            plate(-.5, .5, .9, .95, Z1 - .04, Z1 + .02), plate(-.5, .5, .5, .55, Z1 - .04, Z1 + .02), plate(-.5, -.45, .5, .95, Z1 - .04, Z1 + .02), plate(.45, .5, .5, .95, Z1 - .04, Z1 + .02),
+            plate(-X - .01, -X + .02, .68, .76, Z0, Z1), plate(X - .02, X + .01, .68, .76, Z0, Z1), plate(-X, X, .68, .76, Z0 - .02, Z0 + .01)] };
+        case 'ears': return { shell: boxShell(), accent: [tilted(-.36, 1.1, -.12, .26, .26, .1, 0, 0, Math.PI / 4), tilted(.36, 1.1, -.12, .26, .26, .1, 0, 0, Math.PI / 4)] };
+    }
+}
+let helmetGeos = null, helmetMat = null;
+const helmetMats = new Map(), centeredGeos = new Map();
+export function helmetGeometries() {
+    return helmetGeos ||= HELMET_STYLES.map(name => { const p = styleParts(name); return { shell: mergeGeometries(p.shell), accent: mergeGeometries(p.accent) }; });
+}
+const matFor = color => { if (!helmetMats.has(color)) helmetMats.set(color, toonMaterial({ color })); return helmetMats.get(color); };
+// One helmet (worn by a frog who got off, or flying at you): a group of shell + accent.
+// `centered` puts its middle at the origin, so it spins about its middle in the air.
+export function makeHelmet(h, centered = false) {
+    let { shell, accent } = helmetGeometries()[h.style];
+    if (centered) {
+        if (!centeredGeos.has(h.style)) {
+            shell.computeBoundingBox(); const c = shell.boundingBox.getCenter(new THREE.Vector3()).negate();
+            centeredGeos.set(h.style, { shell: shell.clone().translate(c.x, c.y, c.z), accent: accent.clone().translate(c.x, c.y, c.z) });
+        }
+        ({ shell, accent } = centeredGeos.get(h.style));
+    }
+    const group = new THREE.Group(); group.name = 'Helmet'; group.userData.helmet = h;
+    for (const [geo, color] of [[shell, h.color], [accent, h.accent]]) {
+        const mesh = new THREE.Mesh(geo, matFor(color)); mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh);
+    }
+    return group;
 }
 
 let geometries = null, material = null;
@@ -114,38 +145,57 @@ export class RiderInstances {
         const g = riderGeometries();
         if (!g) return false;
         helmetMat ||= toonMaterial({ color: 0xffffff });
-        this.meshes = [g.skin, g.eyes, helmetGeometry()].map((geo, k) => {
-            const mesh = new THREE.InstancedMesh(geo, k === 2 ? helmetMat : material, this.capacity);
-            mesh.name = ['Bike riders', 'Bike riders (eyes)', 'Bike riders (helmets)'][k];
+        const make = (geo, mat, name) => {
+            const mesh = new THREE.InstancedMesh(geo, mat, this.capacity);
+            mesh.name = name;
             mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = true;
             mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
             for (let i = 0; i < this.capacity; i++) mesh.setMatrixAt(i, this.zero);
             mesh.setColorAt(0, this.c.setHex(0xffffff)); // per-instance colour from the start (see warmUpGPU)
             this.scene.add(mesh);
             return mesh;
-        });
+        };
+        this.skin = make(g.skin, material, 'Bike riders');
+        this.eyes = make(g.eyes, material, 'Bike riders (eyes)');
+        this.helmets = helmetGeometries().map((h, k) => ({
+            shell: make(h.shell, helmetMat, 'Helmets ' + HELMET_STYLES[k]),
+            accent: make(h.accent, helmetMat, 'Helmets ' + HELMET_STYLES[k] + ' (accent)'),
+        }));
+        this.meshes = [this.skin, this.eyes, ...this.helmets.flatMap(h => [h.shell, h.accent])];
+        this.slotStyle = new Int8Array(this.capacity).fill(-1);
+        this.slotKey = new Array(this.capacity).fill('');
         this.ready = true;
         return true;
     }
-    // Put rider `slot` on a bike whose world matrix is `bike`, in a helmet
-    // of `helmet` colour (or bare-headed if null: it was thrown at someone).
+    // Put rider `slot` on a bike whose world matrix is `bike`, wearing helmet
+    // `helmet` ({ style, color, accent }) or bare-headed if null (thrown it).
     set(slot, bike, color, helmet = null) {
         if (!this.ensure()) return;
         this.m.multiplyMatrices(bike, SEAT);
-        const [skin, eyes, helmets] = this.meshes;
-        skin.setMatrixAt(slot, this.m); eyes.setMatrixAt(slot, this.m);
-        helmets.setMatrixAt(slot, helmet == null ? this.zero : this.m);
-        if (!this.shown.has(slot) || skin.userData['c' + slot] !== color || helmets.userData['c' + slot] !== helmet) {
-            skin.setColorAt(slot, this.c.setHex(color)); eyes.setColorAt(slot, this.c.setHex(0xffffff));
-            if (helmet != null) helmets.setColorAt(slot, this.c.setHex(helmet));
-            skin.instanceColor.needsUpdate = eyes.instanceColor.needsUpdate = helmets.instanceColor.needsUpdate = true;
-            skin.userData['c' + slot] = color; helmets.userData['c' + slot] = helmet;
+        this.skin.setMatrixAt(slot, this.m); this.eyes.setMatrixAt(slot, this.m);
+        const style = helmet ? helmet.style : -1, prev = this.slotStyle[slot];
+        if (prev >= 0 && prev !== style) { this.helmets[prev].shell.setMatrixAt(slot, this.zero); this.helmets[prev].accent.setMatrixAt(slot, this.zero); }
+        if (style >= 0) { this.helmets[style].shell.setMatrixAt(slot, this.m); this.helmets[style].accent.setMatrixAt(slot, this.m); }
+        this.slotStyle[slot] = style;
+        const key = color + '|' + (helmet ? helmet.style + '|' + helmet.color + '|' + helmet.accent : '-');
+        if (this.slotKey[slot] !== key) {
+            this.slotKey[slot] = key;
+            this.skin.setColorAt(slot, this.c.setHex(color)); this.eyes.setColorAt(slot, this.c.setHex(0xffffff));
+            this.skin.instanceColor.needsUpdate = this.eyes.instanceColor.needsUpdate = true;
+            if (helmet) {
+                const h = this.helmets[style];
+                h.shell.setColorAt(slot, this.c.setHex(helmet.color)); h.accent.setColorAt(slot, this.c.setHex(helmet.accent));
+                h.shell.instanceColor.needsUpdate = h.accent.instanceColor.needsUpdate = true;
+            }
         }
         this.shown.add(slot); this.dirty = true;
     }
     hide(slot) {
         if (!this.ready || !this.shown.has(slot)) return;
-        for (const mesh of this.meshes) mesh.setMatrixAt(slot, this.zero);
+        this.skin.setMatrixAt(slot, this.zero); this.eyes.setMatrixAt(slot, this.zero);
+        const prev = this.slotStyle[slot];
+        if (prev >= 0) { this.helmets[prev].shell.setMatrixAt(slot, this.zero); this.helmets[prev].accent.setMatrixAt(slot, this.zero); }
+        this.slotStyle[slot] = -1;
         this.shown.delete(slot); this.dirty = true;
     }
     flush() {

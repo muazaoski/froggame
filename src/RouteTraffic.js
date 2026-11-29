@@ -9,7 +9,7 @@
 import * as THREE from 'three/webgpu';
 import { toonMaterial, PALETTE as P } from './ToonStyle.js';
 import { TYPES, MAX_PARTS, DEFAULT_WHEEL } from './TrafficSystem.js';
-import { RiderInstances, RIDER_COLORS } from './RiderModel.js';
+import { RiderInstances, RIDER_COLORS, randomHelmet } from './RiderModel.js';
 import { HIGHWAY, ROADS } from './Countryside.js';
 import { FLYOVER, offsetLine } from './Elevated.js';
 
@@ -122,7 +122,7 @@ export class RouteTraffic {
             const slot = this.freeSlot();
             if (slot < 0) return;
             this.cars.push({ route, s, speed: route.speed * rnd(.8, 1.05), cruise: route.speed * rnd(.85, 1.1), type, spec, parts: spec.parts(color), color, slot, pos, honkAt: 0, done: false,
-                riderColor: RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)] });
+                riderColor: RIDER_COLORS[Math.floor(Math.random() * RIDER_COLORS.length)], helmet: randomHelmet() });
             const car = this.cars[this.cars.length - 1];
             car.parts.forEach((part, i) => this.parts.setColorAt(slot * MAX_PARTS + i, this.c.setHex(part[6])));
             for (let i = 0; i < WHEELS; i++) this.wheels.setColorAt(slot * WHEELS + i, this.c.setHex(0x22222a));
@@ -175,7 +175,7 @@ export class RouteTraffic {
         for (const car of this.cars) {
             q.setFromEuler(this.e.set(car.pos.pitch || 0, car.pos.yaw, 0, 'YXZ'));
             m.compose(v.set(car.pos.x, car.pos.y || 0, car.pos.z), q, s.set(1, 1, 1));
-            if (car.spec.rider) this.riders.set(car.slot, m, car.riderColor); else this.riders.hide(car.slot);
+            if (car.spec.rider) this.riders.set(car.slot, m, car.riderColor, car.helmet); else this.riders.hide(car.slot);
             for (let k = 0; k < MAX_PARTS; k++) {
                 const part = car.parts[k];
                 if (!part) { parts.setMatrixAt(car.slot * MAX_PARTS + k, this.zero); continue; }
