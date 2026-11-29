@@ -40,13 +40,14 @@ export class JobExtras {
     carryingDurian(j = this.d.job) { return !!j && j.stage !== 'pickup' && !!j.items?.some(i => i.stinky); }
 
     onAccept(j) { if (j.note === 'balcony') this.buildBalcony(j.house); }
-    onEnd() { this.removeBalcony(); this.chat = null; }
+    onEnd(j) { if (!j || j.note === 'balcony') this.removeBalcony(); this.chat = null; }
 
     // Horn pressed: a sleeping baby nearby wakes up.
     onHonk(pos) {
-        const j = this.d.job;
-        if (!j || j.note !== 'sleeping' || j.stage !== 'dropoff' || j.woke) return;
-        if (Math.hypot(pos.x - j.house.door.x, pos.z - j.house.door.z) < 35) this.wake(j, 'Your horn woke the baby');
+        for (const j of this.d.jobs || []) {
+            if (j.note !== 'sleeping' || j.stage !== 'dropoff' || j.woke) continue;
+            if (Math.hypot(pos.x - j.house.door.x, pos.z - j.house.door.z) < 35) this.wake(j, 'Your horn woke the baby');
+        }
     }
     wake(j, why) {
         j.woke = true;
@@ -55,12 +56,12 @@ export class JobExtras {
         this.d.changed?.();
     }
 
-    update(dt, j, p) {
+    update(dt, j, p, first = true) {
         // Sleeping baby: riding the scooter right up to the door wakes it too.
         if (j.note === 'sleeping' && j.stage === 'dropoff' && !j.woke && this.world.localFrog?.isRidingScooter
             && Math.hypot(p.x - j.house.door.x, p.z - j.house.door.z) < 9) this.wake(j, 'The scooter woke the baby');
         if (this.carryingDurian(j)) this.stink(dt, p);
-        this.updateWisps(dt);
+        if (first) this.updateWisps(dt);
     }
 
     // Is the frog where this order gets handed over? (Also runs Aunty's chat.)

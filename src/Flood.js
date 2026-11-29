@@ -103,7 +103,7 @@ export class Flood {
             if (moving && this.strokeIn <= 0) { this.strokeIn = riding ? .35 : .55; w.audio?.playSpatial?.('splash_step', p, { volume: .55 }); }
             // Flood water gets into the bag unless it has the Dry Bag Liner.
             const d = w.deliveries;
-            if (d?.bag && d.job && d.job.stage !== 'pickup' && !d.effects.drybag) d.bag.soak?.(dt);
+            if (d?.jobs && !d.effects.drybag) for (const j of d.jobs) if (j.bag && j.stage !== 'pickup') j.bag.soak?.(dt);
         }
     }
 }

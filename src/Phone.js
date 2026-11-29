@@ -158,18 +158,19 @@ export class Phone {
     }
 
     view_hopeats() {
-        const d = this.deliveries, j = d.job;
-        let body = '';
-        if (j) {
+        const d = this.deliveries;
+        let body = d.jobs.map((j, k) => {
             const stage = j.stage === 'pickup' ? `Pick up at <b>${esc(j.restaurant.name)}</b><br><small>${esc(j.restaurant.address)}</small>` : `Deliver to <b>${esc(j.customer)}</b><br><small>${esc(j.house.address)}</small>`;
             const t = Math.ceil(j.timeLeft);
-            body = `<div class="ph-card current">
-                <div class="ph-tag">${j.stage === 'pickup' ? '1 · PICK UP' : '2 · DELIVER'}</div>
+            return `<div class="ph-card current">
+                <div class="ph-tag">${d.jobs.length > 1 ? `ORDER ${k + 1} · ` : ''}${j.stage === 'pickup' ? '1 · PICK UP' : '2 · DELIVER'}</div>
                 <div class="ph-order">${esc(orderLabel(j))}</div>
                 <div>${stage}</div>
                 <div class="ph-row"><span>💵 ${money(j.pay)} + tip</span><span>${j.stage === 'dropoff' ? `⏱ ${t >= 0 ? t + 's' : 'LATE'}` : `⏱ ${j.timeLimit}s`}</span><span>🥡 ${Math.round(j.quality)}%</span></div>
-                <button type="button" class="ph-btn ghost" data-act="cancel">Cancel order</button></div>`;
-        } else {
+                <button type="button" class="ph-btn ghost" data-act="cancel" data-arg="${k}">Cancel order</button></div>`;
+        }).join('');
+        if (d.jobs.length && !d.full) body += `<div class="ph-tag">📦 ROOM FOR ${d.capacity - d.jobs.length} MORE</div>`;
+        if (!d.full) {
             const offers = d.getOffers();
             body = offers.length ? offers.map((o, i) => `<div class="ph-card">
                 <div class="ph-row top"><b>${esc(o.restaurant.name)}</b><span class="ph-pay">${money(o.pay)}</span></div>
@@ -295,7 +296,7 @@ export class Phone {
         }
         if (action === 'board-tab') { this.boardTab = arg === 'all' ? 'all' : 'weekly'; return this.render(); }
         if (action === 'accept') { const o = this.deliveries.getOffers()[+arg]; if (o) this.deliveries.accept(o); this.render(); return; }
-        if (action === 'cancel') { this.deliveries.cancel(); this.render(); return; }
+        if (action === 'cancel') { this.deliveries.cancel('cancelled', this.deliveries.jobs[+arg || 0]); this.render(); return; }
         if (action === 'refresh') { this.deliveries.offersAt = 0; this.render(); return; }
         if (action === 'tp-home') return this.teleportHome();
         if (action === 'set-home') {
@@ -317,7 +318,7 @@ export class Phone {
         if (!frog?.body || !h || (this.world.wanted?.level || 0) > 0 || this.cooldowns.home) return;
         if (frog.isRidingScooter && frog.currentScooter) frog.currentScooter.dismount();
         frog.finishTongue?.(true);
-        if (this.deliveries.job) this.deliveries.cancel(); // no teleporting with someone's food
+        if (this.deliveries.jobs.length) this.deliveries.cancelAll(); // no teleporting with someone's food
         // Outside the front door is where you come back out.
         const [bi, bj] = h.block, cx = bi * 60, cz = bj * 60;
         const ox = h.door.x - cx, oz = h.door.z - cz, len = Math.hypot(ox, oz) || 1;

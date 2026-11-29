@@ -134,8 +134,17 @@ export function buildKit(look) {
     bag.position.set(BAG.x, BAG.y, BAG.z);
     bag.castShadow = true; bag.name = 'FoodBox';
     group.add(bag);
+    // Double-Decker Box: a second, slightly smaller box strapped on top.
+    const TOP = BAG.y + BAG.h / 2 + (look.double ? BAG.h * .82 : 0);
+    if (look.double) {
+        const h2 = BAG.h * .8, upper = new THREE.Mesh(new THREE.BoxGeometry(BAG.w * .94, h2, BAG.d * .94), [plain, plain, lid, plain, plain, plain]);
+        upper.position.set(BAG.x, BAG.y + BAG.h / 2 + h2 / 2 + .02, BAG.z);
+        upper.castShadow = true; upper.name = 'FoodBox2';
+        group.add(upper);
+        group.add(mesh(new THREE.BoxGeometry(BAG.w * .5, .06, .03), mat('#3b3548'), 0, BAG.y + BAG.h * .35, BAG.z - BAG.d / 2 - .02)); // latch
+    }
     // straps
-    for (const x of [-.2, .2]) group.add(mesh(new THREE.BoxGeometry(.05, .02, BAG.d + .02), mat('#3b3548'), x, BAG.y + BAG.h / 2 + .01, BAG.z));
+    for (const x of [-.2, .2]) group.add(mesh(new THREE.BoxGeometry(.05, .02, BAG.d + .02), mat('#3b3548'), x, TOP + .01, BAG.z));
 
     const parts = {};
     // Headlight lamp (everyone sees it lit; your own also throws a beam on the road).
@@ -179,7 +188,7 @@ export function buildKit(look) {
         const shape = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(-.42, -.13), new THREE.Vector2(0, -.26)]);
         const flag = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateY(Math.PI / 2), new THREE.MeshToonNodeMaterial({ color: look.trim === '#f6f0e4' ? '#ff8a3d' : look.trim, side: THREE.DoubleSide }));
         flag.position.y = 1.38; f.add(flag); parts.flag = flag;
-        f.position.set(.3, BAG.y + BAG.h / 2, BAG.z - .18);
+        f.position.set(.3, TOP, BAG.z - .18);
         group.add(f);
     }
     if (has.has('spoiler')) {
@@ -187,7 +196,7 @@ export function buildKit(look) {
         for (const x of [-.28, .28]) sp.add(mesh(new THREE.BoxGeometry(.04, .18, .04), mat('#3b3548'), x, .09, 0));
         sp.add(mesh(new THREE.BoxGeometry(.98, .05, .26), mat(look.paint), 0, .2, -.02));
         for (const x of [-.49, .49]) sp.add(mesh(new THREE.BoxGeometry(.03, .16, .3), mat(look.paint), x, .2, -.02));
-        sp.position.set(0, BAG.y + BAG.h / 2, BAG.z - .08);
+        sp.position.set(0, TOP, BAG.z - .08);
         group.add(sp);
     }
     if (has.has('basket')) {
