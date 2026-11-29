@@ -82,7 +82,7 @@ const _c = new THREE.Color();
 // culling skip most of the city each frame.
 // Bigger chunks = fewer draw calls (WebGPU's per-draw CPU cost is the
 // bottleneck here, not triangles).
-export const CHUNK = 192;
+export const CHUNK = 96; // culling cell: small enough that what's drawn ends near the fog
 // Cheap position hash in [0, 1) (keeps the seeded RNG sequence untouched).
 function cityHash(x, y, z) {
     const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
@@ -121,6 +121,7 @@ class Batch {
             mesh.castShadow = this.castShadow; mesh.receiveShadow = true;
             mesh.computeBoundingSphere(); mesh.computeBoundingBox?.();
             mesh.userData.citySolid = this.solid;
+            mesh.userData.batch = this.name;
             if (key === 'big') mesh.userData.chunk = null;
             else {
                 const [kx, kz] = key.split(',').map(Number);

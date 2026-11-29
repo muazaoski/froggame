@@ -57,6 +57,9 @@ import { RouteTraffic } from './RouteTraffic.js';
 import { CemeteryNight } from './CemeteryNight.js';
 import { AudioManager } from './AudioManager.js';
 import { CityGenerator, CITY, CHUNK } from './CityGenerator.js';
+// Small things vanish sooner than buildings (a fraction of the draw distance):
+// trims, window frames, road markings, poles and bushes are a few pixels far away.
+const DETAIL_REACH = { trim: .7, detail: .75, flat: .65, cyl: .85, cone: .9, ball: .9 };
 
 export class World {
     constructor() {
@@ -326,7 +329,8 @@ this.ppUniforms = {
                 outlineDepthGap: uniform(Config.outlineDepthGap),
                 outlineDistanceScale: uniform(Config.outlineDistanceScale),
                 outlineSoftness: uniform(Config.outlineSoftness),
-                outlineSlopeRejection: uniform(Config.outlineSlopeRejection)
+                outlineSlopeRejection: uniform(Config.outlineSlopeRejection),
+                fogNear: uniform(220), fogFar: uniform(1100) // follow scene.fog (see updateChunkVisibility)
             };
 
             this.scenePass = pass(this.scene, this.camera);
@@ -421,7 +425,7 @@ this.ppUniforms = {
         postFX = modelOutline(postFX, depth, this.camera, {
             enabled: u.outlineEnabled, intensity: u.outlineIntensity, width: u.outlineWidth,
             color: u.outlineColor, depthGap: u.outlineDepthGap, distanceScale: u.outlineDistanceScale,
-            softness: u.outlineSoftness, slopeRejection: u.outlineSlopeRejection
+            softness: u.outlineSoftness, slopeRejection: u.outlineSlopeRejection, fogNear: u.fogNear, fogFar: u.fogFar
         });
         if (C.fxaaEnabled) postFX = fxaa(postFX);
         this.baseOutput = postFX;
@@ -1694,13 +1698,20 @@ transform - origin: right center;
         this._chunkFrame = (this._chunkFrame || 0) + 1;
         if (!force && this._chunkFrame % 8 !== 0) return;
         const cx = this.camera.position.x, cz = this.camera.position.z;
-        const reach = Config.viewDistance + CHUNK * .71; // + half a chunk diagonal
-        const reach2 = reach * reach;
+        // Nothing past the fog is drawn (it's invisible anyway: drawing it was
+        // pure cost, and the ink outline used to show it as white ghosts).
+        // Rain and fog pull the fog in, and the draw distance with it.
+        const fog = this.scene.fog;
+        const view = Math.min(Config.viewDistance, fog ? fog.far + 4 : Infinity);
+        if (this.ppUniforms?.fogNear && fog) { this.ppUniforms.fogNear.value = fog.near; this.ppUniforms.fogFar.value = fog.far; }
+        const half = CHUNK / 2;
         for (const mesh of meshes) {
             const c = mesh.userData.chunk;
             if (!c) continue;
-            const dx = c.x - cx, dz = c.z - cz;
-            mesh.visible = dx * dx + dz * dz <= reach2;
+            // distance to the nearest point of the chunk, not its centre
+            const dx = Math.max(0, Math.abs(c.x - cx) - half), dz = Math.max(0, Math.abs(c.z - cz) - half);
+            const reach = view * (DETAIL_REACH[mesh.userData.batch] ?? 1);
+            mesh.visible = dx * dx + dz * dz <= reach * reach;
         }
     }
 
