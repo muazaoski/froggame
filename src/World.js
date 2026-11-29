@@ -46,6 +46,7 @@ import { ParticleSystem } from './ParticleSystem.js';
 import {EnvironmentCycle} from './EnvironmentCycle.js';
 import { Soundscape } from './Soundscape.js';
 import { Flood } from './Flood.js';
+import { Market } from './Market.js';
 import { AudioManager } from './AudioManager.js';
 import { CityGenerator, CITY, CHUNK } from './CityGenerator.js';
 
@@ -213,6 +214,7 @@ export class World {
         this.audio = new AudioManager(this.camera, this.scene);
         this.soundscape = new Soundscape(this);
         this.flood = new Flood(this);
+        this.market = new Market(this);
         this.ball.audio = this.audio;
     }
 
@@ -1427,6 +1429,7 @@ transform - origin: right center;
         this.horns?.update();
         this.soundscape?.update(dt);
         this.flood?.update(dt);
+        this.market?.update(dt);
         this.blood?.update(dt);
         this.updateHealth(dt);
         if (outside) this.minimap?.update(dt);

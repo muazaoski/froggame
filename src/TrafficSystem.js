@@ -245,6 +245,15 @@ export class TrafficSystem {
     // Road nodes are crossings (ix, iz) indices into xs / zs.
     node(ix, iz) { return { x: this.xs[ix], z: this.zs[iz] }; }
     validNode(ix, iz) { return ix >= 0 && ix < this.xs.length && iz >= 0 && iz < this.zs.length; }
+    // A street closed for the night (the pasar malam): no turning into it, no spawning on it.
+    closed(ix, iz, d) { const [dx, dz] = DIRS[d]; return !!this.world.market?.closes(ix, iz, ix + dx, iz + dz); }
+    // Clear every car off a closed street (called when the market opens).
+    clearArea(x0, x1, z0, z1) {
+        for (const v of this.vehicles) {
+            if (!v.active || v.police || v.pos.x < x0 || v.pos.x > x1 || v.pos.z < z0 || v.pos.z > z1) continue;
+            this.leaveCrossing(v); v.active = false; this.hide(v);
+        }
+    }
 
     laneLine(ix, iz, d) {
         // Straight lane piece from crossing (ix,iz) heading d to the next crossing.
@@ -279,7 +288,7 @@ export class TrafficSystem {
             let best = null, bestDist = Infinity;
             for (const turn of [0, 1, 3, 2]) {
                 const d2 = (d + turn) % 4, [dx, dz] = DIRS[d2];
-                if (!this.validNode(ix + dx, iz + dz)) continue;
+                if (!this.validNode(ix + dx, iz + dz) || this.closed(ix, iz, d2)) continue;
                 const n = this.node(ix + dx, iz + dz);
                 const dist = Math.hypot(n.x - target.x, n.z - target.z) + (turn === 2 ? 25 : 0);
                 if (dist < bestDist) { bestDist = dist; best = d2; }
@@ -289,7 +298,7 @@ export class TrafficSystem {
         const options = [];
         for (const [turn, weight] of [[0, 5], [1, 2], [3, 2]]) { // straight, right, left
             const d2 = (d + turn) % 4, [dx, dz] = DIRS[d2];
-            if (this.validNode(ix + dx, iz + dz)) for (let k = 0; k < weight; k++) options.push(d2);
+            if (this.validNode(ix + dx, iz + dz) && !this.closed(ix, iz, d2)) for (let k = 0; k < weight; k++) options.push(d2);
         }
         if (!options.length) return (d + 2) % 4; // dead end: U-turn
         return options[Math.floor(Math.random() * options.length)];
@@ -319,7 +328,7 @@ export class TrafficSystem {
         for (let tries = 0; tries < (opts ? 120 : 40); tries++) {
             const ix = Math.floor(Math.random() * this.xs.length), iz = Math.floor(Math.random() * this.zs.length);
             const d = Math.floor(Math.random() * 4), [dx, dz] = DIRS[d];
-            if (!this.validNode(ix + dx, iz + dz)) continue;
+            if (!this.validNode(ix + dx, iz + dz) || this.closed(ix, iz, d)) continue;
             const seg = this.laneLine(ix, iz, d);
             const mid = seg.p0.clone().lerp(seg.p1, .5);
             const dist = Math.hypot(mid.x - center.x, mid.z - center.z);
@@ -524,7 +533,7 @@ export class TrafficSystem {
         if (held) this.leaveCrossing(v); // reconsider our claim on this crossing
         for (const turn of [1, 3, 0].sort(() => Math.random() - .5)) {
             const d2 = (d + turn) % 4, [dx, dz] = DIRS[d2];
-            if (d2 === v.nextTurn || !this.validNode(ix + dx, iz + dz)) continue;
+            if (d2 === v.nextTurn || !this.validNode(ix + dx, iz + dz) || this.closed(ix, iz, d2)) continue;
             if (!this.canReserve(v, { node: ix + ',' + iz, d, d2 })) continue;
             // Is the exit lane's start clear?
             const exit = this.laneLine(ix, iz, d2);

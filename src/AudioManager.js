@@ -89,6 +89,7 @@ export class AudioManager {
             'knock': C + 'knock.mp3',
             'gunshot': C + 'gunshot.mp3',
             'gun_cock': C + 'gun_cock.mp3',
+            'sizzle': C + 'sizzle.mp3',
 
             // Garage + UNIHOP
             'garage_door': C + 'garage_door.mp3',

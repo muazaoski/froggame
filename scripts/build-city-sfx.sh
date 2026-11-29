@@ -55,6 +55,7 @@ shot drip      "$(lib 'Water Droplet')" 0.6
 shot knock     "$(lib 'Kncking Wood Door')" 1.0
 shot gunshot   "$(lib 'Gunshot')" 0.9
 shot gun_cock  "$(lib 'Reload Two')" 0.6
+shot sizzle    "$(lib 'Fire Two')" 3.3 "lowpass=f=6500"
 # interiors
 shot garage_door "$(lib 'Open Squeaky')" 0.7
 shot shop_door   "$(lib 'Sliding Door Two')" 1.3

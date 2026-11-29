@@ -212,8 +212,10 @@ export class Deliveries {
         const pool = near.length >= 3 ? near : city.restaurants;
         const used = new Set();
         const offers = [];
+        // Pasar malam tonight: one of the orders comes from a stall in the crowd.
+        const stalls = (this.world.market?.orderStalls() || []).filter(r => dist(r.door, p) < 260);
         for (let tries = 0; offers.length < 3 && tries < 40; tries++) {
-            const r = pool[Math.floor(Math.random() * pool.length)];
+            const r = !offers.length && stalls.length && tries < 10 ? stalls[Math.floor(Math.random() * stalls.length)] : pool[Math.floor(Math.random() * pool.length)];
             if (used.has(r)) continue;
             const homes = city.houses.filter(h => { const d = dist(h.door, r.door); return d > 70 && d < 320; });
             if (!homes.length) continue;

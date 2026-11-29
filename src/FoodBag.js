@@ -42,6 +42,17 @@ const CUISINE = {
     GELATO: [T('Gelato tub', '🍨', 'cup', 34, 34, '#9fe3c5', { cold: 1, fragile: 1 })],
     BBQ: [T('Ribs tray', '🍖', 'box', 70, 26, '#8a5a44', { heavy: 1, hot: 1 })],
     'DIM SUM': [T('Dim sum', '🥟', 'round', 44, 44, '#f6f0e4', { hot: 1, fragile: 1 })],
+    // Pasar malam stalls (Market.js)
+    'APAM BALIK': [T('Apam balik', '🥞', 'box', 54, 16, '#f2b441', { hot: 1 })],
+    'RAMLY BURGER': [T('Ramly burger', '🍔', 'box', 42, 30, '#ff7a6b', { hot: 1 })],
+    'AIR TEBU': [T('Air tebu', '🥤', 'cup', 24, 44, '#c8e26b', { liquid: 1, cold: 1 })],
+    'KEROPOK LEKOR': [T('Keropok lekor', '🍢', 'box', 56, 18, '#e8b84a', { hot: 1 })],
+    MURTABAK: [T('Murtabak', '🫓', 'box', 56, 20, '#f3d9a4', { hot: 1, heavy: 1 })],
+    CENDOL: [T('Cendol', '🍧', 'cup', 28, 40, '#7ad17a', { cold: 1, liquid: 1 })],
+    'CHAR KUEY TEOW': [T('Char kuey teow', '🍜', 'box', 42, 36, '#d9653b', { hot: 1 })],
+    'KUIH MUIH': [T('Kuih box', '🍡', 'box', 48, 22, '#ff8fc4', { fragile: 1 })],
+    'AYAM GOLEK': [T('Ayam golek', '🍗', 'box', 62, 28, '#c8742c', { hot: 1, heavy: 1 })],
+    'JAGUNG MANIS': [T('Jagung cup', '🌽', 'cup', 26, 32, '#ffd23f', { hot: 1 })],
 };
 const DRINKS = [T('Iced tea', '🥤', 'cup', 24, 42, '#3d9bf5', { liquid: 1, cold: 1 }), T('Teh tarik', '☕', 'cup', 26, 34, '#d9b382', { liquid: 1, hot: 1 }), T('Boba', '🧋', 'cup', 26, 46, '#b7a6f2', { liquid: 1, cold: 1 })];
 const SIDES = [T('Onsen eggs', '🥚', 'round', 28, 28, '#fffdf6', { fragile: 1 }), T('Sauce cup', '🥫', 'cup', 22, 20, '#e0283a', { liquid: 1 })];
