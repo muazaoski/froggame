@@ -39,26 +39,32 @@ function legOnGrip(g, side) {
     g.applyMatrix4(m);
 }
 
-// Half-shell helmets, in the frog model's own space: on top of the head,
-// behind the eyes (which poke out the front), with a rim.
+// Helmets: a blocky box (to match the blocky frog) around the eyes. Plates
+// on top, at the sides and the back, and a frame at the front with a
+// window the eyes look out of. In the frog model's own space.
 export const HELMET_COLORS = [0xffffff, 0xd94848, 0x222b4a, 0xf2c14e, 0x2f6fd0, 0xff8ac0, 0x1b1b1f, 0x2fa36b];
 let helmetGeo = null, helmetMat = null;
 const helmetMats = new Map();
 export function helmetGeometry() {
     if (helmetGeo) return helmetGeo;
-    const shell = new THREE.SphereGeometry(.6, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-    shell.scale(1.02, .8, 1.08);
-    const rim = new THREE.CylinderGeometry(.64, .64, .07, 16);
-    rim.scale(1, 1, 1.06); rim.translate(0, .02, 0);
-    helmetGeo = mergeGeometries([shell, rim]);
-    helmetGeo.translate(0, .5, -.45);
+    const X = .63, Y0 = .44, Y1 = 1.06, Z0 = -.62, Z1 = .56, T = .08;
+    const plate = (x0, x1, y0, y1, z0, z1) => new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    helmetGeo = mergeGeometries([
+        plate(-X, X, Y1 - T, Y1, Z0, Z1),                 // top
+        plate(-X, -X + T, Y0, Y1, Z0, Z1),                // left side
+        plate(X - T, X, Y0, Y1, Z0, Z1),                  // right side
+        plate(-X, X, Y0, Y1, Z0, Z0 + T),                 // back
+        plate(-X, X, .92, Y1, Z1 - T, Z1),                // brow, over the eyes
+        plate(-X, X, Y0, .52, Z1 - T, Z1),                // chin bar, under the eyes
+        plate(-.03, .03, .52, .92, Z1 - T, Z1),           // a thin bar between the eyes
+    ]);
     return helmetGeo;
 }
 // A single helmet mesh (worn by a frog who got off, or flying at you).
 let helmetCentered = null;
 export function makeHelmet(color, centered = false) {
     if (!helmetMats.has(color)) helmetMats.set(color, toonMaterial({ color }));
-    const geo = centered ? (helmetCentered ||= helmetGeometry().clone().translate(0, -.5, .45)) : helmetGeometry();
+    const geo = centered ? (helmetCentered ||= helmetGeometry().clone().center()) : helmetGeometry();
     const mesh = new THREE.Mesh(geo, helmetMats.get(color));
     mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'Helmet';
     mesh.userData.color = color;

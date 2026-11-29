@@ -64,8 +64,8 @@ export class HelmetThrows {
                         this.world.audio?.playSpatial?.('bag_drop', p.clone(), { volume: .6 });
                     } else {
                         h.flying = false;
-                        h.mesh.rotation.set(Math.PI, Math.random() * 6.28, 0); // lands upside down, like a bowl
-                        p.y = floor - .3 + .48;
+                        h.mesh.rotation.set(0, Math.random() * 6.28, Math.random() < .5 ? 0 : Math.PI / 2); // upright, or on its side
+                        p.y = floor - .3 + (h.mesh.rotation.z ? .64 : .31);
                     }
                 }
             } else {
